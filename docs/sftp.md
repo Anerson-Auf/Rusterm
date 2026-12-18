@@ -10,6 +10,8 @@ Click a parent name in the path to jump to that folder. Click the current folder
 
 Enter a full path such as `D:\Releases` on your computer or `/var/log` on the server. Press Enter to open it or Esc to cancel. The copy button copies the full path, even if the pane is narrow.
 
+Type part of an absolute folder path to see matching directories. Use the arrow keys to select a suggestion. Tab or a click completes the folder and lets you continue typing. Enter opens the selected folder or the exact path you typed. Esc cancels the edit. Windows drive paths match regardless of case, while server paths are case-sensitive.
+
 The mouse Back and Forward buttons act on the pane under the pointer. To return to a folder after a jump, use Back. Up opens the parent instead.
 
 ## Manage files and folders

@@ -529,3 +529,124 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
         .unwrap();
     }
 }
+
+#[gpui_kit::test]
+fn path_suggestions_preserve_the_listing_until_enter(cx: &mut TestAppContext) {
+    init(cx);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut view = None;
+    let handle = cx.open_window(size(px(580.), px(430.)), |w, cx| {
+        let workspace = cx.new(|cx| {
+            Workspace::with_profiles(
+                runtime.handle().clone(),
+                Ok(Profiles::default()),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        view = Some(workspace.clone());
+        Root::new(workspace, w, cx)
+    });
+    let view = view.unwrap();
+    cx.update_window(handle.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = SessionState::Ready;
+            tab.profile = Some(Profile {
+                host: "node".into(),
+                port: 22,
+                user: "ops".into(),
+                key: None,
+            });
+            tab.files.layout = Layout::Files;
+            let entries = || {
+                ["апрель", "архив логов", "файл"]
+                    .into_iter()
+                    .map(|name| Entry {
+                        name: name.into(),
+                        directory: name != "файл",
+                        hidden: false,
+                        stamp: None,
+                        size: 0,
+                    })
+                    .collect()
+            };
+            tab.files.loaded(Listing {
+                path: "/var/log".into(),
+                entries: entries(),
+                skipped: 0,
+            });
+            tab.files.local.path = Some(r"D:\logs".into());
+            tab.files.local.entries = std::sync::Arc::new(entries());
+        });
+        w.render_frame(cx);
+        w.click("remote-path", cx);
+        w.input("/var/log/а", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(w.find("location-input").value(), Some("/var/log/а"));
+        assert!(w.find(("folder-hint", 0usize)).visible());
+        let hint = w.find(("folder-hint", 1usize)).bounds();
+        assert!(
+            hint.right() <= px(580.) && hint.bottom() <= px(430.) && hint.size.width > px(90.),
+            "{hint:?}"
+        );
+        w.press("down", cx);
+        w.press("down", cx);
+        w.press("tab", cx);
+        assert_eq!(
+            w.find("location-input").value(),
+            Some("/var/log/архив логов/")
+        );
+        assert!(view.read(cx).current().unwrap().session.files.is_empty());
+        w.press("escape", cx);
+        w.click("remote-path", cx);
+        w.input("/var/log/ап", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        w.click(("folder-hint", 0usize), cx);
+        assert_eq!(w.find("location-input").value(), Some("/var/log/апрель/"));
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).current().unwrap().files.path(), "/var/log");
+        #[cfg(windows)]
+        {
+            w.click("local-path", cx);
+            w.input(r"d:\logs\АР", cx);
+        }
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, w, cx| {
+        #[cfg(windows)]
+        {
+            w.press("tab", cx);
+            assert_eq!(
+                w.find("location-input").value(),
+                Some(r"d:\logs\архив логов\")
+            );
+            w.press("escape", cx);
+        }
+        w.click("remote-path", cx);
+        w.input("/var/log/ар", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.press("down", cx);
+        w.press("enter", cx);
+        let tab = view.read(cx).current().unwrap();
+        assert!(!tab.files.editing());
+        assert!(tab.session.files.is_full());
+    })
+    .unwrap();
+}

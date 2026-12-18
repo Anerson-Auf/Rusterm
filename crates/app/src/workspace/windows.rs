@@ -143,6 +143,8 @@ impl Workspace {
         };
         let source = cx.weak_entity();
         let open = gpui_kit::open_window(crate::window_options(cx), cx, move |w, cx| {
+            #[cfg(windows)]
+            crate::hide_window_border(w);
             if let Some(view) = source.upgrade() {
                 let latest = view.read(cx);
                 seed.profiles = latest.profiles.snapshot();

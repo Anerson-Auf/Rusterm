@@ -335,6 +335,9 @@ impl Workspace {
     }
 
     fn switch(&mut self, id: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.current_mut() {
+            tab.files.close_location();
+        }
         self.retry = None;
         self.forwarding = None;
         self.paste = None;
@@ -929,6 +932,9 @@ impl Render for Workspace {
                                         cx.listener(|this, _, w, cx| this.open_commands(w, cx)),
                                     ),
                             )
+                        })
+                        .when_some(self.equipment.background_progress(), |r, text| {
+                            r.child(muted(cx).min_w_0().truncate().child(text))
                         }),
                 ),
             )

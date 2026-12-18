@@ -151,6 +151,10 @@ impl Browser {
         });
     }
 
+    pub(super) fn close_location(&mut self) {
+        self.location = None;
+    }
+
     pub(super) fn editing(&self) -> bool {
         self.drop_review.is_some()
             || self.draft.is_some()

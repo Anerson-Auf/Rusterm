@@ -41,6 +41,30 @@ fn diagnostics() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     Some(guard)
 }
 
+#[cfg(windows)]
+fn hide_window_border(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute,
+    };
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let color = DWMWA_COLOR_NONE;
+    unsafe {
+        DwmSetWindowAttribute(
+            handle.hwnd.get() as _,
+            DWMWA_BORDER_COLOR as u32,
+            std::ptr::from_ref(&color).cast(),
+            std::mem::size_of_val(&color) as u32,
+        );
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let arg = std::env::args_os().nth(1);
     if arg.as_deref() == Some(std::ffi::OsStr::new("--version")) {
@@ -89,6 +113,8 @@ fn main() -> anyhow::Result<()> {
         .detach();
         let options = window_options(cx);
         gpui_kit::open_window(options, cx, move |window, cx| {
+            #[cfg(windows)]
+            hide_window_border(window);
             window.on_next_frame(move |_,_|tracing::info!(target:"rusterm",elapsed_ms=started.elapsed().as_millis() as u64,"first_frame"));
             cx.new(|cx| workspace::Workspace::with_profiles(handle, profiles, language, window, cx))
         })

@@ -113,10 +113,13 @@ impl server::Handler for Server {
                 return session.data(id, b"attached".to_vec());
             }
             b"tmux new-session -A -s denied" => return session.channel_failure(id),
+            b"reject" => return session.channel_failure(id),
             _ => {}
         }
         session.channel_success(id)?;
-        session.exit_status_request(id, if command == b"check" { 0 } else { 1 })?;
+        if command != b"missing-status" {
+            session.exit_status_request(id, if command == b"check" { 0 } else { 1 })?;
+        }
         session.eof(id)?;
         session.close(id)
     }
@@ -185,9 +188,11 @@ impl russh_sftp::server::Handler for Directory {
         if handle.as_bytes() != b"/" {
             return self.disk.lock().unwrap().listing(id, handle.as_bytes());
         }
+        let mut home = File::dummy("home");
+        home.attrs.permissions = Some(0o040755);
         Ok(Name {
             id,
-            files: vec![File::dummy("home"), File::dummy("../escape")],
+            files: vec![home, File::dummy("../escape")],
         })
     }
     async fn close(&mut self, id: u32, _: SftpHandle) -> Result<Status, StatusCode> {
@@ -910,6 +915,11 @@ async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
         }
     }
     assert!(preview && listed && echoed);
+    assert_eq!(
+        tab.folders("/".into()).await,
+        Some(vec!["home".to_string()])
+    );
+    assert!(events.try_recv().is_err());
     drop(tab);
     assert!(matches!(
         events.recv().await?,
@@ -1115,6 +1125,18 @@ async fn exercise_equipment(port: u16, pin: &str) -> anyhow::Result<()> {
             pin,
             "test",
             "fail",
+            vec![Connecting, Executing(1), CommandFailed(1, 1)],
+        ),
+        (
+            pin,
+            "test",
+            "reject",
+            vec![Connecting, Executing(1), ExecRejected(1)],
+        ),
+        (
+            pin,
+            "test",
+            "missing-status",
             vec![Connecting, Executing(1), Uncertain(1)],
         ),
         ("other", "test", "check", vec![Connecting, ChangedKey]),
