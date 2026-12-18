@@ -5,10 +5,20 @@ use rusterm_sftp_engine::Files;
 use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshError, SshSession};
 use std::time::Duration;
 
+pub(super) struct Login {
+    pub profile: Profile,
+    pub secret: String,
+    pub pin: Option<String>,
+    pub keepalive: u16,
+}
+
 async fn connect(
-    profile: Profile,
-    secret: String,
-    pin: Option<String>,
+    Login {
+        profile,
+        secret,
+        pin,
+        keepalive,
+    }: Login,
     tx: &Sender<Event>,
 ) -> Result<SshSession> {
     profile.validate()?;
@@ -20,7 +30,7 @@ async fn connect(
         connect_timeout: Duration::from_secs(12),
         auth_timeout: Duration::from_secs(25),
         keep_alive_cfg: KeepAliveConfig {
-            interval: Duration::from_secs(20),
+            interval: Duration::from_secs(u64::from(keepalive)),
             max_attempts: 3,
         },
         auth: match &profile.key {
@@ -56,10 +66,8 @@ async fn connect(
     }
 }
 
-pub async fn run(
-    profile: Profile,
-    secret: String,
-    pin: Option<String>,
+pub(super) async fn run(
+    login: Login,
     mut rx: InputReader,
     jobs: Receiver<Job>,
     tx: Sender<Event>,
@@ -69,7 +77,7 @@ pub async fn run(
     let session = tokio::select! {
         biased;
         _=stop.cancelled()=>return Ok(DisconnectReason::User),
-        result=connect(profile,secret,pin,&tx)=>result?,
+        result=connect(login,&tx)=>result?,
     };
     let _ = tx.send(Event::State(SessionState::OpeningShell)).await;
     let size = rx.initial_size();

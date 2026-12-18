@@ -56,6 +56,7 @@ impl From<&Server> for Entry {
 impl From<Entry> for Server {
     fn from(entry: Entry) -> Self {
         Self {
+            options: Default::default(),
             name: entry.name,
             folder: entry.folder,
             tags: entry.tags,

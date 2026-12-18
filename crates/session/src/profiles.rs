@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 mod database;
 pub mod server_file;
-pub use database::{ProfileWriter, SavedServer, Server, ServerChange};
+pub use database::{ProfileWriter, SavedServer, Server, ServerChange, ServerOptions};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]

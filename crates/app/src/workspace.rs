@@ -57,6 +57,8 @@ fn field(
 struct Tab {
     id: usize,
     profile: Option<Profile>,
+    server_id: Option<i64>,
+    options: rusterm_session::ServerOptions,
     session: Session,
     screen: terminal::Worker,
     terminal: terminal::FrameCache,
@@ -230,17 +232,26 @@ impl Workspace {
             Target::Local => None,
             Target::Ssh { profile, .. } => Some(profile.clone()),
         };
+        let (server_id, options) = profile
+            .as_ref()
+            .and_then(|p| self.server_for(p))
+            .map(|s| (Some(s.id), s.server.options.clone()))
+            .unwrap_or_default();
         let reuse = self.retry.take().and_then(|id| {
             self.tabs
                 .iter_mut()
                 .find(|t| t.id == id && t.state.closed() && t.profile == profile)
         });
         let size = reuse.as_ref().map(|t| t.screen.size()).unwrap_or_default();
-        let (session, events) = self.manager.start(target, size);
+        let (session, events) = self
+            .manager
+            .start_with_keepalive(target, size, options.keepalive);
         let attempt = session.id;
         let id;
         if let Some(tab) = reuse {
             id = tab.id;
+            tab.server_id = server_id;
+            tab.options = options;
             tab.session = session;
             tab.state = SessionState::Connecting;
             tab.trust = None;
@@ -253,6 +264,8 @@ impl Workspace {
             self.tabs.push(Tab {
                 id,
                 profile,
+                server_id,
+                options,
                 session,
                 terminal: terminal::FrameCache::default(),
                 screen: {

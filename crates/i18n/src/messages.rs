@@ -92,6 +92,13 @@ labels! {
     server_color: "Color label", "Цвет метки";
     no_color: "No label", "Без метки";
     server_favorite: "Favorite", "В избранное";
+    server_options: "Session options", "Параметры сеанса";
+    server_general: "General", "Основное";
+    server_keepalive: "Keepalive interval in seconds", "Интервал keepalive в секундах";
+    server_keepalive_hint: "Enter 0 to turn off keepalive.", "Укажи 0, чтобы отключить keepalive.";
+    invalid_keepalive: "Enter a whole number from 0 to 65535.", "Укажи целое число от 0 до 65535.";
+    server_use_font: "Custom terminal font", "Свой шрифт терминала";
+    server_use_default: "Use app settings", "Как в приложении";
     save_server: "Save server", "Сохранить сервер";
     edit_server: "Edit server", "Изменить сервер";
     duplicate_server: "Save a copy", "Сохранить копию";

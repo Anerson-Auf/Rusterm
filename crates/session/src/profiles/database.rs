@@ -10,13 +10,13 @@ use std::{
 };
 
 mod servers;
-pub use servers::{SavedServer, Server, ServerChange};
+pub use servers::{SavedServer, Server, ServerChange, ServerOptions};
 
 #[cfg(test)]
 mod tests;
 
 const APPLICATION: i32 = i32::from_be_bytes(*b"RSTM");
-const VERSION: i32 = 2;
+const VERSION: i32 = 3;
 
 pub struct ProfileWriter {
     db: Connection,
@@ -46,6 +46,11 @@ impl Profiles {
         }
         if version < 2 {
             tx.execute_batch(include_str!("servers.sql"))?;
+        }
+        if version < 3 {
+            tx.execute_batch(
+                "ALTER TABLE saved_servers ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'",
+            )?;
             tx.pragma_update(None, "user_version", VERSION)?;
         }
         let mut profiles = snapshot(&tx)?;

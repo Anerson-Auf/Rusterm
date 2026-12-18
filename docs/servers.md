@@ -18,6 +18,14 @@ Click the entry, change its connection details and choose Edit server. Save upda
 
 Rusterm saves the path to a key file or the selected agent fingerprint. The [profile database](profile-storage.md) contains no passwords, passphrases or private key material.
 
+## Session options
+
+Open Session options when saving a server. Rusterm sends an SSH keepalive after 20 seconds of inactivity by default. Enter a whole number of seconds from 1 to 65535, or 0 to turn it off.
+
+Choose Custom terminal font to set the font family, size, line gap and cursor for that entry. Choose Use app settings to follow changes to the global font again.
+
+Changes apply on the next connection. Reopen uses the latest settings for the same saved login. Changing the host, port, user or key in the form without saving uses the app defaults. Recent connections and imported servers also start with the defaults. The export omits session options.
+
 ## Import and export
 
 Use the down arrow beside Servers to open a UTF-8 OpenSSH config or a JSON file exported by Rusterm. Review the addresses first. Use the arrow keys to move and Space to toggle a row. Import saves the selected rows together without connecting. Esc cancels the import.

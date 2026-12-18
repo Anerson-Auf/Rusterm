@@ -100,6 +100,29 @@ impl Library {
 }
 
 impl Workspace {
+    fn matching_server(
+        &self,
+        id: Option<i64>,
+        profile: &Profile,
+    ) -> Option<&rusterm_session::SavedServer> {
+        let id = id?;
+        self.profiles
+            .saved
+            .iter()
+            .find(|s| s.id == id && s.server.profile == *profile)
+    }
+
+    pub(in crate::workspace) fn server_for(
+        &self,
+        profile: &Profile,
+    ) -> Option<&rusterm_session::SavedServer> {
+        self.matching_server(self.form.library.selected, profile)
+    }
+
+    pub(in crate::workspace) fn restore_server(&mut self, id: Option<i64>, profile: &Profile) {
+        self.form.library.selected = self.matching_server(id, profile).map(|s| s.id);
+    }
+
     pub(in crate::workspace) fn show_profiles(&mut self, profiles: Profiles, cx: &App) {
         let list = &mut self.form.library;
         let updated = !std::sync::Arc::ptr_eq(&self.profiles.saved, &profiles.saved);

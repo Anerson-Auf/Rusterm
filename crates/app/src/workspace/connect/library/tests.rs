@@ -10,6 +10,7 @@ fn sample(n: usize) -> SavedServer {
     SavedServer {
         id: n as i64 + 1,
         server: Server {
+            options: Default::default(),
             name: format!("Database {n:05}"),
             folder: if n % 2 == 0 { "Production/SQL" } else { "Lab" }.into(),
             tags: vec!["реплика".into()],
@@ -278,6 +279,99 @@ fn double_click_does_not_reuse_the_previous_password(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn session_options_follow_only_the_selected_saved_login(cx: &mut TestAppContext) {
+    use crate::workspace::appearance;
+    use rusterm_session::{DisconnectReason, ServerOptions, SessionState, appearance::Cursor};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_runtime, view, handle) = workspace(cx, Profiles::open(tmp.path()).unwrap());
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        for (field, text) in [("host", "mail.example"), ("user", "ops"), ("key", "id_rsa")] {
+            w.click(field, cx);
+            w.input(text, cx);
+        }
+        w.click("save-server", cx);
+        w.render_frame(cx);
+        w.click("server-options", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("server-keepalive").value(), Some("20"));
+        w.click("server-keepalive", cx);
+        w.press("ctrl-a", cx);
+        w.input("65536", cx);
+        w.click("commit-server", cx);
+        w.render_frame(cx);
+        assert_eq!(
+            view.read(cx).form.error.as_deref(),
+            Some(rusterm_i18n::invalid_keepalive())
+        );
+        assert!(view.read(cx).profiles.saved.is_empty());
+        w.click("server-keepalive", cx);
+        w.press("ctrl-a", cx);
+        w.input("0", cx);
+        w.click("server-font-custom", cx);
+        w.render_frame(cx);
+        w.click(("increase", 1usize), cx);
+        w.click("cursor-beam", cx);
+        w.click("server-font-default", cx);
+        w.render_frame(cx);
+        assert!(w.find_all("cursor-beam").is_empty());
+        w.click("server-font-custom", cx);
+        w.render_frame(cx);
+        w.click("server-general", cx);
+        w.render_frame(cx);
+        w.click("commit-server", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let reopened = Profiles::open(tmp.path()).unwrap();
+    let settings = &reopened.saved[0].server.options;
+    assert_eq!(settings.keepalive, 0);
+    let font = settings.typography.as_ref().unwrap();
+    assert_eq!((font.size, font.cursor), (17, Cursor::Beam));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.double_click(("saved-server", 1usize), cx);
+        view.update(cx, |this, cx| {
+            this.current_mut().unwrap().state = SessionState::Ready;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let tab = view.read(cx).current().unwrap();
+        assert_eq!(tab.options, *settings);
+        assert_eq!(tab.server_id, Some(1));
+        assert_eq!(appearance::typography(cx).size, 16);
+        assert!(
+            tab.screen
+                .runs(true)
+                .iter()
+                .any(|r| r.style.cursor == Some(rusterm_terminal::CursorShape::Beam))
+        );
+        view.update(cx, |this, cx| {
+            this.current_mut().unwrap().state = SessionState::Disconnected(DisconnectReason::User);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("retry", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).form.library.selected, Some(1));
+        w.click("host", cx);
+        w.press("ctrl-a", cx);
+        w.input("other.example", cx);
+        w.click("connect", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).tabs.len(), 2);
+        let tab = view.read(cx).current().unwrap();
+        assert_eq!(tab.server_id, None);
+        assert_eq!(tab.options, ServerOptions::default());
+        w.remove_window();
+    })
+    .unwrap();
+    drop(view);
+    cx.run_until_parked();
 }
 
 #[gpui_kit::test]

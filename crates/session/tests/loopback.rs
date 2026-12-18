@@ -274,6 +274,77 @@ async fn loopback_server() -> anyhow::Result<(u16, String, tokio::task::JoinHand
     Ok((port, fingerprint, server))
 }
 
+#[tokio::test]
+async fn idle_ssh_traffic_follows_the_selected_keepalive() -> anyhow::Result<()> {
+    timeout(Duration::from_secs(15), async {
+        tokio::try_join!(check_idle_traffic(0), check_idle_traffic(1))?;
+        anyhow::Ok(())
+    })
+    .await?
+}
+
+async fn check_idle_traffic(interval: u16) -> anyhow::Result<()> {
+    use rusterm_session::{Event, SessionManager, SessionState, Target};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpStream,
+        time::sleep,
+    };
+
+    let (port, pin, server) = loopback_server().await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let local = listener.local_addr()?.port();
+    let count = Arc::new(AtomicUsize::new(0));
+    let bytes = count.clone();
+    let relay = tokio::spawn(async move {
+        let (mut client, _) = listener.accept().await?;
+        let mut ssh = TcpStream::connect(("127.0.0.1", port)).await?;
+        let (mut from_client, mut to_client) = client.split();
+        let (mut from_server, mut to_server) = ssh.split();
+        let upstream = async {
+            let mut buf = [0; 8192];
+            loop {
+                let n = from_client.read(&mut buf).await?;
+                if n == 0 {
+                    return std::io::Result::Ok(());
+                }
+                bytes.fetch_add(n, Ordering::Relaxed);
+                to_server.write_all(&buf[..n]).await?;
+            }
+        };
+        tokio::try_join!(upstream, tokio::io::copy(&mut from_server, &mut to_client))?;
+        std::io::Result::Ok(())
+    });
+    let manager = SessionManager::new(tokio::runtime::Handle::current());
+    let (tab, events) = manager.start_with_keepalive(
+        Target::Ssh {
+            profile: profile(local),
+            secret: "test".into(),
+            pin: Some(pin),
+        },
+        Default::default(),
+        interval,
+    );
+    loop {
+        match events.recv().await? {
+            Event::State(SessionState::Ready) => break,
+            Event::State(state) if !state.closed() => {}
+            _ => anyhow::bail!("session did not become ready"),
+        }
+    }
+    sleep(Duration::from_millis(100)).await;
+    let before = count.load(Ordering::Relaxed);
+    sleep(Duration::from_millis(1600)).await;
+    assert_eq!(count.load(Ordering::Relaxed) > before, interval > 0);
+    tab.write(b"ok".to_vec()).unwrap();
+    assert!(matches!(events.recv().await?, Event::Output(bytes) if bytes.as_ref() == b"ok"));
+    manager.shutdown().await;
+    relay.abort();
+    server.abort();
+    Ok(())
+}
+
 async fn exercise_connection() -> anyhow::Result<()> {
     let (port, fingerprint, server) = loopback_server().await?;
     let config = |fingerprint| Config {
