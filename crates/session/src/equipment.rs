@@ -294,7 +294,7 @@ async fn check(
             interval: Duration::from_secs(20),
             max_attempts: 2,
         },
-        auth: AuthMethod::WithPassword {
+        auth: || AuthMethod::WithPassword {
             password: password.into(),
         },
     };

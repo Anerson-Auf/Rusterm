@@ -36,6 +36,14 @@ impl server::Handler for Server {
         assert_eq!((user, password), ("test", "test"));
         Ok(server::Auth::Accept)
     }
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        key: server::VerifiedPublicKey<'_>,
+    ) -> Result<server::Auth, Self::Error> {
+        assert_eq!(user, key.public_key.fingerprint(HashAlg::Sha256).to_string());
+        Ok(server::Auth::Accept)
+    }
     async fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,
@@ -416,6 +424,65 @@ async fn check_idle_traffic(interval: u16) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn expect_shell(events: &rusterm_session::SessionEvents) -> anyhow::Result<()> {
+    use rusterm_session::{Event, SessionState};
+    for expected in [
+        SessionState::Connecting,
+        SessionState::Authenticating,
+        SessionState::OpeningShell,
+        SessionState::Ready,
+    ] {
+        let Event::State(state) = events.recv().await? else {
+            anyhow::bail!("Expected {expected:?}")
+        };
+        assert_eq!(
+            std::mem::discriminant(&state),
+            std::mem::discriminant(&expected),
+            "Expected {expected:?}, got {state:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn encrypted_file_key_survives_first_host_confirmation() -> anyhow::Result<()> {
+    use rusterm_session::{Event, LoginKey, SessionManager, Target};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("id_ed25519");
+    let passphrase = uuid::Uuid::new_v4().to_string();
+    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+    let user = key.public_key().fingerprint(HashAlg::Sha256).to_string();
+    let encrypted = key.encrypt(&mut rand::rng(), &passphrase)?;
+    let (port, pin, server) = loopback_server().await?;
+    let manager = SessionManager::new(tokio::runtime::Handle::current());
+    let mut profile = profile(port);
+    profile.user = user;
+    profile.key = Some(LoginKey::File(path.clone()));
+    let (tab, events) = manager.start(
+        Target::Ssh {
+            profile,
+            secret: passphrase,
+            pin: None,
+        },
+        rusterm_terminal::Size::default(),
+    );
+    timeout(Duration::from_secs(30), async {
+        let Event::Verify(actual, accept) = events.recv().await? else {
+            anyhow::bail!("Expected host verification before loading the private key")
+        };
+        assert_eq!(actual, pin);
+        encrypted.write_openssh_file(&path, russh::keys::ssh_key::LineEnding::LF)?;
+        accept.send(()).unwrap();
+        expect_shell(&events).await
+    })
+    .await??;
+    drop(tab);
+    manager.shutdown().await;
+    server.abort();
+    Ok(())
+}
+
 #[tokio::test]
 async fn password_lookup_waits_for_the_pinned_host() -> anyhow::Result<()> {
     use rusterm_session::{
@@ -523,12 +590,16 @@ async fn password_lookup_waits_for_the_pinned_host() -> anyhow::Result<()> {
 
 async fn exercise_connection() -> anyhow::Result<()> {
     let (port, fingerprint, server) = loopback_server().await?;
+    let loads = std::cell::Cell::new(0);
     let config = |fingerprint| Config {
         host: "127.0.0.1".into(),
         port,
         username: "test".into(),
-        auth: AuthMethod::WithPassword {
-            password: "test".into(),
+        auth: || {
+            loads.set(loads.get() + 1);
+            AuthMethod::WithPassword {
+                password: "test".into(),
+            }
         },
         fingerprint,
         connect_timeout: Duration::from_secs(3),
@@ -545,7 +616,9 @@ async fn exercise_connection() -> anyhow::Result<()> {
         SshSession::connect(config(Some("other".into()))).await,
         Err(SshError::HostKeyChanged { .. })
     ));
+    assert_eq!(loads.get(), 0);
     let ssh = SshSession::connect(config(Some(fingerprint.clone()))).await?;
+    assert_eq!(loads.get(), 1);
     let mut shell = ssh.open_shell(80, 24).await?;
     shell.input.resize(120, 40).await?;
     assert_eq!(shell.output.read().await.unwrap().as_ref(), b"120x40");
@@ -890,16 +963,7 @@ async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
     };
     assert_eq!(key, fingerprint);
     answer.send(()).unwrap();
-    for expected in [
-        SessionState::Connecting,
-        SessionState::Authenticating,
-        SessionState::OpeningShell,
-        SessionState::Ready,
-    ] {
-        assert!(
-            matches!(events.recv().await?, Event::State(state) if std::mem::discriminant(&state)==std::mem::discriminant(&expected))
-        );
-    }
+    expect_shell(&events).await?;
     tab.write(b"test".to_vec()).unwrap();
     tab.files
         .send(Job {
