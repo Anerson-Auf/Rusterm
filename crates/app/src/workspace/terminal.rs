@@ -362,7 +362,6 @@ impl Workspace {
         let owner = cx.weak_entity();
         let session = tab.session.id;
         let can_copy = tab.screen.with(|screen| screen.has_selection());
-        let grid = tab.screen.size();
         let can_paste = tab.state.ready();
         let terminal = div()
             .id(("terminal", id))
@@ -433,23 +432,14 @@ impl Workspace {
             .border_b_1()
             .border_color(rgb(colors(cx).border))
             .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(if tab.state.ready() {
-                        colors(cx).palette.accent
-                    } else {
-                        colors(cx).muted
-                    }))
-                    .child(if tab.state.closed() {
-                        tab.state.label()
-                    } else if tab.profile.is_some() {
-                        "SSH"
-                    } else {
-                        "PTY"
-                    }),
+                Icon::new(IconName::SquareTerminal)
+                    .small()
+                    .text_color(rgb(colors(cx).palette.accent)),
             )
             .child(div().flex_1().min_w_0().truncate().child(tab.label()))
-            .child(muted(cx).child(format!("{} × {}", grid.cols, grid.rows)));
+            .when(tab.state.closed(), |r| {
+                r.child(muted(cx).child(tab.state.label()))
+            });
         if tab.files.layout != files::Layout::Files {
             top = top.child(
                 icon("terminal-find", IconName::Search, tr::open_find())
@@ -487,8 +477,6 @@ impl Workspace {
                     }
                 }),
             ));
-        } else if tab.profile.is_some() {
-            top = top.child(self.file_modes(tab, w, cx));
         }
         let mut body = row()
             .flex_1()
@@ -497,17 +485,17 @@ impl Workspace {
             .items_stretch()
             .on_drag_move(cx.listener(Self::resize_files));
         if tab.files.layout != files::Layout::Files {
-            body = body.child(terminal);
+            let header = match &self.find {
+                Some(find) => find.render(cx),
+                None => top,
+            };
+            body = body.child(column().flex_1().child(header).child(terminal));
         }
         if tab.files.layout != files::Layout::Terminal {
             body = body.child(self.workspace_files(tab, w, cx));
         }
         column()
             .flex_1()
-            .child(match &self.find {
-                Some(find) => find.render(cx),
-                None => top,
-            })
             .when_some(tab.error.clone(), |d, e| {
                 d.child(
                     row()
