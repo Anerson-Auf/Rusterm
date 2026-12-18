@@ -19,6 +19,7 @@ pub struct SshHandler {
     pub(crate) expected: Option<String>,
     pub(crate) rejected: Arc<OnceLock<SshError>>,
     pub(crate) state_sender: watch::Sender<SessionState>,
+    pub(crate) routes: crate::forwarding::Routes,
 }
 impl client::Handler for SshHandler {
     type Error = russh::Error;
@@ -39,6 +40,20 @@ impl client::Handler for SshHandler {
             }
         }
     }
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        address: &str,
+        port: u32,
+        origin: &str,
+        _: u32,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        self.routes.offer(address, port, origin, channel, reply);
+        Ok(())
+    }
+
     async fn disconnected(
         &mut self,
         _reason: client::DisconnectReason<Self::Error>,
