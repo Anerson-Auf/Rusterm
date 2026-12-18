@@ -1,6 +1,6 @@
 # Terminal frames with 30 tabs
 
-The GPUI test opens 30 populated terminal tabs. Each tab has 30 rows of ANSI text. The session runtime stays parked so the test can feed identical output to every terminal without starting a shell.
+The GPUI test opens 30 populated terminal tabs. Each tab fills its visible rows with ANSI text. The session runtime stays parked so the test can feed identical output to every terminal without starting a shell.
 
 | Operation | Baseline p95 (ms) | Cached rows and virtual tabs p95 (ms) |
 | --- | ---: | ---: |
@@ -15,10 +15,16 @@ Windows x64, Ryzen 9 9950X3D, unoptimized Rust test profile. The test window is 
 
 ## Repeat the comparison
 
-Run the same command at `689cb7b` and at the revision under test. The test prints microseconds for each operation.
+Run the same command at `689cb7b` and `b5d0112` to reproduce the table. The test prints microseconds for each operation. Later builds measure font metrics and can fit a different number of rows and columns in the same window. Check the printed grid dimensions before comparing timings.
 
 ```sh
 cargo test --locked -p app --bin app measure_terminal_frames -- --ignored --nocapture --test-threads=1
 ```
+
+## Output processing
+
+Each tab submits up to 32 adjacent output packets or 64 KiB to the background executor at a time. The next batch waits for the previous one, including replies to terminal queries. File events, connection state changes and disconnects keep their position in the stream.
+
+For the visible terminal the worker replaces changed rows in a single pending frame. Painting takes ownership of those rows and releases the grid lock before shaping text. Selection, scrolling and resizing can still invalidate rows while a frame is pending.
 
 The terminal keeps prepared rows for the visible grid. Background tabs parse output and defer text layout until they become visible. A new scale factor, palette, grid size or shell forces a fresh layout. The tab strip mounts only the visible range with a small buffer. Ctrl+Tab and Ctrl+Shift+Tab bring the selected tab into view.

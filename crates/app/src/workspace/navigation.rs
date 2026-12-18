@@ -77,7 +77,7 @@ impl Workspace {
             (tr::servers(), IconName::HardDrive, Action::Library),
             (tr::local_shell(), IconName::SquareTerminal, Action::Local),
             (tr::equipment(), IconName::Network, Action::Equipment),
-            (tr::palette(), IconName::Palette, Action::Appearance),
+            (tr::appearance(), IconName::Palette, Action::Appearance),
         ] {
             if !search.profiles_only || matches!(action, Action::Connect) {
                 add(text.into(), tr::action().into(), glyph, action);
@@ -391,7 +391,7 @@ impl Workspace {
                     })
                     .when(normal, |r| {
                         r.child(self.language_button(cx)).child(
-                            icon("colors", IconName::Palette, tr::palette())
+                            icon("colors", IconName::Palette, tr::appearance())
                                 .on_click(cx.listener(|this, _, w, cx| this.open_colors(w, cx))),
                         )
                     }),

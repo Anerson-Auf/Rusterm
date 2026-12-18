@@ -86,8 +86,8 @@ fn main() -> anyhow::Result<()> {
     let original = (layout.split(), layout.collapsed());
     let file_layout = layout.clone();
     let profiles = rusterm_session::Profiles::load();
-    let palette = rusterm_session::appearance::Palette::load()
-        .unwrap_or_else(|_| workspace::appearance::default_palette());
+    let appearance = rusterm_session::appearance::Appearance::load()
+        .unwrap_or_else(|_| workspace::appearance::default_palette().into());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(3)
         .enable_all()
@@ -96,7 +96,7 @@ fn main() -> anyhow::Result<()> {
     application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         gpui_kit::component::set_locale(rusterm_i18n::Language::current().code());
-        workspace::appearance::apply(palette, cx);
+        workspace::appearance::apply(appearance, cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
