@@ -1,9 +1,12 @@
+mod find;
+mod frame;
 mod keys;
 mod mouse;
 pub use mouse::Mouse;
 mod palette;
 pub use palette::TerminalColors;
 
+pub use alacritty_terminal::vte::ansi::CursorShape;
 use alacritty_terminal::{
     Term,
     event::{Event, EventListener, WindowSize},
@@ -11,11 +14,10 @@ use alacritty_terminal::{
     index::{Column, Line, Point, Side},
     selection::{Selection, SelectionType},
     term::{Config, TermMode, cell::Flags},
-    vte::ansi::{CursorShape, Processor, Rgb},
+    vte::ansi::{Processor, Rgb},
 };
 pub use keys::Key;
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Size {
@@ -44,6 +46,11 @@ impl Dimensions for Size {
     }
 }
 
+pub enum SelectionUnit {
+    Word,
+    Line,
+}
+
 pub enum Input {
     Data(Vec<u8>),
     Resize(Size),
@@ -52,21 +59,24 @@ pub enum Input {
 struct Replies {
     colors: TerminalColors,
     size: Size,
+    cell: (u16, u16),
+    cursor: CursorShape,
     bytes: Vec<u8>,
 }
-struct Listener(Rc<RefCell<Replies>>);
+struct Listener(Arc<Mutex<Replies>>);
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
-        let mut reply = self.0.borrow_mut();
+        let mut reply = self.0.lock().unwrap();
         let size = reply.size;
         let message = match event {
             Event::PtyWrite(text) => text,
             Event::TextAreaSizeRequest(format) => format(WindowSize {
                 num_lines: size.rows,
                 num_cols: size.cols,
-                cell_width: 9,
-                cell_height: 19,
+                // The formatter multiplies these dimensions in u16.
+                cell_width: reply.cell.0.min(u16::MAX / size.cols.max(1)),
+                cell_height: reply.cell.1.min(u16::MAX / size.rows.max(1)),
             }),
             Event::ColorRequest(index, format) => {
                 let [_, r, g, b] = palette::index(index, reply.colors).to_be_bytes();
@@ -81,12 +91,13 @@ impl EventListener for Listener {
 pub struct Screen {
     term: Term<Listener>,
     parser: Processor,
-    replies: Rc<RefCell<Replies>>,
+    replies: Arc<Mutex<Replies>>,
+    frame: frame::Frame,
 }
 
 pub const BACKGROUND: u32 = 0x0d0d0d;
 
-#[derive(PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct Style {
     pub fg: u32,
     pub bg: u32,
@@ -94,8 +105,10 @@ pub struct Style {
     pub italic: bool,
     pub underline: bool,
     pub strike: bool,
+    pub cursor: Option<CursorShape>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct Run {
     pub row: usize,
     pub col: usize,
@@ -104,24 +117,33 @@ pub struct Run {
     pub style: Style,
 }
 
+fn options(shape: CursorShape) -> Config {
+    let mut config = Config {
+        scrolling_history: 10000,
+        ..Default::default()
+    };
+    config.default_cursor_style.shape = shape;
+    config
+}
+
 impl Default for Screen {
     fn default() -> Self {
         let size = Size::default();
-        let replies = Rc::new(RefCell::new(Replies {
+        let replies = Arc::new(Mutex::new(Replies {
             colors: TerminalColors::default(),
             size,
+            cell: (9, 19),
+            cursor: CursorShape::Block,
             bytes: Vec::new(),
         }));
         Self {
             term: Term::new(
-                Config {
-                    scrolling_history: 10000,
-                    ..Default::default()
-                },
+                options(CursorShape::Block),
                 &size,
                 Listener(replies.clone()),
             ),
             parser: Processor::new(),
+            frame: frame::Frame::default(),
             replies,
         }
     }
@@ -129,23 +151,38 @@ impl Default for Screen {
 
 impl Screen {
     pub fn colors(&self) -> TerminalColors {
-        self.replies.borrow().colors
+        self.replies.lock().unwrap().colors
     }
 
     pub fn set_colors(&mut self, colors: TerminalColors) {
-        self.replies.borrow_mut().colors = colors;
+        if self.colors() != colors {
+            self.frame.focus = None;
+            self.replies.lock().unwrap().colors = colors;
+        }
+    }
+
+    pub fn set_display(&mut self, cell: (u16, u16), cursor: CursorShape) {
+        let mut reply = self.replies.lock().unwrap();
+        reply.cell = (cell.0.max(1), cell.1.max(1));
+        if reply.cursor != cursor {
+            reply.cursor = cursor;
+            drop(reply);
+            self.term.set_options(options(cursor));
+            self.frame.dirty = true;
+        }
     }
 
     pub fn size(&self) -> Size {
-        self.replies.borrow().size
+        self.replies.lock().unwrap().size
     }
 
     pub fn resize(&mut self, size: Size) -> bool {
         if self.size() == size {
             return false;
         }
-        self.replies.borrow_mut().size = size;
+        self.replies.lock().unwrap().size = size;
         self.term.resize(size);
+        self.frame.focus = None;
         true
     }
 
@@ -157,6 +194,10 @@ impl Screen {
         self.bottom();
         let mut next = Self::default();
         next.set_colors(self.colors());
+        {
+            let display = self.replies.lock().unwrap();
+            next.set_display(display.cell, display.cursor);
+        }
         next.resize(size);
         std::mem::swap(self.term.grid_mut(), next.term.grid_mut());
         let grid = next.term.grid_mut();
@@ -171,8 +212,9 @@ impl Screen {
     }
 
     pub fn feed(&mut self, data: &[u8]) -> Vec<u8> {
+        self.frame.dirty |= !data.is_empty();
         self.parser.advance(&mut self.term, data);
-        std::mem::take(&mut self.replies.borrow_mut().bytes)
+        std::mem::take(&mut self.replies.lock().unwrap().bytes)
     }
 
     pub fn key(&self, key: Key<'_>) -> Option<Vec<u8>> {
@@ -204,12 +246,14 @@ impl Screen {
                     .into_bytes(),
             )
         } else {
+            self.frame.dirty = true;
             self.term.scroll_display(Scroll::Delta(lines));
             None
         }
     }
 
     pub fn bottom(&mut self) {
+        self.frame.dirty |= self.term.selection.is_some() || self.term.grid().display_offset() != 0;
         self.term.selection = None;
         self.term.scroll_display(Scroll::Bottom);
     }
@@ -218,6 +262,7 @@ impl Screen {
         let row =
             row.min(self.term.screen_lines() - 1) as i32 - self.term.grid().display_offset() as i32;
         let p = Point::new(Line(row), Column(col.min(self.term.columns() - 1)));
+        self.frame.dirty = true;
         let side = if right { Side::Right } else { Side::Left };
         if start {
             self.term.selection = Some(Selection::new(SelectionType::Simple, p, side));
@@ -226,86 +271,30 @@ impl Screen {
         }
     }
 
-    pub fn selected(&self) -> Option<String> {
-        self.term.selection_to_string()
+    pub fn expand_selection(&mut self, unit: SelectionUnit) {
+        if let Some(selection) = &mut self.term.selection {
+            selection.ty = match unit {
+                SelectionUnit::Word => SelectionType::Semantic,
+                SelectionUnit::Line => SelectionType::Lines,
+            };
+            self.frame.dirty = true;
+        }
     }
 
-    pub fn runs(&self, focused: bool) -> Vec<Run> {
-        let palette = self.colors();
-        let content = self.term.renderable_content();
-        let mut runs: Vec<Run> = Vec::new();
-        let mut merge = false;
-        for cell in content.display_iter {
-            let f = cell.flags;
-            if f.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            let col = cell.point.column.0;
-            let row = (cell.point.line.0 + content.display_offset as i32) as usize;
-            let mut fg = palette::color(cell.fg, content.colors, palette);
-            let mut bg = palette::color(cell.bg, content.colors, palette);
-            if f.contains(Flags::INVERSE) {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-            if f.contains(Flags::DIM) {
-                fg = (fg & 0xfefefe) >> 1;
-            }
-            if content.selection.is_some_and(|s| s.contains(cell.point)) {
-                bg = palette.selection;
-                fg = palette.foreground;
-            }
-            if content.cursor.point == cell.point && content.cursor.shape != CursorShape::Hidden {
-                bg = if focused {
-                    palette.cursor
-                } else {
-                    palette.foreground
-                };
-                fg = palette.background;
-            }
-            let style = Style {
-                fg,
-                bg,
-                bold: f.contains(Flags::BOLD),
-                italic: f.contains(Flags::ITALIC),
-                underline: f.intersects(Flags::ALL_UNDERLINES),
-                strike: f.contains(Flags::STRIKEOUT),
-            };
-            let ch = if f.contains(Flags::HIDDEN) || cell.c.is_control() {
-                ' '
-            } else {
-                cell.c
-            };
-            let width = if f.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
-            let simple = ch.is_ascii() && cell.zerowidth().is_none() && width == 1;
-            if simple
-                && merge
-                && let Some(last) = runs.last_mut()
-                && last.row == row
-                && last.col + last.width == col
-                && last.style == style
-            {
-                last.text.push(ch);
-                last.width += 1;
-                continue;
-            }
-            merge = simple;
-            if ch == ' ' && bg == palette.background && !style.underline && !style.strike {
-                continue;
-            }
-            let mut text = ch.to_string();
-            if !f.contains(Flags::HIDDEN)
-                && let Some(chars) = cell.zerowidth()
-            {
-                text.extend(chars);
-            }
-            runs.push(Run {
-                row,
-                col,
-                width,
-                text,
-                style,
-            });
-        }
-        runs
+    pub fn select_all(&mut self) {
+        let start = Point::new(self.term.topmost_line(), Column(0));
+        let end = Point::new(self.term.bottommost_line(), self.term.last_column());
+        let mut selection = Selection::new(SelectionType::Simple, start, Side::Left);
+        selection.update(end, Side::Right);
+        self.term.selection = Some(selection);
+        self.frame.dirty = true;
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.term.selection.as_ref().is_some_and(|s| !s.is_empty())
+    }
+
+    pub fn selected(&self) -> Option<String> {
+        self.term.selection_to_string()
     }
 }

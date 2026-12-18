@@ -1,9 +1,10 @@
 #[cfg(test)]
 mod tests;
+mod typography;
 
 use super::*;
 use gpui_kit::component::{Theme, ThemeMode, input::InputEvent};
-use rusterm_session::appearance::Palette;
+use rusterm_session::appearance::{Appearance, Palette, Typography};
 use rusterm_terminal::TerminalColors;
 
 type Label = fn() -> &'static str;
@@ -77,7 +78,17 @@ pub(crate) fn default_palette() -> Palette {
     PRESETS[0].1
 }
 
-pub(crate) fn apply(p: Palette, cx: &mut App) {
+struct TerminalFont(Typography);
+impl Global for TerminalFont {}
+
+pub(super) fn typography(cx: &App) -> &Typography {
+    &cx.global::<TerminalFont>().0
+}
+
+pub(crate) fn apply(settings: impl Into<Appearance>, cx: &mut App) {
+    let settings = settings.into();
+    cx.set_global(TerminalFont(settings.typography));
+    let p = settings.palette;
     let bright = light(p.background);
     Theme::change(
         if bright {
@@ -126,6 +137,8 @@ pub(crate) fn apply(p: Palette, cx: &mut App) {
 }
 
 pub(super) struct Editor {
+    text: typography::Controls,
+    show_text: bool,
     fields: [Entity<InputState>; 6],
     error: Option<String>,
     saving: bool,
@@ -147,6 +160,8 @@ impl Editor {
 impl Workspace {
     pub(super) fn open_colors(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let mut editor = Editor {
+            text: typography::Controls::new(w, cx),
+            show_text: false,
             fields: std::array::from_fn(|_| field(w, cx, "#RRGGBB")),
             error: None,
             saving: false,
@@ -192,33 +207,71 @@ impl Workspace {
                 return;
             }
         };
+        let settings = Appearance {
+            palette: p,
+            typography: editor.text.draft.clone(),
+        };
         editor.saving = true;
         cx.notify();
-        let save = cx.background_executor().spawn(async move { p.save() });
+        let save = cx
+            .background_executor()
+            .spawn(async move { settings.save().map(|()| settings) });
         cx.spawn_in(w, async move |view, cx| {
             let result = save.await;
-            let _ = view.update_in(cx, |this, w, cx| {
-                if let Err(e) = result {
+            let _ = view.update_in(cx, |this, w, cx| match result {
+                Ok(settings) => this.apply_colors(settings, w, cx),
+                Err(e) => {
                     if let Some(editor) = this.editor.as_mut() {
                         editor.saving = false;
                         editor.error = Some(tr::save_palette(e));
                     }
                     cx.notify();
-                    return;
                 }
-                this.apply_colors(p, w, cx);
             });
         })
         .detach();
     }
 
-    fn apply_colors(&mut self, p: Palette, w: &mut Window, cx: &mut Context<Self>) {
-        apply(p, cx);
+    fn apply_colors(&mut self, settings: Appearance, w: &mut Window, cx: &mut Context<Self>) {
+        let p = settings.palette;
+        apply(settings, cx);
         for tab in &mut self.tabs {
-            tab.screen.set_colors(terminal(p));
+            tab.screen.with(|screen| screen.set_colors(terminal(p)));
         }
         self.close_colors(w, cx);
         cx.refresh_windows();
+    }
+
+    fn text_preview(&self, palette: Palette, cx: &Context<Self>) -> Div {
+        let view = cx.entity();
+        let text = &self.editor.as_ref().unwrap().text.draft;
+        let height = (f32::from(text.size) * 1.4 + f32::from(text.gap)).ceil() * 2.;
+        div()
+            .rounded_md()
+            .p_2()
+            .bg(rgb(palette.terminal))
+            .overflow_hidden()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, w, cx| {
+                        view.update(cx, |this, cx| {
+                            let Some(editor) = &mut this.editor else {
+                                return;
+                            };
+                            editor.text.preview.paint(
+                                terminal(palette),
+                                &editor.text.draft,
+                                bounds,
+                                w,
+                                cx,
+                            );
+                        });
+                    },
+                )
+                .w_full()
+                .h(px(height)),
+            )
     }
 
     pub(super) fn appearance_page(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -239,7 +292,32 @@ impl Workspace {
                 .gap_3()
                 .child(
                     row()
-                        .child(div().text_size(px(19.)).flex_1().child(tr::palette()))
+                        .children(
+                            [
+                                ("edit-colors", tr::palette(), false),
+                                ("edit-font", tr::terminal_font(), true),
+                            ]
+                            .map(|(id, label, show_text)| {
+                                Button::new(id)
+                                    .label(label)
+                                    .disabled(saving)
+                                    .aria_selected(editor.show_text == show_text)
+                                    .when(editor.show_text == show_text, |b| b.primary())
+                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                        if let Some(editor) = &mut this.editor {
+                                            editor.show_text = show_text;
+                                            if show_text {
+                                                this.focus.focus(w, cx);
+                                            } else {
+                                                editor.fields[0]
+                                                    .update(cx, |input, cx| input.focus(w, cx));
+                                            }
+                                            cx.notify();
+                                        }
+                                    }))
+                            }),
+                        )
+                        .child(div().flex_1())
                         .child(
                             icon("close-colors", IconName::Close, tr::discard())
                                 .disabled(saving)
@@ -282,45 +360,41 @@ impl Workspace {
                                 )
                                 .child("ops@node-01"),
                         )
+                        .child(self.text_preview(p, cx)),
+                );
+        if editor.show_text {
+            form = form.child(editor.text.render(saving, cx));
+        } else {
+            for group in 0..3 {
+                form = form.child(row().gap_3().children((group * 2..group * 2 + 2).map(|i| {
+                    column()
+                        .flex_1()
+                        .gap_1()
+                        .child(muted(cx).child(LABELS[i]()))
                         .child(
                             row()
-                                .p_2()
-                                .rounded_md()
-                                .bg(rgb(p.terminal))
-                                .text_color(rgb(p.foreground))
-                                .child(div().font_family("Consolas").child("$ ls -lh /srv/agent"))
-                                .child(div().w(px(8.)).h(px(15.)).bg(rgb(p.accent))),
-                        ),
-                );
-        for group in 0..3 {
-            form = form.child(row().gap_3().children((group * 2..group * 2 + 2).map(|i| {
-                column()
-                    .flex_1()
-                    .gap_1()
-                    .child(muted(cx).child(LABELS[i]()))
-                    .child(
-                        row()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .size(px(20.))
-                                    .flex_shrink_0()
-                                    .bg(rgb(p.values()[i]))
-                                    .border_1()
-                                    .border_color(rgb(current.border))
-                                    .rounded_md(),
-                            )
-                            .child(
-                                div().min_w_0().flex_1().child(
-                                    Input::new(&editor.fields[i])
-                                        .id(("color", i))
-                                        .aria_label(LABELS[i]())
-                                        .small()
-                                        .disabled(saving),
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .size(px(20.))
+                                        .flex_shrink_0()
+                                        .bg(rgb(p.values()[i]))
+                                        .border_1()
+                                        .border_color(rgb(current.border))
+                                        .rounded_md(),
+                                )
+                                .child(
+                                    div().min_w_0().flex_1().child(
+                                        Input::new(&editor.fields[i])
+                                            .id(("color", i))
+                                            .aria_label(LABELS[i]())
+                                            .small()
+                                            .disabled(saving),
+                                    ),
                                 ),
-                            ),
-                    )
-            })));
+                        )
+                })));
+            }
         }
         form = form
             .when_some(error, |d, s| {
@@ -328,7 +402,11 @@ impl Workspace {
             })
             .child(
                 row()
-                    .child(muted(cx).flex_1().child(tr::hex_hint()))
+                    .child(muted(cx).flex_1().child(if editor.show_text {
+                        tr::mono_hint()
+                    } else {
+                        tr::hex_hint()
+                    }))
                     .child(
                         Button::new("cancel-colors")
                             .ghost()
@@ -346,10 +424,11 @@ impl Workspace {
             );
         div()
             .id("color-scroll")
+            .track_focus(&self.focus)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .capture_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.key == "escape" && !saving {
                     this.close_colors(w, cx);
                     cx.stop_propagation();
