@@ -45,8 +45,21 @@ fn filter_export_and_live_updates_keep_the_original_device_ids(cx: &mut TestAppC
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("devices.xlsx");
     cx.update_window(handle.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            let e = &mut v.equipment;
+            e.pass = Pass::start(5000);
+            e.stop = Some(tokio_util::sync::CancellationToken::new());
+            e.pass.observe(Status::Checked, std::time::Instant::now());
+            assert!(e.background_progress().unwrap().ends_with("5000"));
+            cx.notify();
+        });
         w.render_frame(cx);
+        assert!(w.find("new").bounds().right() <= px(580.));
         w.click("equipment", cx);
+        view.update(cx, |v, _| {
+            assert!(v.equipment.background_progress().is_none());
+            v.equipment.finish(false);
+        });
         view.update(cx, |v, cx| {
             populate(&mut v.equipment);
             cx.notify();

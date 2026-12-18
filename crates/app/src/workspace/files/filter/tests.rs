@@ -123,6 +123,12 @@ fn both_panes_filter_large_folders_without_retargeting_selected_files(cx: &mut T
         assert!(!files.busy());
         assert_eq!(files.count(Side::Remote, 100_000), 6666);
         assert_eq!(files.count(Side::Local, 100_000), 1000);
+        for (side, count) in [(Side::Remote, 6666), (Side::Local, 1000)] {
+            assert_eq!(
+                files.selection_label(side),
+                (rusterm_i18n::folder_items(count), false)
+            );
+        }
         assert!(files.selected_remote.is_empty());
         assert_eq!(files.row_index(Side::Remote, 0), Some(99998));
         assert!(!files.contains_visible(Side::Remote, "копия-099999", false));

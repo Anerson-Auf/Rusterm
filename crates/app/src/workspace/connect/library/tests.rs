@@ -58,6 +58,8 @@ fn import_review_and_export_stay_local_until_confirmed(cx: &mut TestAppContext) 
             w.click("select-servers", cx);
             w.render_frame(cx);
             w.click(("import-server", 1usize), cx);
+            w.click("servers", cx);
+            w.render_frame(cx);
             for _ in 0..15 {
                 w.press("down", cx);
             }
@@ -150,6 +152,36 @@ fn workspace(
         Root::new(workspace, w, cx)
     });
     (runtime, view.unwrap(), handle.into())
+}
+
+#[gpui_kit::test]
+fn recent_result_keeps_its_address_when_another_login_finishes(cx: &mut TestAppContext) {
+    let mut profiles = Profiles::default();
+    profiles.recent.push(sample(7).server.profile);
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("secret", cx);
+        w.input("previous", cx);
+        w.press("ctrl-k", cx);
+        w.render_frame(cx);
+        w.input("host-7", cx);
+        w.render_frame(cx);
+        assert!(w.find(("command-recent", 0usize)).visible());
+        view.update(cx, |v, cx| {
+            let mut profiles = Profiles::default();
+            profiles.recent = vec![sample(6).server.profile, sample(7).server.profile];
+            v.show_profiles(profiles, cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("host").value(), Some("host-7"));
+        assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+        assert!(view.read(cx).tabs.is_empty());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -289,6 +321,95 @@ fn thousands_of_servers_share_a_virtual_list_and_keyboard_selection(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn servers_button_focuses_the_library_beside_the_navigation_rail(cx: &mut TestAppContext) {
+    let mut profiles = Profiles::default();
+    profiles.saved = (0..5).map(sample).collect();
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.simulate_window_resize(handle, size(px(822.), px(610.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("show-servers").visible());
+        w.click("local", cx);
+        w.render_frame(cx);
+        w.click("servers", cx);
+        w.render_frame(cx);
+        assert!(w.find("server-search").visible());
+        w.input("host-3", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find(("saved-server", 4usize)).visible());
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("host").value(), Some("host-3"));
+        assert_eq!(view.read(cx).tabs.len(), 1);
+    })
+    .unwrap();
+}
+
+#[cfg(windows)]
+#[gpui_kit::test]
+fn prompts_clear_the_manual_password_and_disable_account_actions(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx, Profiles::default());
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("secret", cx);
+        w.input("this entry belongs to another login", cx);
+        w.click("remember-password", cx);
+        assert!(view.read(cx).form.remember);
+        w.click("login-interactive", cx);
+        w.render_frame(cx);
+        let form = &view.read(cx).form;
+        assert!(form.secret.read(cx).value().is_empty());
+        assert!(!form.remember);
+        assert!(!form.account_password_allowed(cx));
+        for id in [
+            "remember-password",
+            "use-account-password",
+            "forget-account-password",
+        ] {
+            assert!(w.find_all(id).is_empty());
+        }
+        w.click("login-manual", cx);
+        w.render_frame(cx);
+        assert!(!view.read(cx).form.remember);
+        assert!(w.find("remember-password").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn duplicating_a_tab_clears_the_previous_password_without_starting_ssh(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx, Profiles::default());
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(crate::workspace::Target::Local, w, cx);
+            v.current_mut().unwrap().profile = Some(sample(2).server.profile);
+            v.switch(None, w, cx);
+        });
+        w.render_frame(cx);
+        w.click("secret", cx);
+        w.input("old entry", cx);
+        assert!(!view.read(cx).form.secret.read(cx).value().is_empty());
+        w.right_click(("tab", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.within("popup-menu").click(1usize, cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).active.is_none());
+        assert_eq!(view.read(cx).tabs.len(), 1);
+        assert_eq!(w.find("host").value(), Some("host-2"));
+        assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn double_click_does_not_reuse_the_previous_password(cx: &mut TestAppContext) {
     let mut profiles = Profiles::default();
     let mut file = sample(0);
@@ -361,7 +482,7 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
         .enable_all()
         .build()
         .unwrap();
-    let (port, pin) = runtime.block_on(hop(None, 3));
+    let (port, pin) = runtime.block_on(hop(None, 5));
     server.profile.host = "127.0.0.1".into();
     server.profile.port = port;
     let mut writer = open().writer.unwrap();
@@ -369,6 +490,35 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
     writer.edit(ServerChange::Save(None, server)).unwrap();
     drop(writer);
     let (view, handle) = first(cx, open(), &runtime);
+    #[cfg(windows)]
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("remember-password").visible());
+        assert!(w.find_all("save-password").is_empty());
+        w.click("host", cx);
+        w.input("127.0.0.1", cx);
+        w.click("port", cx);
+        w.press("ctrl-a", cx);
+        w.input(&port.to_string(), cx);
+        w.click("user", cx);
+        w.input("ops", cx);
+        w.click("secret", cx);
+        w.input("manual sample", cx);
+        w.render_frame(cx);
+        w.click("remember-password", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).form.remember);
+        w.click("connect", cx);
+        assert!(view.read(cx).current().unwrap().save_password.is_some());
+        assert!(vault.0.lock().unwrap().is_none());
+        view.update(cx, |v, cx| v.remove(v.tabs[0].id, w, cx));
+        w.render_frame(cx);
+        assert!(!view.read(cx).form.remember);
+        w.click("use-account-password", cx);
+        assert!(view.read(cx).current().unwrap().save_password.is_none());
+        view.update(cx, |v, cx| v.remove(v.tabs[0].id, w, cx));
+    })
+    .unwrap();
     for (button, remember, ready) in [
         ("connect", false, false),
         ("save-password", true, false),
@@ -404,6 +554,8 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
         w.click(("saved-server", 1usize), cx);
         w.render_frame(cx);
         assert!(w.find("use-password").visible());
+        assert!(w.find_all("remember-password").is_empty());
+        assert!(w.find_all("use-account-password").is_empty());
         assert!(
             w.find("use-password").bounds().right() <= w.find("forget-password").bounds().left()
         );

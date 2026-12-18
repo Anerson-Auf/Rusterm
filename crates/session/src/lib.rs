@@ -64,6 +64,11 @@ pub enum FileAction {
     CopyFolder(rusterm_sftp_engine::FolderCopy),
 }
 
+struct FolderQuery {
+    path: String,
+    reply: oneshot::Sender<Vec<String>>,
+}
+
 pub struct Job {
     pub directory: String,
     pub action: FileAction,
@@ -157,6 +162,7 @@ impl SessionManager {
         let (input, rx) = input::channel(stop.clone(), size);
         let queue = input.queue.clone();
         let (files, jobs) = bounded(1);
+        let (folders, queries) = bounded(1);
         let (tx, finish, events) = SessionEvents::channel();
         let (timing, latency) = watch::channel(None);
         let forwarding = forwarding::Link::default();
@@ -167,33 +173,59 @@ impl SessionManager {
         let running = Running(self.active.clone());
         self.active.send_modify(|n| *n += 1);
         self.runtime.spawn(async move {
-            let _running=running;
-            let started=Instant::now();
-            let local=matches!(target,Target::Local);
+            let _running = running;
+            let started = Instant::now();
+            let local = matches!(target, Target::Local);
             tracing::info!(target:"rusterm",session=id.0,local,"session_started");
-            let result=match target {
-                Target::Local=>local::run(rx,tx.clone(),cancel.clone()).await,
-                Target::Saved(login)=>remote::run(
-                    remote::Login::saved(login, keepalive).with_session(via, tmux), rx, jobs, tx.clone(), cancel.clone(), timing, link
-                ).await,
-                Target::Ssh{profile,secret,pin}=>remote::run(
-                    remote::Login::manual(profile, secret, pin, keepalive).with_session(via, tmux), rx, jobs, tx.clone(), cancel.clone(), timing, link
-                ).await,
+            let result = match target {
+                Target::Local => local::run(rx, tx.clone(), cancel.clone()).await,
+                Target::Saved(login) => {
+                    remote::run(
+                        remote::Login::saved(login, keepalive).with_session(via, tmux),
+                        rx,
+                        (jobs, queries),
+                        tx.clone(),
+                        cancel.clone(),
+                        timing,
+                        link,
+                    )
+                    .await
+                }
+                Target::Ssh {
+                    profile,
+                    secret,
+                    pin,
+                } => {
+                    remote::run(
+                        remote::Login::manual(profile, secret, pin, keepalive).with_session(via, tmux),
+                        rx,
+                        (jobs, queries),
+                        tx.clone(),
+                        cancel.clone(),
+                        timing,
+                        link,
+                    )
+                    .await
+                }
             };
             cancel.cancel();
             queue.close();
-            let state=if saturated.load(Ordering::Acquire) {
-                SessionState::Failed(SessionError{kind:Failure::InputOverflow,host_keys:None,detail:"Input limit: 2 MiB".into()})
-            }else{
-                match result{
-                    Ok(reason)=>SessionState::Disconnected(reason),
-                    Err(error)=>SessionState::Failed(SessionError::from_error(error,local)),
+            let state = if saturated.load(Ordering::Acquire) {
+                SessionState::Failed(SessionError {
+                    kind: Failure::InputOverflow,
+                    host_keys: None,
+                    detail: "Input limit: 2 MiB".into(),
+                })
+            } else {
+                match result {
+                    Ok(reason) => SessionState::Disconnected(reason),
+                    Err(error) => SessionState::Failed(SessionError::from_error(error, local)),
                 }
             };
-            let reason=match &state{
-                SessionState::Failed(error)=>format!("{:?}",error.kind),
-                SessionState::Disconnected(reason)=>format!("{reason:?}"),
-                _=>unreachable!(),
+            let reason = match &state {
+                SessionState::Failed(error) => format!("{:?}", error.kind),
+                SessionState::Disconnected(reason) => format!("{reason:?}"),
+                _ => unreachable!(),
             };
             let stats = queue.stats();
             tracing::info!(target: "rusterm",
@@ -214,6 +246,7 @@ impl SessionManager {
                 id,
                 input,
                 files,
+                folders,
                 stop,
                 overflow,
                 latency,
@@ -228,6 +261,7 @@ pub struct Session {
     pub id: SessionId,
     input: input::InputSender,
     pub files: Sender<Job>,
+    folders: Sender<FolderQuery>,
     stop: CancellationToken,
     overflow: Arc<AtomicBool>,
     latency: watch::Receiver<Option<std::time::Duration>>,
@@ -243,10 +277,20 @@ impl Session {
             id: SessionId::next(),
             input: input::channel(stop.clone(), Size::default()).0,
             files: bounded(1).0,
+            folders: bounded(1).0,
             stop,
             overflow: Arc::new(AtomicBool::new(false)),
             latency: watch::channel(None).1,
             forwarding: forwarding::Link::default(),
+        }
+    }
+
+    pub fn folders(&self, path: String) -> impl Future<Output = Option<Vec<String>>> + use<> {
+        let requests = self.folders.clone();
+        async move {
+            let (reply, result) = oneshot::channel();
+            requests.send(FolderQuery { path, reply }).await.ok()?;
+            result.await.ok()
         }
     }
 

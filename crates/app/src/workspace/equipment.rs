@@ -81,6 +81,16 @@ impl Equipment {
     pub fn running(&self) -> bool {
         self.stop.is_some()
     }
+    pub(super) fn background_progress(&self) -> Option<String> {
+        (self.running() && !self.visible).then(|| {
+            format!(
+                "{} · {}",
+                tr::equipment(),
+                tr::device_progress(self.pass.checked, self.pass.total)
+            )
+        })
+    }
+
     pub fn stop(&self) {
         if let Some(token) = &self.stop {
             token.cancel();
@@ -116,7 +126,7 @@ impl Equipment {
 
     fn finish(&mut self, failed: bool) {
         let cancelled = self.stop.take().is_some_and(|s| s.is_cancelled());
-        self.pass = Pass::default();
+        let pass = std::mem::take(&mut self.pass);
         for i in 0..self.rows.len() {
             match self.rows[i].status {
                 Status::Connecting => self.record(i, Status::Pending),
@@ -129,12 +139,7 @@ impl Equipment {
             tr::checks_failed
         } else if cancelled {
             tr::checks_cancelled
-        } else if self.rows.iter().any(|r| {
-            matches!(
-                r.status,
-                Status::AuthFailed | Status::ChangedKey | Status::Uncertain(_)
-            )
-        }) {
+        } else if pass.blocked {
             tr::checks_blocked
         } else if self.rows.iter().any(|r| r.status == Status::Untrusted) {
             tr::untrusted_devices
@@ -294,7 +299,7 @@ impl Workspace {
             })
             .detach();
         }
-        if e.visible {
+        if e.visible || state == Status::Checked {
             cx.notify();
         }
     }
@@ -323,9 +328,7 @@ impl Workspace {
                         let profile = device.profile(user.trim());
                         let color = match state {
                             Status::Checked => colors(cx).success,
-                            Status::ChangedKey | Status::Uncertain(_) | Status::AuthFailed => {
-                                colors(cx).error
-                            }
+                            _ if state.blocks_run() => colors(cx).error,
                             Status::Offline | Status::Untrusted => colors(cx).palette.accent,
                             _ => colors(cx).muted,
                         };

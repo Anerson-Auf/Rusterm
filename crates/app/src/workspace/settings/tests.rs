@@ -98,6 +98,10 @@ fn import_previews_and_commits_all_settings_once(cx: &mut TestAppContext) {
         assert_eq!(w.find("host").value(), Some("typed.example"));
         w.press("ctrl-shift-g", cx);
         assert!(view.read(cx).commands.is_some());
+        w.press("escape", cx);
+        assert!(view.read(cx).commands.is_none());
+        w.press("ctrl-k", cx);
+        assert!(view.read(cx).commands.is_some());
     })
     .unwrap();
 }

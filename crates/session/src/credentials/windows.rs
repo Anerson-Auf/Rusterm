@@ -1,4 +1,4 @@
-use super::{CredentialId, CredentialStore, Zeroizing, io};
+use super::{Address, CredentialId, CredentialStore, Zeroizing, io};
 use windows_sys::Win32::{
     Foundation::ERROR_NOT_FOUND,
     Security::Credentials::{
@@ -11,7 +11,11 @@ use zeroize::Zeroize;
 pub(super) struct Windows;
 
 fn target(id: CredentialId) -> Vec<u16> {
-    format!("Rusterm/SSH/{}/{}", id.server, id.key)
+    let suffix = match id.0 {
+        Address::Server(server, key) => format!("{server}/{key}"),
+        Address::Account(hash) => hash.iter().map(|b| format!("{b:02x}")).collect(),
+    };
+    format!("Rusterm/SSH/{suffix}")
         .encode_utf16()
         .chain([0])
         .collect()
@@ -113,6 +117,21 @@ impl CredentialStore for Windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_passwords_keep_the_original_windows_target() {
+        let profile = crate::Profile {
+            host: "host".into(),
+            user: "user".into(),
+            port: 22,
+            key: None,
+        };
+        let id = CredentialId::account(&profile, "key").unwrap();
+        assert_eq!(
+            String::from_utf16(&target(id)).unwrap(),
+            "Rusterm/SSH/dade2dc177f01144e79e34033fda90b9bc346ebdfec87813d03bf818fee93e65\0"
+        );
+    }
 
     #[test]
     fn local_generic_records_have_scoped_names_and_bounded_wiped_blobs() {

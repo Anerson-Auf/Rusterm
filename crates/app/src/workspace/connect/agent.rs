@@ -176,6 +176,11 @@ impl Workspace {
     }
 
     fn clear_manual_fields(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        {
+            self.form.remember = false;
+            self.form.vault_notice = false;
+        }
         self.form.secret.update(cx, |field, cx| {
             field.set_masked(true, w, cx);
             field.set_value("", w, cx);
@@ -185,7 +190,21 @@ impl Workspace {
             .update(cx, |field, cx| field.set_value("", w, cx));
     }
 
-    fn scan_agent(&mut self, provider: AgentProvider, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn default_agent(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.scan_agent(AgentProvider::OpenSsh, w, cx);
+    }
+
+    pub(in crate::workspace) fn selected_agent(&self) -> Option<AgentProvider> {
+        self.form.agent.as_ref().map(|picker| picker.provider)
+    }
+
+    pub(in crate::workspace) fn scan_agent(
+        &mut self,
+        provider: AgentProvider,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.form.interactive = false;
         let previous = self
             .form
             .agent

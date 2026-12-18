@@ -3,6 +3,8 @@ use rusterm_session::{ForgetPassword, PasswordSave, ServerChange};
 
 pub(super) enum LoginAction {
     Manual,
+    #[cfg(windows)]
+    Account,
     Save(i64),
     Saved(i64, ForgetPassword),
 }
@@ -21,7 +23,28 @@ impl Workspace {
         let typed = self.form.secret.read(cx).value();
         let selected = || self.server_for(&profile).map(|s| s.id);
         let pending = match action {
+            #[cfg(windows)]
+            LoginAction::Manual
+                if self.form.remember
+                    && self.form.account_password_allowed(cx)
+                    && profile.key.is_none()
+                    && !typed.is_empty() =>
+            {
+                Some(self.profiles.remember_account(&profile, &typed)?)
+            }
             LoginAction::Manual => None,
+            #[cfg(windows)]
+            LoginAction::Account => {
+                anyhow::ensure!(
+                    self.form.account_password_allowed(cx) && typed.is_empty(),
+                    tr::password_unavailable()
+                );
+                let login = self
+                    .profiles
+                    .account_login(&profile)
+                    .ok_or_else(|| anyhow::anyhow!(tr::vault_unverified()))?;
+                return Ok((Target::Saved(login), None));
+            }
             LoginAction::Saved(id, expected) => {
                 anyhow::ensure!(
                     selected() == Some(id)
