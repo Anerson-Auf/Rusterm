@@ -313,6 +313,107 @@ async fn exercise_connection() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn device_job(index: usize, port: u16, pin: &str) -> rusterm_session::equipment::Check {
+    use rusterm_session::{Profiles, equipment::Check};
+    let device = profile(port);
+    let known: Profiles = serde_json::from_value(serde_json::json!({
+        "recent": [device], "known": {(device.endpoint()): pin}
+    }))
+    .unwrap();
+    Check::new(index, device, &known).unwrap()
+}
+
+#[tokio::test]
+async fn stopping_during_backoff_finishes_without_another_attempt() -> anyhow::Result<()> {
+    use rusterm_session::equipment::{self, Status::*};
+    use tokio_util::sync::CancellationToken;
+
+    timeout(Duration::from_secs(5), async {
+        let offline = TcpListener::bind("127.0.0.1:0").await?;
+        let job = device_job(0, offline.local_addr()?.port(), "unused");
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let stop = CancellationToken::new();
+        let task = tokio::spawn(equipment::run(
+            vec![job],
+            "test".into(),
+            vec!["check".into()],
+            tx,
+            stop.clone(),
+        ));
+        drop(offline.accept().await?);
+        assert_eq!(rx.recv().await, Some((0, Connecting)));
+        assert_eq!(rx.recv().await, Some((0, Offline)));
+        stop.cancel();
+        task.await?;
+        assert_eq!(rx.recv().await, None);
+        anyhow::Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+#[ignore = "uses the full 30-second equipment retry interval"]
+async fn only_offline_devices_return_in_the_next_round() -> anyhow::Result<()> {
+    use rusterm_session::equipment::{self, Status::*};
+    use tokio::time::Instant;
+    use tokio_util::sync::CancellationToken;
+
+    timeout(Duration::from_secs(50), async {
+        let recovering = TcpListener::bind("127.0.0.1:0").await?;
+        let online = TcpListener::bind("127.0.0.1:0").await?;
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let pin = key.public_key().fingerprint(HashAlg::Sha256).to_string();
+        let config = Arc::new(server::Config {
+            keys: vec![key],
+            ..Default::default()
+        });
+        let jobs = vec![
+            device_job(0, recovering.local_addr()?.port(), &pin),
+            device_job(1, online.local_addr()?.port(), &pin),
+        ];
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let task = tokio::spawn(equipment::run(
+            jobs,
+            "test".into(),
+            vec!["check".into()],
+            tx,
+            CancellationToken::new(),
+        ));
+
+        // Drop the first socket before SSH negotiation, keeping the same port for recovery.
+        let first = recovering.accept().await?;
+        let mut since = Instant::now();
+        drop(first);
+        for (listener, delay) in [(&online, 2), (&recovering, 30)] {
+            let (socket, _) = listener.accept().await?;
+            assert!(since.elapsed() >= Duration::from_secs(delay));
+            since = Instant::now();
+            let session = server::run_stream(config.clone(), socket, Server::default()).await?;
+            tokio::spawn(session);
+        }
+        task.await?;
+        let mut actual = Vec::new();
+        while let Some(event) = rx.recv().await {
+            actual.push(event);
+        }
+        assert_eq!(
+            actual,
+            [
+                (0, Connecting),
+                (0, Offline),
+                (1, Connecting),
+                (1, Executing(1)),
+                (1, Checked),
+                (0, Connecting),
+                (0, Executing(1)),
+                (0, Checked),
+            ]
+        );
+        anyhow::Ok(())
+    })
+    .await?
+}
+
 async fn exercise_transfers(files: &Files) -> anyhow::Result<()> {
     use tokio_util::sync::CancellationToken;
     let source = tempfile::tempdir()?;
