@@ -26,7 +26,9 @@ Choose SSH, enter the host, port and username, then enter a password, pick a key
 
 Choose Split to keep the terminal beside the files. Choose Files to give both directories the full window. Use the download arrow next to a file to choose a local destination.
 
-Rusterm stores recent connections, key paths, agent choices and trusted host fingerprints in `%LOCALAPPDATA%\Rusterm\profiles.json`. Rusterm does not write passwords or key passphrases to this file.
+Rusterm stores recent connections, key paths, agent fingerprints and trusted host keys in `%LOCALAPPDATA%\Rusterm\profiles.sqlite3`. Passwords and key passphrases stay out of the database.
+
+On first use Rusterm imports `profiles.json`, keeps the original and saves a [backup](docs/profile-storage.md).
 
 ## Shortcuts
 
