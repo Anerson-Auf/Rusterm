@@ -73,7 +73,7 @@ impl Bar {
 }
 
 impl Workspace {
-    pub(super) fn open_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn open_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let bar = self.find.get_or_insert_with(|| {
             let input = field(w, cx, tr::find_hint());
             let change = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {

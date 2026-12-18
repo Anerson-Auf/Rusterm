@@ -228,6 +228,60 @@ fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn palette_keeps_input_local_and_switches_by_tab_id(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.simulate_window_resize(handle, size(px(580.), px(430.)));
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            for id in 1..=2 {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+                tab.profile = Some(rusterm_session::Profile {
+                    host: format!("node-{id}"),
+                    user: "ops".into(),
+                    port: 22,
+                    key: None,
+                });
+            }
+        });
+        w.render_frame(cx);
+        w.press("ctrl-shift-p", cx);
+        w.render_frame(cx);
+        w.input("missing", cx);
+        w.press("enter", cx);
+        assert!(view.read(cx).commands.is_some());
+        w.press("escape", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).focus.is_focused(w));
+        w.click("commands", cx);
+        w.render_frame(cx);
+        w.input("node-1", cx);
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).current().unwrap().label(), "ops@node-1");
+        w.press("ctrl-shift-p", cx);
+        w.render_frame(cx);
+        w.input("node-2", cx);
+        w.render_frame(cx);
+        let id = view.read(cx).tabs[1].id;
+        w.click(("command-tab", id), cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(id));
+        w.press("ctrl-shift-p", cx);
+        w.input("search", cx);
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert!(w.find("terminal-query").visible());
+        w.press("escape", cx);
+        for tab in &view.read(cx).tabs {
+            assert!(tab.session.write(vec![0; 2 * 1024 * 1024]).is_ok());
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn find_stays_local_and_does_not_resize_the_shell(cx: &mut TestAppContext) {
     let (_runtime, view, handle) = workspace(cx);
     cx.simulate_window_resize(handle, size(px(580.), px(430.)));

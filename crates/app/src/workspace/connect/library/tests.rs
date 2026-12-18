@@ -85,6 +85,48 @@ fn workspace(
 }
 
 #[gpui_kit::test]
+fn palette_filters_servers_and_opens_only_the_form(cx: &mut TestAppContext) {
+    let mut profiles = Profiles::default();
+    profiles.saved = (0..5000).map(sample).collect();
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.press("ctrl-shift-p", cx);
+        w.render_frame(cx);
+        w.input("реплика", cx);
+        w.render_frame(cx);
+        assert!(w.find(("command-server", 1usize)).visible());
+        assert!(w.find_all(("command-server", 4901usize)).is_empty());
+        let mounted = (1..=100usize)
+            .filter(|id| !w.find_all(("command-server", *id)).is_empty())
+            .count();
+        assert!(mounted < 20, "mounted {mounted} rows");
+        w.press("end", cx);
+        w.press("up", cx);
+        w.press("pagedown", cx);
+        w.render_frame(cx);
+        assert!(w.find(("command-server", 5000usize)).visible());
+        view.update(cx, |v, cx| {
+            let mut profiles = Profiles::default();
+            profiles.saved = std::iter::once(sample(5000))
+                .chain(v.profiles.saved.iter().cloned())
+                .collect();
+            v.show_profiles(profiles, cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("host").value(), Some("host-4999"));
+        let v = view.read(cx);
+        assert!(v.commands.is_none());
+        assert!(v.form.secret.read(cx).value().is_empty());
+        assert!(v.tabs.is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn thousands_of_servers_share_a_virtual_list_and_keyboard_selection(cx: &mut TestAppContext) {
     let mut profiles = Profiles::default();
     profiles.saved = (0..5000)

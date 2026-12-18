@@ -19,6 +19,7 @@ impl Workspace {
             return false;
         };
         if self.editor.is_some()
+            || self.commands.is_some()
             || self.paste.is_some()
             || active.files.layout == files::Layout::Files
             || !(active.state.ready() || active.state.closed())
@@ -31,6 +32,10 @@ impl Workspace {
                     .panes
                     .group(active.id)
                     .is_some_and(|tree| tree.contains(id)))
+    }
+
+    pub(super) fn has_split(&self, id: usize) -> bool {
+        self.panes.group(id).is_some()
     }
 
     pub(super) fn choosing_pane(&self) -> bool {

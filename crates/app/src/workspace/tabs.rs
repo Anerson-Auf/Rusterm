@@ -98,7 +98,7 @@ impl Workspace {
         }
     }
 
-    fn pin_tab(&mut self, id: usize, cx: &mut Context<Self>) {
+    pub(super) fn pin_tab(&mut self, id: usize, cx: &mut Context<Self>) {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };

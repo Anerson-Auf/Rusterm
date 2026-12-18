@@ -1,6 +1,7 @@
 use rusterm_i18n as tr;
 pub(crate) mod appearance;
 use appearance::colors;
+mod commands;
 mod connect;
 mod equipment;
 mod files;
@@ -100,6 +101,7 @@ pub struct Workspace {
     equipment: equipment::Equipment,
     language: language::Picker,
     editor: Option<appearance::Editor>,
+    commands: Option<commands::Palette>,
     form: connect::Form,
     profiles: Profiles,
     storage_error: Option<String>,
@@ -135,6 +137,7 @@ impl Workspace {
             equipment: equipment::Equipment::new(window, cx),
             language,
             editor: None,
+            commands: None,
             runtime,
             form: connect::Form::new(&profiles, window, cx),
             profiles,
@@ -495,7 +498,13 @@ impl Workspace {
             return;
         }
         let k = &event.keystroke;
-        if self.language.open && k.key == "escape" {
+        if self.commands.is_some() {
+            self.command_keys(event, w, cx);
+            return;
+        }
+        if k.modifiers.control && k.modifiers.shift && k.key == "p" && self.commands_allowed() {
+            self.open_commands(w, cx);
+        } else if self.language.open && k.key == "escape" {
             self.language.open = false;
             cx.notify();
         } else if k.key == "escape" && self.paste.is_some() {
@@ -564,7 +573,10 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = if self.editor.is_some() {
+        self.filter_commands(cx);
+        let content = if let Some(menu) = &self.commands {
+            self.command_page(menu, cx).into_any_element()
+        } else if self.editor.is_some() {
             self.appearance_page(cx).into_any_element()
         } else if let Some(paste) = &self.paste {
             div()
@@ -620,10 +632,21 @@ impl Render for Workspace {
                             Icon::new(IconName::SquareTerminal)
                                 .text_color(rgb(colors(cx).palette.accent)),
                         )
-                        .child("Rusterm"),
+                        .child("Rusterm")
+                        .when(self.commands.is_none() && self.commands_allowed(), |r| {
+                            r.child(
+                                icon("commands", IconName::Search, tr::command_palette())
+                                    .label("Ctrl+Shift+P")
+                                    .on_click(
+                                        cx.listener(|this, _, w, cx| this.open_commands(w, cx)),
+                                    ),
+                            )
+                        }),
                 ),
             )
-            .when(self.editor.is_none(), |d| d.child(self.header(window, cx)))
+            .when(self.commands.is_none() && self.editor.is_none(), |d| {
+                d.child(self.header(window, cx))
+            })
             .when(self.editor.is_none() && self.language.open, |d| {
                 d.child(self.language_options(cx))
             })
