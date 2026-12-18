@@ -254,6 +254,14 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             );
             assert_eq!(files.refresh_local, !upload);
             assert_eq!(files.remaining(), usize::from(upload));
+            view.update(cx, |this, cx| {
+                this.current_mut().unwrap().files.progress = Some((228, 456));
+                cx.notify();
+            });
+            w.render_frame(cx);
+            w.click("toggle-transfers", cx);
+            w.render_frame(cx);
+            assert!(view.read(cx).current().unwrap().files.activity.collapsed);
             w.click("stop", cx);
             assert!(
                 view.read(cx)
@@ -276,7 +284,14 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                     assert_eq!(tab.files.path(), "/srv/agent");
                     assert_eq!(tab.files.remaining(), 0);
                     assert!(!tab.files.transferring());
+                    assert!(tab.files.has_transfers());
                 });
+                w.render_frame(cx);
+                w.click("show-transfers", cx);
+                w.render_frame(cx);
+                let files = &view.read(cx).current().unwrap().files;
+                assert!(!files.activity.collapsed && files.activity.history);
+                assert_eq!(files.path(), "/srv/agent");
             }
         })
         .unwrap();

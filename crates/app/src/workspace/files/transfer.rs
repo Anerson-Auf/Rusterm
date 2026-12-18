@@ -33,7 +33,7 @@ impl Render for DragFile {
 
 #[derive(Default)]
 pub(super) struct Queue {
-    names: VecDeque<String>,
+    pub(super) names: VecDeque<String>,
     target: Option<String>,
     side: Option<Side>,
     pub current: Option<String>,
@@ -46,7 +46,30 @@ impl Browser {
             Side::Remote => &self.selected_remote,
         }
     }
-    fn select(&mut self, side: Side, name: &str, additive: bool) {
+    pub(super) fn selection_summary(&self, side: Side, cx: &App) -> Div {
+        let selected = self.selection(side);
+        let text = if selected.is_empty() {
+            let count = match side {
+                Side::Local => self.local.entries.len(),
+                Side::Remote => self.list.as_ref().map_or(0, |l| l.entries.len()),
+            };
+            tr::folder_items(count)
+        } else {
+            tr::selected_files(selected.len(), &pretty(self.selected_bytes[side as usize]))
+        };
+        muted(cx)
+            .h(px(22.))
+            .flex_shrink_0()
+            .pt_1()
+            .border_t_1()
+            .border_color(rgb(colors(cx).border))
+            .when(!selected.is_empty(), |r| {
+                r.text_color(rgb(colors(cx).palette.accent))
+            })
+            .truncate()
+            .child(text)
+    }
+    fn select(&mut self, side: Side, name: &str, bytes: u64, additive: bool) {
         let selected = match side {
             Side::Local => &mut self.selected_local,
             Side::Remote => &mut self.selected_remote,
@@ -54,8 +77,15 @@ impl Browser {
         if !additive {
             selected.clear();
         }
-        if !selected.remove(name) {
+        let total = &mut self.selected_bytes[side as usize];
+        if selected.is_empty() {
+            *total = 0;
+        }
+        if selected.remove(name) {
+            *total = total.saturating_sub(bytes);
+        } else {
             selected.insert(name.to_owned());
+            *total = total.saturating_add(bytes);
         }
     }
     pub(super) fn remaining(&self) -> usize {
@@ -120,6 +150,7 @@ impl Tab {
     pub(in crate::workspace) fn finish_file(&mut self, listing: Listing) -> bool {
         let files = &mut self.files;
         let stopped = files.pending.as_ref().is_some_and(|t| t.is_cancelled());
+        files.activity.end(true, stopped);
         let reload = files.refresh_local;
         let nested = files.queue.side == Some(Side::Local) && files.queue.target.is_some();
         if nested {
@@ -261,6 +292,7 @@ impl Workspace {
                 },
             ));
         }
+        let bytes = entry.size;
         let download = name.clone();
         item.aria_selected(selected)
             .child(muted(cx).child(pretty(entry.size)))
@@ -290,7 +322,8 @@ impl Workspace {
                         .current_mut()
                         .filter(|t| t.session.id == id && !t.files.busy())
                     {
-                        tab.files.select(side, &name, event.modifiers().control);
+                        tab.files
+                            .select(side, &name, bytes, event.modifiers().control);
                         cx.notify();
                     }
                 }))
@@ -335,6 +368,7 @@ impl Workspace {
                         } else {
                             label.into()
                         })
+                        .when(count > 0, |b| b.primary())
                         .disabled(disabled || count == 0)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(tab) = this.current_mut() {

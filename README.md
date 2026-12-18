@@ -34,6 +34,8 @@ On first use Rusterm imports `profiles.json`, keeps the original and saves a [ba
 
 | Action | Keys |
 | --- | --- |
+| Find a server, tab or action | `Ctrl+K` |
+| Complete a folder path | `↑` / `↓` then `Tab` |
 | Open the connection form | `Ctrl+Shift+T` |
 | Next or previous tab | `Ctrl+Tab` or `Ctrl+Shift+Tab` |
 | Close the active tab | `Ctrl+Shift+W` |

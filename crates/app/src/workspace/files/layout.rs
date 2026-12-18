@@ -117,50 +117,18 @@ impl Workspace {
             .when(paired, |d| d.child(self.transfer_buttons(files, cx)));
         let mut panes = row().flex_1().items_stretch().min_h_0().gap_0();
         if paired {
-            panes = panes.child(self.local_panel(tab, cx));
+            panes = panes
+                .child(self.local_panel(tab, cx))
+                .child(div().w(px(1.)).bg(rgb(colors(cx).border)));
         }
         panes = panes.child(self.file_panel(tab, cx));
         group = group.child(panes);
-        if files.pending.is_some() {
-            let name = files.queue.current.as_deref().unwrap_or(if files.transfer {
-                tr::transfer()
-            } else {
-                tr::reading_folder()
-            });
-            let left = files.remaining();
-            let label = if left > 0 {
-                tr::queued(name, left)
-            } else {
-                name.to_string()
-            };
-            group = group.child(
-                row()
-                    .border_t_1()
-                    .border_color(rgb(colors(cx).border))
-                    .px_2()
-                    .py_1()
-                    .child(muted(cx).min_w_0().flex_1().truncate().child(label))
-                    .when_some(files.progress, |d, (n, total)| {
-                        d.child(muted(cx).child(format!("{} / {}", pretty(n), pretty(total))))
-                    })
-                    .when(files.transfer, |d| {
-                        d.child(icon("stop", IconName::Close, tr::stop_queue()).on_click(
-                            cx.listener(|this, _, _, _| {
-                                if let Some(t) = this.current() {
-                                    t.files.cancel();
-                                }
-                            }),
-                        ))
-                    }),
-            );
-            if let Some((n, total)) = files.progress {
-                group = group.child(
-                    div()
-                        .h(px(3.))
-                        .w(relative((n as f32 / total.max(1) as f32).min(1.)))
-                        .bg(rgb(colors(cx).palette.accent)),
-                );
-            }
+        if files.has_transfers() {
+            group =
+                group.child(self.activity(tab, !paired, w.viewport_size().height < px(570.), cx));
+        }
+        if files.pending.is_some() && !files.transfer {
+            group = group.child(muted(cx).px_2().py_1().child(tr::reading_folder()));
         }
         group = group.when_some(files.status.as_ref().map(Notice::text), |d, status| {
             d.child(

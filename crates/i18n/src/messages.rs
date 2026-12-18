@@ -161,6 +161,11 @@ labels! {
     terminal: "Terminal", "Терминал";
     together: "Split", "Вместе";
     files: "Files", "Файлы";
+    transfers: "Transfers", "Передачи";
+    history: "History", "История";
+    transfer_error: "Transfer failed", "Ошибка передачи";
+    toggle_transfers: "Toggle transfer details", "Свернуть или раскрыть передачи";
+    remove_queued: "Remove from queue", "Убрать из очереди";
     transfer: "Transfer", "Передача";
     reading_folder: "Reading folder", "Чтение папки";
     stop_queue: "Stop queue", "Остановить очередь";
@@ -303,6 +308,9 @@ messages! {
     mib(count: f64): "{count:.1} MiB", "{count:.1} МиБ";
     skipped_remote(count: usize): "Skipped {count} links or special files", "Пропущено ссылок и особых файлов, {count}";
     skipped_local(count: usize): "Skipped items, {count}", "Пропущено объектов, {count}";
+    per_second(size: &str): "{size}/s", "{size}/с";
+    selected_files(count: usize, size: &str): "Selected {count} · {size}", "Выбрано {count} · {size}";
+    folder_items(count:usize): "Items · {count}", "Элементов · {count}";
     queued(name: &str, left: usize): "{name}, {left} queued", "{name}, в очереди {left}";
     download(name: &str): "Download {name}", "Скачать {name}";
     folder_error(error: impl Display): "Could not open the folder. {error}", "Папка недоступна. {error}";

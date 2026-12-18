@@ -1,3 +1,4 @@
+mod activity;
 mod history;
 mod layout;
 mod local;
@@ -23,6 +24,8 @@ pub(super) struct Browser {
     selected_local: BTreeSet<String>,
     selected_remote: BTreeSet<String>,
     queue: Queue,
+    activity: activity::Activity,
+    selected_bytes: [u64; 2],
     refresh_local: bool,
     pub list: Option<Listing>,
     history: History<String>,
@@ -75,6 +78,8 @@ impl Browser {
             selected_local: BTreeSet::new(),
             selected_remote: BTreeSet::new(),
             queue: Queue::default(),
+            activity: Default::default(),
+            selected_bytes: [0; 2],
             refresh_local: false,
             list: None,
             history: History::default(),
@@ -149,6 +154,10 @@ impl Browser {
         self.pending = None;
     }
     pub fn failed(&mut self, error: String) {
+        self.activity.end(
+            false,
+            self.pending.as_ref().is_some_and(|job| job.is_cancelled()),
+        );
         self.navigation = Navigation::Open;
         self.queue = Queue::default();
         self.selected_local.clear();
@@ -182,6 +191,7 @@ impl Tab {
         }
         self.files.location = None;
         let cancel = CancellationToken::new();
+        self.files.activity.begin(&directory, &action);
         self.files.refresh_local = matches!(action, FileAction::Download(..));
         self.files.transfer = matches!(action, FileAction::Upload(_) | FileAction::Download(..));
         self.files.status = None;
@@ -351,6 +361,7 @@ impl Workspace {
                 .min_h_0(),
             );
         }
+        let panel = panel.child(browser.selection_summary(Side::Remote, cx));
         Self::navigation_buttons(panel, Side::Remote, cx)
             .when(!busy, |d| Self::drop_zone(d, Side::Remote, None, cx))
             .test_support()

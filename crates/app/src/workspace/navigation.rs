@@ -462,6 +462,21 @@ impl Workspace {
             )
             .child(
                 rail_button(
+                    "show-transfers",
+                    IconName::PanelBottom,
+                    tr::transfers(),
+                    self.tabs.iter().any(|t| t.files.transferring()),
+                )
+                .disabled(
+                    !self
+                        .tabs
+                        .iter()
+                        .any(|t| t.state.ready() && t.files.has_transfers()),
+                )
+                .on_click(cx.listener(|this, _, w, cx| this.show_transfers(w, cx))),
+            )
+            .child(
+                rail_button(
                     "equipment",
                     IconName::Network,
                     tr::equipment(),
