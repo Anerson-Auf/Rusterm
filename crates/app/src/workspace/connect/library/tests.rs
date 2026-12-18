@@ -25,6 +25,75 @@ fn sample(n: usize) -> SavedServer {
     }
 }
 
+#[gpui_kit::test]
+fn import_review_and_export_stay_local_until_confirmed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let json = dir.path().join("servers.json");
+    let data: String = (0..5000)
+        .map(|i| format!("Host db-{i:04}\n User ops\n"))
+        .collect();
+    std::fs::write(&config, data).unwrap();
+    let (_runtime, view, handle) = workspace(cx, Profiles::open(dir.path()).unwrap());
+    for accept in [false, true] {
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click("import-servers", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.simulate_path_prompt_response(|_| Some(vec![config.clone()]));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            assert!(view.read(cx).profiles.saved.is_empty());
+            assert!(w.find(("import-server", 0usize)).visible());
+            assert!(w.find_all(("import-server", 4900usize)).is_empty());
+            if !accept {
+                w.press("escape", cx);
+                assert!(view.read(cx).form.library.review.is_none());
+                return;
+            }
+            w.click("select-servers", cx);
+            w.render_frame(cx);
+            w.click(("import-server", 1usize), cx);
+            w.click("servers", cx);
+            w.render_frame(cx);
+            for _ in 0..15 {
+                w.press("down", cx);
+            }
+            w.press("space", cx);
+            w.render_frame(cx);
+            assert!(w.find(("import-server", 16usize)).visible());
+            w.click("confirm-import", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let saved = &view.read(cx).profiles.saved;
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].server.name, "db-0001");
+        assert_eq!(saved[1].server.name, "db-0016");
+        assert!(view.read(cx).profiles.recent.is_empty());
+        assert!(view.read(cx).tabs.is_empty());
+        w.click("export-servers", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!json.exists());
+    cx.simulate_new_path_selection(|_| Some(json.clone()));
+    cx.run_until_parked();
+    let file = rusterm_session::server_file::preview(&json, &[], "").unwrap();
+    assert_eq!(file.entries.len(), 2);
+    assert_eq!(file.entries[1].profile.host, "db-0016");
+    cx.update_window(handle, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(view);
+    cx.run_until_parked();
+}
+
 #[test]
 fn folders_and_fuzzy_search_across_saved_fields() {
     let mut p = Profiles::default();

@@ -107,6 +107,20 @@ labels! {
     duplicate_server: "Save a copy", "Сохранить копию";
     remove_server: "Remove", "Удалить";
     remove_server_prompt: "Remove this server from the saved list?", "Удалить сервер из сохранённых?";
+    server_import: "Import OpenSSH or JSON", "Импорт OpenSSH или JSON";
+    server_export: "Export all saved servers as JSON", "Экспорт всех сохранённых серверов в JSON";
+    server_file_large: "The limit is 5,000 servers and 8 MiB per file.", "Один файл может содержать до 5 000 серверов и весить до 8 МиБ.";
+    server_extension: "Choose a .json file.", "Выбери файл с расширением .json.";
+    server_user_missing: "Enter a username in the SSH form for hosts without User, then import again.", "Для адресов без User укажи логин в форме SSH и повтори импорт.";
+    server_file_invalid: "Choose an OpenSSH config or a Rusterm server list in UTF-8.", "Выбери конфиг OpenSSH или список серверов Rusterm в UTF-8.";
+    server_import_changed: "The saved list changed. Reopen the file to review duplicates.", "Список изменился. Открой файл ещё раз, чтобы сверить повторы.";
+    server_file_exists: "This file already exists. Choose a new name.", "Такой файл уже есть. Выбери другое имя.";
+    server_preview: "Review servers", "Проверка серверов";
+    server_import_note: "Keys and passwords stay out of the import. Verify host keys when you connect.", "Ключи и пароли не переносятся. Сверь ключи серверов при подключении.";
+    server_export_note: "The file contains addresses, usernames and labels. Keep it private.", "В файле есть адреса, логины и метки. Храни его в закрытом месте.";
+    server_check_all: "Select all", "Выбрать все";
+    server_uncheck_all: "Clear selection", "Снять выбор";
+    server_file_busy: "Working with the server list…", "Обработка списка серверов…";
     empty_servers: "Fill in the SSH form and choose Save server.", "Заполни форму SSH и нажми «Сохранить сервер».";
     no_servers: "No matching servers", "Нет подходящих серверов";
     server_star_hint: "Mark a saved server as a favorite to see it here.", "Добавь сохранённый сервер в избранное.";
@@ -342,6 +356,12 @@ labels! {
 messages! {
     online_count(ready:usize,total:usize): "Connected {ready} of {total}", "Подключено {ready} из {total}";
     read_profiles(error: impl Display): "Could not open the profile database. {error}", "Не удалось открыть базу подключений. {error}";
+    server_config_line(line: usize): "Invalid or unsupported OpenSSH directive on line {line}.", "В строке {line} ошибочная или неподдерживаемая директива OpenSSH.";
+    server_import_count(count: usize): "Import ({count})", "Импорт ({count})";
+    server_skipped(count: usize): "Skipped duplicates ({count})", "Пропущено повторов ({count})";
+    server_imported(count: usize): "Added servers ({count})", "Добавлено серверов ({count})";
+    server_exported(count: usize): "Exported servers ({count})", "Выгружено серверов ({count})";
+    server_file_error(error: impl Display): "Server list error. {error}", "Ошибка списка серверов. {error}";
     save_profile(error: impl Display): "Could not save the profile. {error}", "Не удалось сохранить профиль. {error}";
     save_palette(error: impl Display): "Could not save the palette. {error}", "Не удалось сохранить палитру. {error}";
     paste_to(target: &str): "Paste into {target}?", "Вставить в {target}?";
