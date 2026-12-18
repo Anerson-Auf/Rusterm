@@ -9,13 +9,19 @@ use std::{
     time::Duration,
 };
 
+mod servers;
+pub use servers::{SavedServer, Server, ServerChange};
+
 #[cfg(test)]
 mod tests;
 
 const APPLICATION: i32 = i32::from_be_bytes(*b"RSTM");
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 
-pub struct ProfileWriter(Connection);
+pub struct ProfileWriter {
+    db: Connection,
+    saved: std::sync::Arc<[SavedServer]>,
+}
 
 impl Profiles {
     /// Open a Rusterm data directory, importing its legacy profiles on first use.
@@ -32,15 +38,23 @@ impl Profiles {
         db.pragma_update(None, "synchronous", "FULL")?;
 
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if check_version(&tx)? == 0 {
+        let version = check_version(&tx)?;
+        if version == 0 {
             tx.execute_batch(include_str!("schema.sql"))?;
             import_json(root, &tx)?;
             tx.pragma_update(None, "application_id", APPLICATION)?;
+        }
+        if version < 2 {
+            tx.execute_batch(include_str!("servers.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
         }
         let mut profiles = snapshot(&tx)?;
+        profiles.saved = servers::read(&tx)?;
         tx.commit()?;
-        profiles.writer = Some(ProfileWriter(db));
+        profiles.writer = Some(ProfileWriter {
+            db,
+            saved: profiles.saved.clone(),
+        });
         Ok(profiles)
     }
 }
@@ -142,13 +156,14 @@ impl ProfileWriter {
     pub fn trust(&mut self, profile: &Profile, fingerprint: &str) -> Result<Profiles> {
         profile.validate()?;
         let tx = self
-            .0
+            .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO known_hosts VALUES (?1, ?2) ON CONFLICT(endpoint) DO NOTHING",
             (profile.endpoint(), fingerprint),
         )?;
-        let next = snapshot(&tx)?;
+        let mut next = snapshot(&tx)?;
+        next.saved = self.saved.clone();
         ensure!(
             next.fingerprint(profile).as_deref() == Some(fingerprint),
             tr::host_changed()
@@ -159,7 +174,7 @@ impl ProfileWriter {
 
     pub fn remember(&mut self, profile: &Profile) -> Result<Profiles> {
         let tx = self
-            .0
+            .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         record_visit(&tx, profile)?;
         if profile.key.is_none() {
@@ -173,7 +188,8 @@ impl ProfileWriter {
              (SELECT id FROM profiles ORDER BY last_used DESC LIMIT -1 OFFSET 20)",
             (),
         )?;
-        let next = snapshot(&tx)?;
+        let mut next = snapshot(&tx)?;
+        next.saved = self.saved.clone();
         tx.commit()?;
         Ok(next)
     }

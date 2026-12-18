@@ -23,7 +23,9 @@ mod profiles;
 mod remote;
 
 use async_channel::{Receiver, Sender, bounded};
-pub use profiles::{AgentProvider, LoginKey, Profile, ProfileWriter, Profiles};
+pub use profiles::{
+    AgentProvider, LoginKey, Profile, ProfileWriter, Profiles, SavedServer, Server, ServerChange,
+};
 use rusterm_sftp_engine::Listing;
 pub use rusterm_ssh_engine::AgentKey;
 use rusterm_terminal::Input;
