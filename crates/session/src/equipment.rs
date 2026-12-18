@@ -39,8 +39,53 @@ struct Inventory {
 }
 
 impl Inventory {
+    fn push_line(&mut self, row: usize, line: &str) -> Result<()> {
+        let line = line.trim_matches(' ');
+        // A space-separated label can contain commas or semicolons of its own.
+        let separator = line.find([';', ',', '\t']).filter(|&i| {
+            let first = line[..i].trim().trim_matches('"');
+            !first.contains(char::is_whitespace) || first.eq_ignore_ascii_case("ip address")
+        });
+        let Some(i) = separator else {
+            let (ip, name) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+            return self.push(row, ip, name.trim().trim_matches('"'));
+        };
+        let delimiter = line.as_bytes()[i] as char;
+        let field = line[i + 1..].trim_start_matches(' ');
+        let Some(mut tail) = field.strip_prefix('"') else {
+            return self.push(
+                row,
+                &line[..i],
+                field.split(delimiter).next().unwrap_or_default(),
+            );
+        };
+
+        let mut name = String::new();
+        loop {
+            let (part, rest) = tail
+                .split_once('"')
+                .with_context(|| format!("Строка {row}, не закрыты кавычки имени"))?;
+            name.push_str(part);
+            if let Some(escaped) = rest.strip_prefix('"') {
+                name.push('"');
+                tail = escaped;
+            } else {
+                let rest = rest.trim_start_matches(' ');
+                ensure!(
+                    rest.is_empty() || rest.starts_with(delimiter),
+                    "Строка {row}, лишний текст после кавычек"
+                );
+                return self.push(row, &line[..i], &name);
+            }
+        }
+    }
+
     fn push(&mut self, row: usize, ip: &str, name: &str) -> Result<()> {
-        let ip = ip.trim().trim_matches('"');
+        let ip = ip.trim();
+        let ip = ip
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or(ip);
         if ip.is_empty() && name.trim().is_empty() {
             return Ok(());
         }
@@ -55,7 +100,7 @@ impl Inventory {
         let ip = ip
             .parse::<IpAddr>()
             .with_context(|| format!("Строка {row} — неверный IP"))?;
-        let name = name.trim().trim_matches('"');
+        let name = name.trim();
         ensure!(
             !name.is_empty() && name.chars().count() <= 200 && !name.chars().any(char::is_control),
             "Строка {row} — укажи имя до 200 символов"
@@ -143,12 +188,7 @@ pub fn import(path: &Path) -> Result<Vec<Device>> {
             let (text, _, errors) = encoding.decode(&bytes);
             ensure!(!errors, "Сохрани список в UTF-8");
             for (i, line) in text.lines().enumerate() {
-                let line = line.trim();
-                let (ip, name) = line
-                    .split_once([';', ',', '\t'])
-                    .or_else(|| line.split_once(char::is_whitespace))
-                    .unwrap_or((line, ""));
-                inventory.push(i + 1, ip, name)?;
+                inventory.push_line(i + 1, line)?;
             }
         }
         _ => anyhow::bail!("Выбери XLSX, XLS, TXT, CSV или TSV"),
