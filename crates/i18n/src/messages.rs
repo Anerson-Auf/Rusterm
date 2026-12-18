@@ -95,7 +95,9 @@ labels! {
     paste_control: "Paste blocked. Remove control characters from the text.", "Вставка заблокирована. Убери управляющие символы из текста.";
     paste_warning: "Line breaks can run commands immediately. Check the text and destination before pasting.", "Переносы строк могут сразу запустить команды. Перед вставкой проверь текст и адрес подключения.";
     paste_marks: "↵ marks a line break, ⇥ marks a tab", "↵ означает перенос строки, ⇥ означает табуляцию";
+    copy_action: "Copy", "Копировать";
     paste_action: "Paste", "Вставить";
+    select_all: "Select all", "Выделить всё";
     paste_content: "Clipboard preview", "Предпросмотр вставки";
     details: "Details", "Детали";
     session_error: "Session error", "Ошибка сеанса";

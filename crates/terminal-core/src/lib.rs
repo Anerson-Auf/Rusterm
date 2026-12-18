@@ -45,6 +45,11 @@ impl Dimensions for Size {
     }
 }
 
+pub enum SelectionUnit {
+    Word,
+    Line,
+}
+
 pub enum Input {
     Data(Vec<u8>),
     Resize(Size),
@@ -236,6 +241,29 @@ impl Screen {
         } else if let Some(s) = &mut self.term.selection {
             s.update(p, side);
         }
+    }
+
+    pub fn expand_selection(&mut self, unit: SelectionUnit) {
+        if let Some(selection) = &mut self.term.selection {
+            selection.ty = match unit {
+                SelectionUnit::Word => SelectionType::Semantic,
+                SelectionUnit::Line => SelectionType::Lines,
+            };
+            self.frame.dirty = true;
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        let start = Point::new(self.term.topmost_line(), Column(0));
+        let end = Point::new(self.term.bottommost_line(), self.term.last_column());
+        let mut selection = Selection::new(SelectionType::Simple, start, Side::Left);
+        selection.update(end, Side::Right);
+        self.term.selection = Some(selection);
+        self.frame.dirty = true;
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.term.selection.as_ref().is_some_and(|s| !s.is_empty())
     }
 
     pub fn selected(&self) -> Option<String> {
