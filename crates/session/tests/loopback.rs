@@ -168,9 +168,11 @@ impl russh_sftp::server::Handler for Directory {
             return Err(StatusCode::Eof);
         }
         self.listed = true;
+        let mut home = File::dummy("home");
+        home.attrs.permissions = Some(0o040755);
         Ok(Name {
             id,
-            files: vec![File::dummy("home"), File::dummy("../escape")],
+            files: vec![home, File::dummy("../escape")],
         })
     }
     async fn close(&mut self, id: u32, _: SftpHandle) -> Result<Status, StatusCode> {
@@ -519,6 +521,11 @@ async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
         }
     }
     assert!(listed && echoed);
+    assert_eq!(
+        tab.folders("/".into()).await,
+        Some(vec!["home".to_string()])
+    );
+    assert!(events.try_recv().is_err());
     drop(tab);
     assert!(matches!(
         events.recv().await?,

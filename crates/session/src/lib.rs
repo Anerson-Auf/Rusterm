@@ -24,8 +24,8 @@ mod remote;
 
 use async_channel::{Receiver, Sender, bounded};
 pub use profiles::{AgentProvider, LoginKey, Profile, ProfileWriter, Profiles};
-pub use rusterm_ssh_engine::AgentKey;
 use rusterm_sftp_engine::Listing;
+pub use rusterm_ssh_engine::AgentKey;
 use rusterm_terminal::Input;
 use std::path::PathBuf;
 use tokio::{runtime::Handle, sync::oneshot};
@@ -45,6 +45,11 @@ pub enum FileAction {
     CreateDirectory(String),
     Upload(PathBuf),
     Download(String, PathBuf),
+}
+
+struct FolderQuery {
+    path: String,
+    reply: oneshot::Sender<Vec<String>>,
 }
 
 pub struct Job {
@@ -106,6 +111,7 @@ impl SessionManager {
         let (input, rx) = input::channel(stop.clone(), size);
         let queue = input.queue.clone();
         let (files, jobs) = bounded(1);
+        let (folders, queries) = bounded(1);
         let (tx, finish, events) = SessionEvents::channel();
         let cancel = stop.clone();
         let overflow = Arc::new(AtomicBool::new(false));
@@ -113,28 +119,46 @@ impl SessionManager {
         let running = Running(self.active.clone());
         self.active.send_modify(|n| *n += 1);
         self.runtime.spawn(async move {
-            let _running=running;
-            let started=Instant::now();
-            let local=matches!(target,Target::Local);
+            let _running = running;
+            let started = Instant::now();
+            let local = matches!(target, Target::Local);
             tracing::info!(target:"rusterm",session=id.0,local,"session_started");
-            let result=match target {
-                Target::Local=>local::run(rx,tx.clone(),cancel.clone()).await,
-                Target::Ssh{profile,secret,pin}=>remote::run(profile,secret,pin,rx,jobs,tx.clone(),cancel.clone()).await,
+            let result = match target {
+                Target::Local => local::run(rx, tx.clone(), cancel.clone()).await,
+                Target::Ssh {
+                    profile,
+                    secret,
+                    pin,
+                } => {
+                    remote::run(
+                        profile,
+                        secret,
+                        pin,
+                        rx,
+                        (jobs, queries),
+                        tx.clone(),
+                        cancel.clone(),
+                    )
+                    .await
+                }
             };
             cancel.cancel();
             queue.close();
-            let state=if saturated.load(Ordering::Acquire) {
-                SessionState::Failed(SessionError{kind:Failure::InputOverflow,detail:"Input limit: 2 MiB".into()})
-            }else{
-                match result{
-                    Ok(reason)=>SessionState::Disconnected(reason),
-                    Err(error)=>SessionState::Failed(SessionError::from_error(error,local)),
+            let state = if saturated.load(Ordering::Acquire) {
+                SessionState::Failed(SessionError {
+                    kind: Failure::InputOverflow,
+                    detail: "Input limit: 2 MiB".into(),
+                })
+            } else {
+                match result {
+                    Ok(reason) => SessionState::Disconnected(reason),
+                    Err(error) => SessionState::Failed(SessionError::from_error(error, local)),
                 }
             };
-            let reason=match &state{
-                SessionState::Failed(error)=>format!("{:?}",error.kind),
-                SessionState::Disconnected(reason)=>format!("{reason:?}"),
-                _=>unreachable!(),
+            let reason = match &state {
+                SessionState::Failed(error) => format!("{:?}", error.kind),
+                SessionState::Disconnected(reason) => format!("{reason:?}"),
+                _ => unreachable!(),
             };
             let stats = queue.stats();
             tracing::info!(target: "rusterm",
@@ -155,6 +179,7 @@ impl SessionManager {
                 id,
                 input,
                 files,
+                folders,
                 stop,
                 overflow,
             },
@@ -167,11 +192,21 @@ pub struct Session {
     pub id: SessionId,
     input: input::InputSender,
     pub files: Sender<Job>,
+    folders: Sender<FolderQuery>,
     stop: CancellationToken,
     overflow: Arc<AtomicBool>,
 }
 
 impl Session {
+    pub fn folders(&self, path: String) -> impl Future<Output = Option<Vec<String>>> + use<> {
+        let requests = self.folders.clone();
+        async move {
+            let (reply, result) = oneshot::channel();
+            requests.send(FolderQuery { path, reply }).await.ok()?;
+            result.await.ok()
+        }
+    }
+
     pub fn write(&self, data: Vec<u8>) -> Result<(), InputError> {
         let result = self.input.write(data);
         if matches!(result, Err(InputError::Full)) {

@@ -203,6 +203,9 @@ impl Workspace {
     }
 
     fn switch(&mut self, id: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.current_mut() {
+            tab.files.close_location();
+        }
         self.retry = None;
         self.paste = None;
         self.equipment.visible = false;

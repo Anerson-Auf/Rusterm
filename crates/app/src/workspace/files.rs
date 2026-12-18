@@ -97,6 +97,10 @@ impl Browser {
         });
     }
 
+    pub(super) fn close_location(&mut self) {
+        self.location = None;
+    }
+
     pub(super) fn editing(&self) -> bool {
         self.create || self.location.is_some()
     }
