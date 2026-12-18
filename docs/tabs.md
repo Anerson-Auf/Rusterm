@@ -12,6 +12,12 @@ Drag a tab label onto another tab in the same group to put it in that position. 
 | Ctrl+Tab | Switch to the next tab in the new order |
 | Ctrl+Shift+Tab | Switch to the previous tab |
 
+## Read the status bar
+
+The footer shows the selected session's state, transport, encoding and terminal size. SSH RTT is the time to send a request through the authenticated connection and receive a reply. This includes time spent waiting for the SSH client and server. It is separate from the [local input queue](session-input.md).
+
+When keepalives are enabled Rusterm measures once after the shell opens, then at the configured interval with a minimum of 15 seconds between samples. If a probe takes over five seconds the value disappears. Rusterm waits for that reply before scheduling another probe. Set keepalive to zero to disable both periodic keepalives and latency measurements.
+
 ## Change shortcuts
 
 Open Keyboard shortcuts with Ctrl+Shift+K or find it in the command palette. Click a shortcut, press the replacement combination and choose Save. Esc cancels key capture. Press it again to discard the draft. Restore defaults also waits for Save.

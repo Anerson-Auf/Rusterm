@@ -97,13 +97,38 @@ async fn connect(
     }
 }
 
+async fn measure_latency(
+    session: &SshSession,
+    interval: u16,
+    timing: &watch::Sender<Option<Duration>>,
+) -> ! {
+    loop {
+        let probe = session.ping();
+        tokio::pin!(probe);
+        match tokio::time::timeout(Duration::from_secs(5), &mut probe).await {
+            Ok(latency) => {
+                timing.send_replace(latency);
+            }
+            Err(_) => {
+                timing.send_replace(None);
+                // russh queues global requests in order. Never leave a timed-out
+                // request behind and enqueue another while it still awaits a reply.
+                let _ = probe.await;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(u64::from(interval.max(15)))).await;
+    }
+}
+
 pub(super) async fn run(
     login: Login,
     mut rx: InputReader,
     jobs: Receiver<Job>,
     tx: Sender<Event>,
     stop: CancellationToken,
+    timing: watch::Sender<Option<Duration>>,
 ) -> Result<DisconnectReason> {
+    let interval = login.keepalive;
     let started = Instant::now();
     let session = tokio::select! {
         biased;
@@ -155,6 +180,7 @@ pub(super) async fn run(
         reason=write=>(reason,false),
         _=disconnected.wait_for(|s| *s==rusterm_ssh_engine::SessionState::Disconnected)=>(DisconnectReason::TransportLost,false),
         _=&mut files=>(DisconnectReason::User,true),
+        never=measure_latency(&session,interval,&timing), if interval>0 => never,
     };
     stop.cancel();
     let _ = tx.try_send(Event::State(SessionState::Disconnecting));

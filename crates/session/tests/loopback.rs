@@ -355,6 +355,7 @@ async fn check_idle_traffic(interval: u16) -> anyhow::Result<()> {
                     return std::io::Result::Ok(());
                 }
                 bytes.fetch_add(n, Ordering::Relaxed);
+                sleep(Duration::from_millis(30)).await;
                 to_server.write_all(&buf[..n]).await?;
             }
         };
@@ -379,12 +380,22 @@ async fn check_idle_traffic(interval: u16) -> anyhow::Result<()> {
         }
     }
     sleep(Duration::from_millis(100)).await;
+    if interval > 0 {
+        let mut latency = tab.watch_latency();
+        let measured = latency.wait_for(Option::is_some).await?.unwrap();
+        assert!(
+            measured >= Duration::from_millis(30),
+            "measured {measured:?}"
+        );
+    }
     let before = count.load(Ordering::Relaxed);
     sleep(Duration::from_millis(1600)).await;
     assert_eq!(count.load(Ordering::Relaxed) > before, interval > 0);
+    assert_eq!(tab.latency().is_some(), interval > 0);
     tab.write(b"ok".to_vec()).unwrap();
     assert!(matches!(events.recv().await?, Event::Output(bytes) if bytes.as_ref() == b"ok"));
     manager.shutdown().await;
+    assert!(tab.latency().is_none());
     relay.abort();
     server.abort();
     Ok(())

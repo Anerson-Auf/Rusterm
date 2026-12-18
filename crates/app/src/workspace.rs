@@ -11,6 +11,7 @@ mod paste;
 pub(crate) mod shortcuts;
 use shortcuts::{Binding, binding};
 mod startup;
+mod status;
 mod store;
 mod tabs;
 mod terminal;
@@ -361,7 +362,9 @@ impl Workspace {
             self.tabs.push(tab);
         }
         self.switch(Some(id), window, cx);
-        let route = self.current().unwrap().route.clone();
+        let tab = self.current().unwrap();
+        self.watch_latency(tab, cx);
+        let route = tab.route.clone();
         cx.spawn(async move |_, cx| {
             let mut pending = None;
             loop {
@@ -797,6 +800,6 @@ impl Render for Workspace {
                 )
             })
             .child(content)
-            .when(self.editor.is_none(), |d| d.child(self.footer(cx)))
+            .when(self.editor.is_none(), |d| d.child(self.footer(window, cx)))
     }
 }

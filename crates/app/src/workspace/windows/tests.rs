@@ -187,12 +187,19 @@ fn live_ssh_moves_between_windows_and_survives_closing_its_first_window(cx: &mut
             .collect::<String>()
             .contains(text)
     };
-    wait(cx, &runtime, &target, |v| contains(v, "before"));
+    wait(cx, &runtime, &target, |v| {
+        contains(v, "before") && v.current().unwrap().session.latency().is_some()
+    });
+    cx.simulate_window_resize(peer.window, size(px(580.), px(430.)));
     cx.update_window(peer.window, |_, w, cx| {
         w.render_frame(cx);
         let v = target.read(cx);
         assert_eq!(v.current().unwrap().session.id, attempt);
         assert_eq!(v.strip.pinned, 1);
+        assert!(w.find("status-connection").label().unwrap().contains("SSH"));
+        assert!(w.find("status-rtt").visible());
+        assert!(w.find("status-rtt").bounds().right() <= px(580.));
+        assert!(w.find("status-grid").bounds().right() < w.find("status-rtt").bounds().left());
         assert_eq!(v.manager.active(), 1);
         let server = Server {
             profile: account.clone(),
@@ -251,6 +258,11 @@ fn live_ssh_moves_between_windows_and_survives_closing_its_first_window(cx: &mut
     wait(cx, &runtime, &target, |v| {
         v.current().unwrap().state.closed() && v.manager.active() == 0
     });
+    cx.update_window(peer.window, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find_all("status-rtt").is_empty());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

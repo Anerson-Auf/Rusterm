@@ -138,6 +138,7 @@ impl SessionManager {
         let queue = input.queue.clone();
         let (files, jobs) = bounded(1);
         let (tx, finish, events) = SessionEvents::channel();
+        let (timing, latency) = watch::channel(None);
         let cancel = stop.clone();
         let overflow = Arc::new(AtomicBool::new(false));
         let saturated = overflow.clone();
@@ -151,10 +152,10 @@ impl SessionManager {
             let result=match target {
                 Target::Local=>local::run(rx,tx.clone(),cancel.clone()).await,
                 Target::Saved(login)=>remote::run(
-                    remote::Login::saved(login, keepalive), rx, jobs, tx.clone(), cancel.clone()
+                    remote::Login::saved(login, keepalive), rx, jobs, tx.clone(), cancel.clone(), timing
                 ).await,
                 Target::Ssh{profile,secret,pin}=>remote::run(
-                    remote::Login::manual(profile, secret, pin, keepalive), rx, jobs, tx.clone(), cancel.clone()
+                    remote::Login::manual(profile, secret, pin, keepalive), rx, jobs, tx.clone(), cancel.clone(), timing
                 ).await,
             };
             cancel.cancel();
@@ -193,6 +194,7 @@ impl SessionManager {
                 files,
                 stop,
                 overflow,
+                latency,
             },
             events,
         )
@@ -205,6 +207,7 @@ pub struct Session {
     pub files: Sender<Job>,
     stop: CancellationToken,
     overflow: Arc<AtomicBool>,
+    latency: watch::Receiver<Option<std::time::Duration>>,
 }
 
 impl Session {
@@ -218,6 +221,7 @@ impl Session {
             files: bounded(1).0,
             stop,
             overflow: Arc::new(AtomicBool::new(false)),
+            latency: watch::channel(None).1,
         }
     }
 
@@ -232,6 +236,17 @@ impl Session {
     pub fn resize(&self, size: Size) {
         self.input.resize(size);
     }
+    pub fn latency(&self) -> Option<std::time::Duration> {
+        if self.stop.is_cancelled() {
+            return None;
+        }
+        *self.latency.borrow()
+    }
+
+    pub fn watch_latency(&self) -> watch::Receiver<Option<std::time::Duration>> {
+        self.latency.clone()
+    }
+
     pub fn input_stats(&self) -> InputStats {
         self.input.queue.stats()
     }
