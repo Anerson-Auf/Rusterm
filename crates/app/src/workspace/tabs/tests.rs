@@ -44,6 +44,8 @@ fn pin_drag_and_shortcuts_preserve_active_session_and_order(cx: &mut TestAppCont
         w.render_frame(cx);
         assert_eq!(order(cx), [0, 1, 2, 3]);
         assert_eq!(view.read(cx).strip.pinned, 1);
+        assert!(w.find(("unpin", 0usize)).visible());
+        assert!(w.find_all(("close", 0usize)).is_empty());
         assert_eq!(view.read(cx).current().unwrap().session.id, id);
         w.press("ctrl-shift-pageup", cx);
         w.render_frame(cx);

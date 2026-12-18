@@ -70,6 +70,64 @@ fn mouse_reporting_obeys_application_mode() {
 }
 
 #[test]
+fn utf8_mouse_encodes_both_axes_and_switches_back_to_legacy_or_sgr() {
+    use rusterm_terminal::Mouse::*;
+    let mut screen = Screen::default();
+    screen.resize(Size {
+        cols: 240,
+        rows: 240,
+    });
+    screen.feed(b"\x1b[?1002h");
+    assert_eq!(
+        screen.mouse(Press, 222, 0, false, false).unwrap(),
+        b"\x1b[M \xff!"
+    );
+    assert_eq!(screen.mouse(Press, 223, 0, false, false), None);
+    screen.feed(b"\x1b[?1005h");
+    assert_eq!(
+        screen.mouse(Press, 94, 95, false, false).unwrap(),
+        b"\x1b[M \x7f\xc2\x80"
+    );
+    assert_eq!(
+        screen.mouse(Drag, 223, 222, true, true).unwrap(),
+        b"\x1b[MX\xc4\x80\xc3\xbf"
+    );
+    assert_eq!(
+        screen.mouse(Release, 223, 0, false, false).unwrap(),
+        b"\x1b[M#\xc4\x80!"
+    );
+    assert_eq!(
+        screen.mouse(Wheel(-2), 0, 223, false, false).unwrap(),
+        b"\x1b[Ma!\xc4\x80".repeat(2)
+    );
+    screen.feed(b"\x1b[?1005l");
+    assert_eq!(screen.mouse(Press, 223, 0, false, false), None);
+    screen.feed(b"\x1b[?1005h\x1b[?1006h");
+    assert_eq!(
+        screen.mouse(Press, 223, 0, false, false).unwrap(),
+        b"\x1b[<0;224;1M"
+    );
+}
+
+#[test]
+fn utf8_mouse_respects_the_two_byte_position_limit() {
+    use rusterm_terminal::Mouse::*;
+    let mut screen = Screen::default();
+    screen.resize(Size {
+        cols: 2016,
+        rows: 2,
+    });
+    screen.feed(b"\x1b[?1000h\x1b[?1005h");
+    assert_eq!(
+        screen.mouse(Press, 2014, 0, false, false).unwrap(),
+        b"\x1b[M \xdf\xbf!"
+    );
+    assert_eq!(screen.mouse(Press, 2015, 0, false, false), None);
+    assert_eq!(screen.mouse(Drag, 0, 0, false, false), None);
+    assert_eq!(screen.mouse(Wheel(0), 0, 0, false, false), None);
+}
+
+#[test]
 fn reconnect_preserves_history_but_resets_modes_and_partial_sequences() {
     let mut screen = Screen::default();
     screen.resize(Size { cols: 80, rows: 24 });

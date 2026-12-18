@@ -16,6 +16,8 @@ pub enum SshError {
     AgentKeyMissing,
     #[error("the SSH agent could not sign the login request")]
     AgentSigningFailed,
+    #[error("saved password unavailable for this login")]
+    PasswordUnavailable,
     #[error("Private key reader stopped")]
     KeyReaderStopped,
 
@@ -81,4 +83,32 @@ pub enum SshError {
 
     #[error("session state channel closed")]
     StateChannelClosed,
+}
+
+impl SshError {
+    pub fn is_network_connect_error(&self) -> bool {
+        use std::io::ErrorKind;
+        match self {
+            Self::ConnectionTimeout
+            | Self::ConnectionFailed(
+                russh::Error::ConnectionTimeout
+                | russh::Error::InactivityTimeout
+                | russh::Error::HUP,
+            ) => true,
+            Self::ConnectionFailed(russh::Error::IO(error)) => matches!(
+                error.kind(),
+                ErrorKind::ConnectionRefused
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::NetworkUnreachable
+                    | ErrorKind::HostUnreachable
+                    | ErrorKind::NetworkDown
+                    | ErrorKind::NotConnected
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::TimedOut
+                    | ErrorKind::UnexpectedEof
+            ),
+            _ => false,
+        }
+    }
 }

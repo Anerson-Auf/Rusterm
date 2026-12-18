@@ -1,4 +1,5 @@
 use super::{Profile, Profiles};
+use crate::credentials::CredentialStore;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, TransactionBehavior, params};
 use rusterm_i18n as tr;
@@ -6,26 +7,33 @@ use std::{
     fs,
     io::{self, Write},
     path::Path,
+    sync::Arc,
     time::Duration,
 };
 
+pub(crate) mod passwords;
 mod servers;
-pub use servers::{SavedServer, Server, ServerChange};
+pub use servers::{SavedServer, Server, ServerChange, ServerOptions};
 
 #[cfg(test)]
 mod tests;
 
 const APPLICATION: i32 = i32::from_be_bytes(*b"RSTM");
-const VERSION: i32 = 2;
+const VERSION: i32 = 4;
 
 pub struct ProfileWriter {
     db: Connection,
-    saved: std::sync::Arc<[SavedServer]>,
+    vault: Option<Arc<dyn CredentialStore>>,
+    saved: Arc<[SavedServer]>,
 }
 
 impl Profiles {
     /// Open a Rusterm data directory, importing its legacy profiles on first use.
     pub fn open(root: &Path) -> Result<Self> {
+        Self::open_with_store(root, crate::credentials::system())
+    }
+
+    pub fn open_with_store(root: &Path, vault: Option<Arc<dyn CredentialStore>>) -> Result<Self> {
         fs::create_dir_all(root)?;
         let mut db = Connection::open(root.join("profiles.sqlite3"))?;
         db.busy_timeout(Duration::from_secs(2))?;
@@ -46,13 +54,27 @@ impl Profiles {
         }
         if version < 2 {
             tx.execute_batch(include_str!("servers.sql"))?;
+        }
+        if version < 3 {
+            tx.execute_batch(
+                "ALTER TABLE saved_servers ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'",
+            )?;
+        }
+        if version < 4 {
+            tx.execute_batch(
+                "CREATE TABLE credential_refs (
+                    server_id INTEGER PRIMARY KEY REFERENCES saved_servers(id) ON DELETE RESTRICT,
+                    credential_id TEXT NOT NULL UNIQUE CHECK(length(credential_id)=36)
+                ) STRICT;",
+            )?;
             tx.pragma_update(None, "user_version", VERSION)?;
         }
-        let mut profiles = snapshot(&tx)?;
+        let mut profiles = snapshot(&tx, &vault)?;
         profiles.saved = servers::read(&tx)?;
         tx.commit()?;
         profiles.writer = Some(ProfileWriter {
             db,
+            vault,
             saved: profiles.saved.clone(),
         });
         Ok(profiles)
@@ -125,8 +147,12 @@ fn record_visit(db: &Connection, profile: &Profile) -> Result<()> {
     Ok(())
 }
 
-fn snapshot(db: &Connection) -> Result<Profiles> {
-    let mut profiles = Profiles::default();
+fn snapshot(db: &Connection, vault: &Option<Arc<dyn CredentialStore>>) -> Result<Profiles> {
+    let mut profiles = Profiles {
+        vault: vault.clone(),
+        passwords: passwords::references(db)?,
+        ..Default::default()
+    };
     let mut statement = db.prepare(
         "SELECT host, port, username, login_key FROM profiles ORDER BY last_used DESC LIMIT 20",
     )?;
@@ -162,7 +188,7 @@ impl ProfileWriter {
             "INSERT INTO known_hosts VALUES (?1, ?2) ON CONFLICT(endpoint) DO NOTHING",
             (profile.endpoint(), fingerprint),
         )?;
-        let mut next = snapshot(&tx)?;
+        let mut next = snapshot(&tx, &self.vault)?;
         next.saved = self.saved.clone();
         ensure!(
             next.fingerprint(profile).as_deref() == Some(fingerprint),
@@ -173,6 +199,14 @@ impl ProfileWriter {
     }
 
     pub fn remember(&mut self, profile: &Profile) -> Result<Profiles> {
+        self.remember_login(profile, None)
+    }
+
+    pub fn remember_login(
+        &mut self,
+        profile: &Profile,
+        password: Option<passwords::PasswordSave>,
+    ) -> Result<Profiles> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -188,9 +222,16 @@ impl ProfileWriter {
              (SELECT id FROM profiles ORDER BY last_used DESC LIMIT -1 OFFSET 20)",
             (),
         )?;
-        let mut next = snapshot(&tx)?;
+        let write = password
+            .map(|p| p.prepare(&tx, profile, self.vault.as_deref()))
+            .transpose()?;
+        let mut next = snapshot(&tx, &self.vault)?;
         next.saved = self.saved.clone();
-        tx.commit()?;
+        if let Some(write) = write {
+            write.save_and_commit(tx)?;
+        } else {
+            tx.commit()?;
+        }
         Ok(next)
     }
 }

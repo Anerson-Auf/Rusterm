@@ -1,12 +1,13 @@
 pub mod appearance;
+pub mod credentials;
 pub mod equipment;
 mod events;
 pub use events::SessionEvents;
 mod input;
 mod local;
 mod state;
-pub use input::InputError;
 use input::InputReader;
+pub use input::{InputError, InputStats};
 use rusterm_terminal::Size;
 pub use state::{DisconnectReason, Failure, SessionError, SessionState};
 use std::{
@@ -23,11 +24,13 @@ mod profiles;
 mod remote;
 
 use async_channel::{Receiver, Sender, bounded};
+pub use profiles::server_file;
 pub use profiles::{
-    AgentProvider, LoginKey, Profile, ProfileWriter, Profiles, SavedServer, Server, ServerChange,
+    AgentProvider, ForgetPassword, LoginKey, PasswordSave, Profile, ProfileWriter, Profiles,
+    SavedLogin, SavedServer, Server, ServerChange, ServerOptions,
 };
-pub use rusterm_ssh_engine::AgentKey;
 use rusterm_sftp_engine::Listing;
+pub use rusterm_ssh_engine::AgentKey;
 use rusterm_terminal::Input;
 use std::path::PathBuf;
 use tokio::{runtime::Handle, sync::oneshot};
@@ -35,6 +38,7 @@ use tokio_util::sync::CancellationToken;
 
 pub enum Target {
     Local,
+    Saved(SavedLogin),
     Ssh {
         profile: Profile,
         secret: String,
@@ -47,6 +51,11 @@ pub enum FileAction {
     CreateDirectory(String),
     Upload(PathBuf),
     Download(String, PathBuf),
+}
+
+struct FolderQuery {
+    path: String,
+    reply: oneshot::Sender<Vec<String>>,
 }
 
 pub struct Job {
@@ -102,11 +111,22 @@ impl SessionManager {
     }
 
     pub fn start(&self, target: Target, size: Size) -> (Session, SessionEvents) {
+        self.start_with_keepalive(target, size, ServerOptions::default().keepalive)
+    }
+
+    pub fn start_with_keepalive(
+        &self,
+        target: Target,
+        size: Size,
+        keepalive: u16,
+    ) -> (Session, SessionEvents) {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = SessionId(NEXT.fetch_add(1, Ordering::Relaxed));
         let stop = self.shutdown.child_token();
         let (input, rx) = input::channel(stop.clone(), size);
+        let queue = input.queue.clone();
         let (files, jobs) = bounded(1);
+        let (folders, queries) = bounded(1);
         let (tx, finish, events) = SessionEvents::channel();
         let cancel = stop.clone();
         let overflow = Arc::new(AtomicBool::new(false));
@@ -114,29 +134,67 @@ impl SessionManager {
         let running = Running(self.active.clone());
         self.active.send_modify(|n| *n += 1);
         self.runtime.spawn(async move {
-            let _running=running;
-            let started=Instant::now();
-            let local=matches!(target,Target::Local);
+            let _running = running;
+            let started = Instant::now();
+            let local = matches!(target, Target::Local);
             tracing::info!(target:"rusterm",session=id.0,local,"session_started");
-            let result=match target {
-                Target::Local=>local::run(rx,tx.clone(),cancel.clone()).await,
-                Target::Ssh{profile,secret,pin}=>remote::run(profile,secret,pin,rx,jobs,tx.clone(),cancel.clone()).await,
-            };
-            cancel.cancel();
-            let state=if saturated.load(Ordering::Acquire) {
-                SessionState::Failed(SessionError{kind:Failure::InputOverflow,detail:"Input limit: 2 MiB".into()})
-            }else{
-                match result{
-                    Ok(reason)=>SessionState::Disconnected(reason),
-                    Err(error)=>SessionState::Failed(SessionError::from_error(error,local)),
+            let result = match target {
+                Target::Local => local::run(rx, tx.clone(), cancel.clone()).await,
+                Target::Saved(login) => {
+                    remote::run(
+                        remote::Login::saved(login, keepalive),
+                        rx,
+                        (jobs, queries),
+                        tx.clone(),
+                        cancel.clone(),
+                    )
+                    .await
+                }
+                Target::Ssh {
+                    profile,
+                    secret,
+                    pin,
+                } => {
+                    remote::run(
+                        remote::Login::manual(profile, secret, pin, keepalive),
+                        rx,
+                        (jobs, queries),
+                        tx.clone(),
+                        cancel.clone(),
+                    )
+                    .await
                 }
             };
-            let reason=match &state{
-                SessionState::Failed(error)=>format!("{:?}",error.kind),
-                SessionState::Disconnected(reason)=>format!("{reason:?}"),
-                _=>unreachable!(),
+            cancel.cancel();
+            queue.close();
+            let state = if saturated.load(Ordering::Acquire) {
+                SessionState::Failed(SessionError {
+                    kind: Failure::InputOverflow,
+                    detail: "Input limit: 2 MiB".into(),
+                })
+            } else {
+                match result {
+                    Ok(reason) => SessionState::Disconnected(reason),
+                    Err(error) => SessionState::Failed(SessionError::from_error(error, local)),
+                }
             };
-            tracing::info!(target:"rusterm",session=id.0,elapsed_ms=started.elapsed().as_millis() as u64,reason,"session_finished");
+            let reason = match &state {
+                SessionState::Failed(error) => format!("{:?}", error.kind),
+                SessionState::Disconnected(reason) => format!("{reason:?}"),
+                _ => unreachable!(),
+            };
+            let stats = queue.stats();
+            tracing::info!(target: "rusterm",
+                session = id.0,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                reason,
+                input_peak_bytes = stats.peak_bytes,
+                input_discarded_bytes = stats.discarded_bytes,
+                input_batches = stats.batches,
+                input_wait_p95_us = stats.wait_p95_us,
+                pending_events = tx.len(),
+                "session_finished"
+            );
             finish(state);
         });
         (
@@ -144,6 +202,7 @@ impl SessionManager {
                 id,
                 input,
                 files,
+                folders,
                 stop,
                 overflow,
             },
@@ -156,24 +215,38 @@ pub struct Session {
     pub id: SessionId,
     input: input::InputSender,
     pub files: Sender<Job>,
+    folders: Sender<FolderQuery>,
     stop: CancellationToken,
     overflow: Arc<AtomicBool>,
 }
 
 impl Session {
+    pub fn folders(&self, path: String) -> impl Future<Output = Option<Vec<String>>> + use<> {
+        let requests = self.folders.clone();
+        async move {
+            let (reply, result) = oneshot::channel();
+            requests.send(FolderQuery { path, reply }).await.ok()?;
+            result.await.ok()
+        }
+    }
+
     pub fn write(&self, data: Vec<u8>) -> Result<(), InputError> {
         let result = self.input.write(data);
         if matches!(result, Err(InputError::Full)) {
             self.overflow.store(true, Ordering::Release);
-            self.stop.cancel();
+            self.disconnect();
         }
         result
     }
     pub fn resize(&self, size: Size) {
         self.input.resize(size);
     }
+    pub fn input_stats(&self) -> InputStats {
+        self.input.queue.stats()
+    }
     pub fn disconnect(&self) {
         self.stop.cancel();
+        self.input.queue.close();
     }
 }
 

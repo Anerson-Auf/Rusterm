@@ -19,7 +19,6 @@ impl Workspace {
             return false;
         };
         if self.editor.is_some()
-            || self.commands.is_some()
             || self.shortcuts.is_some()
             || self.paste.is_some()
             || active.files.layout == files::Layout::Files

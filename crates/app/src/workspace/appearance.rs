@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 mod typography;
+pub(super) use typography::Controls as FontControls;
 
 use super::*;
 use gpui_kit::component::{Theme, ThemeMode, input::InputEvent};
@@ -11,7 +12,7 @@ type Label = fn() -> &'static str;
 const PRESETS: [(Label, Palette); 5] = [
     (
         tr::graphite,
-        Palette::from_values([0x111214, 0x1c1e21, 0xe7e8eb, 0xebbd82, 0x111214, 0xe5e5e3]),
+        Palette::from_values([0x111111, 0x1b1b1b, 0xe9e9e7, 0xebbd82, 0x0d0d0d, 0xe5e5e3]),
     ),
     (
         tr::north,

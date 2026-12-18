@@ -1,5 +1,8 @@
 use anyhow::{Context, Result, bail, ensure};
-use russh_sftp::{client::SftpSession, protocol::OpenFlags};
+use russh_sftp::{
+    client::{SftpSession, error::Error},
+    protocol::{OpenFlags, StatusCode},
+};
 use rusterm_i18n as tr;
 use rusterm_ssh_engine::SshSession;
 use std::{
@@ -143,6 +146,15 @@ impl Files {
         Ok(())
     }
 
+    async fn require_free_name(&self, path: &str) -> Result<()> {
+        // LSTAT also detects dangling symlinks. Permission errors do not imply absence.
+        match self.0.symlink_metadata(path).await {
+            Err(Error::Status(status)) if status.status_code == StatusCode::NoSuchFile => Ok(()),
+            Err(error) => Err(error.into()),
+            Ok(_) => bail!(tr::file_exists()),
+        }
+    }
+
     pub async fn upload(
         &self,
         directory: &str,
@@ -158,10 +170,7 @@ impl Files {
         let mut input = File::open(local).await?;
         let metadata = input.metadata().await?;
         ensure!(metadata.is_file(), tr::regular_file());
-        ensure!(
-            !self.0.try_exists(target.as_str()).await?,
-            tr::file_exists()
-        );
+        self.require_free_name(&target).await?;
         let temp = join(
             directory,
             &format!(".rusterm-{}.part", uuid::Uuid::new_v4()),
@@ -177,6 +186,9 @@ impl Files {
             transfer(&mut input, &mut output, metadata.len(), cancel, progress).await?;
             output.shutdown().await?;
             ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
+            self.require_free_name(&target).await?;
+            ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
+            // Use standard SFTP RENAME. The POSIX extension can replace an existing target.
             self.0.rename(temp.as_str(), target).await?;
             Ok(())
         }

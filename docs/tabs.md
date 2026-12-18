@@ -2,7 +2,7 @@
 
 Use the pin beside a tab name to move it to the front. Pinning keeps the current session active. In wide windows the pinned group scrolls separately so you can keep a server in view while working through the other tabs. In a narrow window all tabs share one strip, with pins first.
 
-Drag a tab label onto another tab in the same group to put it in that position. Use the pin button to change groups. Closing a pinned session works the same way as closing any other session.
+Drag a tab label onto another tab in the same group to put it in that position. Use the pin button to change groups. The pin replaces the close button on a pinned tab. Right-click a tab for Pin, Duplicate or Close. Duplicating an SSH tab reopens its connection form with the password field empty.
 
 | Shortcut | Action |
 | --- | --- |
@@ -14,7 +14,7 @@ Drag a tab label onto another tab in the same group to put it in that position. 
 
 ## Change shortcuts
 
-Open Keyboard shortcuts with Ctrl+Shift+K or find it in the command palette. Click a shortcut, press the replacement combination and choose Save. Esc cancels key capture. Press it again to discard the draft. Restore defaults also waits for Save.
+Open Keyboard shortcuts with Ctrl+Shift+K or find it in the command palette. Click a shortcut, press the replacement combination and choose Save. Esc cancels key capture. Press it again to discard the draft. Restore defaults also waits for Save. Ctrl+K always opens the title bar search, even if you reassign Ctrl+Shift+P.
 
 The nine workspace actions use Ctrl+Shift with a letter, a digit, Enter, Page Up or Page Down. Copy, paste and text editing shortcuts are reserved. To swap two shortcuts, assign one to an unused key first. Ctrl+Tab and Ctrl+Shift+Tab keep their usual navigation behavior.
 
@@ -22,9 +22,9 @@ Rusterm saves the bindings in `%LOCALAPPDATA%\Rusterm\shortcuts.json`. Changes t
 
 ## Find a command, tab or server
 
-Press Ctrl+Shift+P or click the search button in the title bar. Type a command name, part of an open tab label, a host or a server tag. Search covers saved folders even when the sidebar shows only favorites. Use the arrow keys to select a result and Enter to open it. Esc returns focus to the previous input.
+Press Ctrl+K or Ctrl+Shift+P, or click the search field in the title bar. Type a command name, part of an open tab label, a host or a server tag. Search covers saved folders even when the sidebar shows only favorites. Use the arrow keys to select a result and Enter to open it. Esc returns focus to the previous input.
 
-Choosing a tab switches to the running session. Choosing a saved server fills the connection form and clears the password. Review the address and choose Connect when ready.
+Choosing a tab switches to the running session. Choosing a saved or recent server fills the connection form and clears the password. Review the address and choose Connect when ready.
 
 ## Split a terminal
 

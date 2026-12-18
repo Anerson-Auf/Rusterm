@@ -24,6 +24,7 @@ pub struct SshSession {
     pub(crate) handle: Handle<SshHandler>,
     state_sender: watch::Sender<SessionState>,
     state: watch::Receiver<SessionState>,
+    pub(crate) routes: crate::forwarding::Routes,
 }
 
 impl SshSession {
@@ -38,11 +39,13 @@ impl SshSession {
         let (sender, receiver) = watch::channel(SessionState::Connecting);
 
         let ssh_config = Arc::new(client::Config {
-            keepalive_interval: Some(cfg.keep_alive_cfg.interval),
+            keepalive_interval: (!cfg.keep_alive_cfg.interval.is_zero())
+                .then_some(cfg.keep_alive_cfg.interval),
             keepalive_max: cfg.keep_alive_cfg.max_attempts,
             ..Default::default()
         });
 
+        let routes = crate::forwarding::Routes::default();
         let rejected = Arc::new(std::sync::OnceLock::new());
         let mut handle = timeout(
             cfg.connect_timeout,
@@ -53,6 +56,7 @@ impl SshSession {
                     expected: cfg.fingerprint,
                     rejected: rejected.clone(),
                     state_sender: sender.clone(),
+                    routes: routes.clone(),
                 },
             ),
         )
@@ -91,6 +95,7 @@ impl SshSession {
             handle,
             state_sender: sender,
             state: receiver,
+            routes,
         })
     }
 
