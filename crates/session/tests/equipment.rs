@@ -131,10 +131,28 @@ fn manual_resume_does_not_repeat_completed_or_ambiguous_commands() {
     for status in [
         Status::Checked,
         Status::ChangedKey,
+        Status::HandshakeFailed,
+        Status::CommandFailed(1, 42),
+        Status::ExecRejected(1),
         Status::Executing(1),
         Status::Uncertain(1),
     ] {
         assert!(!status.eligible());
     }
     assert!(Status::Offline.eligible());
+}
+
+#[test]
+fn retry_only_transport_errors_before_login() {
+    use rusterm_ssh_engine::SshError;
+    use std::io::ErrorKind;
+    let io = |kind: ErrorKind| SshError::ConnectionFailed(russh::Error::IO(kind.into()));
+    assert!(io(ErrorKind::ConnectionRefused).is_network_connect_error());
+    assert!(io(ErrorKind::UnexpectedEof).is_network_connect_error());
+    assert!(SshError::ConnectionTimeout.is_network_connect_error());
+    assert!(!io(ErrorKind::InvalidData).is_network_connect_error());
+    assert!(!io(ErrorKind::PermissionDenied).is_network_connect_error());
+    assert!(!SshError::ConnectionFailed(russh::Error::Disconnect).is_network_connect_error());
+    assert!(!SshError::AuthenticationTimeout.is_network_connect_error());
+    assert!(!SshError::AuthenticationRejected.is_network_connect_error());
 }

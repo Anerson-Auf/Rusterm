@@ -1,3 +1,4 @@
+mod activity;
 mod cache;
 mod crumbs;
 mod filter;
@@ -31,11 +32,12 @@ pub(super) struct Browser {
     reading: bool,
     preview: Option<Preview>,
     pub layout: Layout,
-    split: f32,
     local: local::Local,
     selected_local: BTreeSet<String>,
     selected_remote: BTreeSet<String>,
     queue: Queue,
+    activity: activity::Activity,
+    selected_bytes: [u64; 2],
     refresh_local: bool,
     pub list: Option<Arc<Listing>>,
     remote_filter: Option<filter::Filter>,
@@ -89,11 +91,12 @@ impl Browser {
             reading: false,
             preview: None,
             layout: Layout::Terminal,
-            split: 0.52,
             local: local::Local::default(),
             selected_local: BTreeSet::new(),
             selected_remote: BTreeSet::new(),
             queue: Queue::default(),
+            activity: Default::default(),
+            selected_bytes: [0; 2],
             refresh_local: false,
             list: None,
             remote_filter: None,
@@ -117,6 +120,10 @@ impl Browser {
         self.name.update(cx, |field, cx| {
             field.set_placeholder(tr::folder_name(), w, cx)
         });
+    }
+
+    pub(super) fn close_location(&mut self) {
+        self.location = None;
     }
 
     pub(super) fn editing(&self) -> bool {
@@ -257,6 +264,10 @@ impl Browser {
     pub fn failed(&mut self, error: String) {
         self.reading = false;
         self.preview = None;
+        self.activity.end(
+            false,
+            self.pending.as_ref().is_some_and(|job| job.is_cancelled()),
+        );
         self.navigation = Navigation::Open;
         self.queue = Queue::default();
         self.selected_local.clear();
@@ -301,6 +312,7 @@ impl Tab {
         } else {
             action
         };
+        self.files.activity.begin(&directory, &action);
         self.files.refresh_local = matches!(action, FileAction::Download(..));
         self.files.transfer = matches!(action, FileAction::Upload(_) | FileAction::Download(..));
         self.files.status = None;
@@ -490,6 +502,7 @@ impl Workspace {
                 .min_h_0(),
             );
         }
+        let panel = panel.child(browser.selection_summary(Side::Remote, cx));
         Self::navigation_buttons(panel, Side::Remote, cx)
             .when(!busy, |d| Self::drop_zone(d, Side::Remote, None, cx))
             .test_support()

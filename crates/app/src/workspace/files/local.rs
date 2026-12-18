@@ -230,6 +230,7 @@ impl Workspace {
             .flex_1()
             .min_h_0(),
         )
+        .child(tab.files.selection_summary(Side::Local, cx))
         .when(!busy, |d| Self::drop_zone(d, Side::Local, None, cx))
         .test_support()
     }
