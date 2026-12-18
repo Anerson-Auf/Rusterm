@@ -419,7 +419,7 @@ impl Workspace {
             .child(tabs)
             .child(self.language_button(cx))
             .child(
-                icon("colors", IconName::Palette, tr::palette())
+                icon("colors", IconName::Palette, tr::appearance())
                     .on_click(cx.listener(|this, _, w, cx| this.open_colors(w, cx))),
             )
             .child(

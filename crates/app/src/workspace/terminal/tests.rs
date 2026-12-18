@@ -71,7 +71,7 @@ fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestApp
         w.render_frame(cx);
         let close = w.find(("close", 99usize));
         assert!(close.visible() && close.bounds().right() <= w.find("language").bounds().left());
-        assert_eq!(view.read(cx).tabs[99].terminal.scale, 1.25);
+        assert_eq!(view.read(cx).tabs[99].terminal.metrics.scale, 1.25);
         view.update(cx, |v, _| {
             v.tabs[99].state = rusterm_session::SessionState::Disconnecting;
         });
@@ -320,6 +320,82 @@ fn paste_preview_requires_the_original_active_session(cx: &mut TestAppContext) {
         assert!(view.read(cx).paste.is_none());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn fractional_dpi_keeps_selection_and_size_reports_on_the_same_grid(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent, Modifiers, MouseButton, MouseDownEvent, point};
+    use rusterm_session::appearance::{Appearance, Typography};
+
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        appearance::apply(
+            Appearance {
+                palette: appearance::default_palette(),
+                typography: Typography {
+                    size: 23,
+                    gap: 5,
+                    ..Default::default()
+                },
+            },
+            cx,
+        );
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = rusterm_session::SessionState::Ready;
+        });
+    })
+    .unwrap();
+    for scale in [1.0, 1.25, 1.5, 2.] {
+        cx.simulate_window_scale_factor_change(handle, scale);
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            let origin = view.read(cx).origin;
+            let position = view.update(cx, |v, _| {
+                let tab = v.current_mut().unwrap();
+                let metrics = &tab.terminal.metrics;
+                assert_eq!(metrics.scale, scale);
+                assert_eq!(metrics.size, 23.);
+                let cell = metrics.cell * scale;
+                let line = metrics.line * scale;
+                assert!((cell - cell.round()).abs() < 0.001);
+                assert!((line - line.round()).abs() < 0.001);
+                let grid = tab.screen.size();
+                let width = grid.cols * cell.round() as u16;
+                let height = grid.rows * line.round() as u16;
+                assert_eq!(
+                    tab.screen.feed(b"\x1b[14t"),
+                    format!("\x1b[4;{height};{width}t").as_bytes()
+                );
+                tab.screen.feed(b"\x1b[2J\x1b[6;21Htarget");
+                origin + point(px(21.3 * metrics.cell), px(5.5 * metrics.line))
+            });
+            w.render_frame(cx);
+            w.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count: 2,
+                    modifiers: Modifiers::default(),
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx)
+                    .current()
+                    .unwrap()
+                    .screen
+                    .selected()
+                    .as_deref(),
+                Some("target")
+            );
+        })
+        .unwrap();
+    }
 }
 
 #[gpui_kit::test]

@@ -7,8 +7,9 @@ pub(super) mod find;
 #[cfg(test)]
 mod tests;
 
-const CELL: f32 = 9.;
-const LINE: f32 = 19.;
+mod metrics;
+use metrics::Metrics;
+use rusterm_terminal::CursorShape;
 
 fn rect(window: &mut Window, origin: Point<Pixels>, width: f32, height: f32, color: u32) {
     window.paint_quad(fill(
@@ -25,7 +26,7 @@ const MAX_LINES: usize = 512 * 1024 / size_of::<ShapedLine>();
 pub(super) struct FrameCache {
     rows: Vec<Vec<Span>>,
     retained: usize,
-    scale: f32,
+    metrics: Metrics,
 }
 
 struct Span {
@@ -41,12 +42,8 @@ enum Glyphs {
     Uncached(SharedString),
 }
 
-fn shape(value: SharedString, style: Style, window: &Window) -> ShapedLine {
-    let mut face = font(if cfg!(windows) {
-        "Consolas"
-    } else {
-        "monospace"
-    });
+fn shape(value: SharedString, style: Style, metrics: &Metrics, window: &Window) -> ShapedLine {
+    let mut face = font(metrics.family.clone());
     if style.bold {
         face.weight = FontWeight::BOLD;
     }
@@ -61,18 +58,17 @@ fn shape(value: SharedString, style: Style, window: &Window) -> ShapedLine {
         underline: None,
         strikethrough: None,
     };
-    let force = value.is_ascii().then(|| px(CELL));
+    let force = value.is_ascii().then(|| px(metrics.cell));
     window
         .text_system()
-        .shape_line(value, px(16.), &[text], force)
+        .shape_line(value, px(metrics.size), &[text], force)
 }
 
 impl FrameCache {
     fn update(&mut self, screen: &mut Screen, focused: bool, window: &Window) {
         let height = usize::from(screen.size().rows);
-        let reset = self.rows.len() != height || window.scale_factor() != self.scale;
+        let reset = self.rows.len() != height;
         if reset {
-            self.scale = window.scale_factor();
             self.rows.clear();
             self.rows.resize_with(height, Vec::new);
             self.retained = 0;
@@ -89,7 +85,12 @@ impl FrameCache {
                     Glyphs::Blank
                 } else if self.retained < MAX_LINES {
                     self.retained += 1;
-                    Glyphs::Cached(Box::new(shape(run.text.into(), run.style, window)))
+                    Glyphs::Cached(Box::new(shape(
+                        run.text.into(),
+                        run.style,
+                        &self.metrics,
+                        window,
+                    )))
                 } else {
                     Glyphs::Uncached(run.text.into())
                 };
@@ -103,36 +104,98 @@ impl FrameCache {
         });
     }
 
-    fn paint(&self, background: u32, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    fn paint(
+        &self,
+        background: u32,
+        cursor: u32,
+        origin: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let cell = self.metrics.cell;
+        let line_height = self.metrics.line;
+        let stroke = (self.metrics.scale * 1.5).round().max(1.) / self.metrics.scale;
         for (index, row) in self.rows.iter().enumerate() {
             for run in row {
-                let start = origin + point(px(run.col as f32 * CELL), px(index as f32 * LINE));
+                let start =
+                    origin + point(px(run.col as f32 * cell), px(index as f32 * line_height));
                 let style = run.style;
-                let width = run.width as f32 * CELL;
+                let width = run.width as f32 * cell;
                 if style.bg != background {
-                    rect(window, start, width, LINE, style.bg);
+                    rect(window, start, width, line_height, style.bg);
                 }
                 if style.underline {
                     rect(
                         window,
-                        start + point(px(0.), px(LINE - 2.)),
+                        start + point(px(0.), px(line_height - 2.)),
                         width,
                         1.,
                         style.fg,
                     );
                 }
                 if style.strike {
-                    rect(window, start + point(px(0.), px(10.)), width, 1., style.fg);
+                    rect(
+                        window,
+                        start + point(px(0.), px(line_height * 0.5)),
+                        width,
+                        1.,
+                        style.fg,
+                    );
                 }
 
+                match style.cursor {
+                    Some(CursorShape::Beam) => rect(window, start, stroke, line_height, cursor),
+                    Some(CursorShape::Underline) => rect(
+                        window,
+                        start + point(px(0.), px(line_height - stroke)),
+                        width,
+                        stroke,
+                        cursor,
+                    ),
+                    _ => {}
+                }
                 let line = match &run.text {
                     Glyphs::Blank => continue,
                     Glyphs::Cached(line) => &**line,
-                    Glyphs::Uncached(value) => &shape(value.clone(), style, window),
+                    Glyphs::Uncached(value) => &shape(value.clone(), style, &self.metrics, window),
                 };
-                let _ = line.paint(start, px(LINE), TextAlign::Left, None, window, cx);
+                let _ = line.paint(start, px(line_height), TextAlign::Left, None, window, cx);
             }
         }
+    }
+}
+
+pub(super) struct Preview {
+    screen: Screen,
+    frame: FrameCache,
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        let mut screen = Screen::default();
+        screen.resize(GridSize { cols: 48, rows: 2 });
+        screen.feed(b"$ cd /srv/app\r\n$ ls -lh ");
+        Self {
+            screen,
+            frame: FrameCache::default(),
+        }
+    }
+}
+
+impl Preview {
+    pub(super) fn paint(
+        &mut self,
+        colors: rusterm_terminal::TerminalColors,
+        text: &rusterm_session::appearance::Typography,
+        bounds: Bounds<Pixels>,
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        self.screen.set_colors(colors);
+        self.frame.configure(&mut self.screen, text, bounds.size, w);
+        self.frame.update(&mut self.screen, true, w);
+        self.frame
+            .paint(colors.background, colors.cursor, bounds.origin, w, cx);
     }
 }
 
@@ -174,11 +237,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let offset = position - self.origin;
-        let col = f32::from(offset.x).max(0.) / CELL;
-        let row = (f32::from(offset.y).max(0.) / LINE) as usize;
         let Some(tab) = self.current_mut() else {
             return;
         };
+        let metrics = &tab.terminal.metrics;
+        let col = f32::from(offset.x).max(0.) / metrics.cell.max(1.);
+        let row = (f32::from(offset.y).max(0.) / metrics.line.max(1.)) as usize;
         if !modifiers.shift && tab.state.ready() && tab.screen.reports_mouse() {
             if let Some(bytes) =
                 tab.screen
@@ -268,17 +332,25 @@ impl Workspace {
                     let Some(tab) = this.current_mut().filter(|t| t.id == id) else {
                         return;
                     };
-                    let size = GridSize {
-                        cols: ((f32::from(bounds.size.width) / CELL) as u16).clamp(2, 1000),
-                        rows: ((f32::from(bounds.size.height) / LINE) as u16).clamp(1, 500),
-                    };
+                    let size = tab.terminal.configure(
+                        &mut tab.screen,
+                        appearance::typography(cx),
+                        bounds.size,
+                        w,
+                    );
                     if tab.state.ready() && tab.screen.resize(size) {
                         tab.session.resize(size);
                         cx.notify();
                     }
                     tab.terminal.update(&mut tab.screen, focused, w);
+                    let colors = tab.screen.colors();
+                    let cursor = if focused {
+                        colors.cursor
+                    } else {
+                        colors.foreground
+                    };
                     tab.terminal
-                        .paint(tab.screen.colors().background, bounds.origin, w, cx);
+                        .paint(colors.background, cursor, bounds.origin, w, cx);
                 });
             },
         )
@@ -320,7 +392,9 @@ impl Workspace {
                 }
             }))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
-                let delta = f32::from(e.delta.pixel_delta(px(LINE)).y) / LINE;
+                let Some(tab) = this.current() else { return };
+                let line = tab.terminal.metrics.line.max(1.);
+                let delta = f32::from(e.delta.pixel_delta(px(line)).y) / line;
                 if delta != 0. {
                     let lines = (delta.abs().ceil() * delta.signum()) as i32;
                     this.mouse(e.position, Mouse::Wheel(lines), 0, e.modifiers, cx);
