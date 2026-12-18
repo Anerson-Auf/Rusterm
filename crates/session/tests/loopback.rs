@@ -252,7 +252,7 @@ async fn verifies_host_and_multiplexes_shell_and_files() -> anyhow::Result<()> {
     timeout(Duration::from_secs(12), exercise_connection()).await?
 }
 
-async fn exercise_connection() -> anyhow::Result<()> {
+async fn loopback_server() -> anyhow::Result<(u16, String, tokio::task::JoinHandle<()>)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
@@ -271,6 +271,11 @@ async fn exercise_connection() -> anyhow::Result<()> {
             });
         }
     });
+    Ok((port, fingerprint, server))
+}
+
+async fn exercise_connection() -> anyhow::Result<()> {
+    let (port, fingerprint, server) = loopback_server().await?;
     let config = |fingerprint| Config {
         host: "127.0.0.1".into(),
         port,
@@ -307,7 +312,7 @@ async fn exercise_connection() -> anyhow::Result<()> {
     shell.input.close().await?;
     ssh.disconnect(Disconnect::ByApplication, "test").await?;
     exercise_tab(port, &fingerprint).await?;
-    exercise_parallel(port, &fingerprint).await?;
+    exercise_cancel(port).await?;
     exercise_equipment(port, &fingerprint).await?;
     server.abort();
     Ok(())
@@ -425,20 +430,17 @@ fn profile(port: u16) -> rusterm_session::Profile {
     }
 }
 
-async fn exercise_parallel(port: u16, pin: &str) -> anyhow::Result<()> {
+async fn exercise_cancel(port: u16) -> anyhow::Result<()> {
     use rusterm_session::{DisconnectReason, Event, SessionManager, SessionState, Target};
     let manager = SessionManager::new(tokio::runtime::Handle::current());
-    let start = |pin| {
-        manager.start(
-            Target::Ssh {
-                profile: profile(port),
-                secret: "test".into(),
-                pin,
-            },
-            Default::default(),
-        )
-    };
-    let (waiting, events) = start(None);
+    let (waiting, events) = manager.start(
+        Target::Ssh {
+            profile: profile(port),
+            secret: "test".into(),
+            pin: None,
+        },
+        Default::default(),
+    );
     let Event::Verify(_, answer) = events.recv().await? else {
         anyhow::bail!("missing trust prompt")
     };
@@ -448,33 +450,85 @@ async fn exercise_parallel(port: u16, pin: &str) -> anyhow::Result<()> {
         Event::State(SessionState::Disconnected(DisconnectReason::User))
     ));
     assert!(answer.send(()).is_err());
-    let tabs: Vec<_> = (0..4).map(|_| start(Some(pin.into()))).collect();
-    for (i, (tab, events)) in tabs.iter().enumerate() {
-        loop {
-            match events.recv().await? {
-                Event::State(SessionState::Ready) => break,
-                Event::State(state) if !state.closed() => {}
-                _ => anyhow::bail!("connection failed"),
-            }
-        }
-        tab.write(vec![i as u8]).unwrap();
-        assert!(matches!(events.recv().await?,Event::Output(data) if data.as_ref()==[i as u8]));
-    }
-    assert_eq!(manager.active(), 4);
-    tabs[0].0.write(b"drop".to_vec()).unwrap();
-    let events = &tabs[0].1;
-    assert!(matches!(
-        events.recv().await?,
-        Event::State(SessionState::Disconnecting)
-    ));
-    assert!(matches!(
-        events.recv().await?,
-        Event::State(SessionState::Disconnected(DisconnectReason::TransportLost))
-    ));
-    tabs[1].0.write(b"alive".to_vec()).unwrap();
-    assert!(matches!(tabs[1].1.recv().await?,Event::Output(data) if data.as_ref()==b"alive"));
     manager.shutdown().await;
     assert_eq!(manager.active(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reconnect_keeps_thirty_sessions_isolated() -> anyhow::Result<()> {
+    timeout(Duration::from_secs(45), exercise_reconnect()).await?
+}
+
+async fn exercise_reconnect() -> anyhow::Result<()> {
+    use rusterm_session::{
+        DisconnectReason, Event, InputError, SessionManager, SessionState, Target,
+    };
+    const COUNT: usize = 30;
+    const LOST: usize = 14;
+    let servers = [
+        loopback_server().await?,
+        loopback_server().await?,
+        loopback_server().await?,
+    ];
+    let manager = SessionManager::new(tokio::runtime::Handle::current());
+    let start = |i: usize| {
+        let (port, pin, _) = &servers[i % servers.len()];
+        manager.start(
+            Target::Ssh {
+                profile: profile(*port),
+                secret: "test".into(),
+                pin: Some(pin.clone()),
+            },
+            Default::default(),
+        )
+    };
+    let mut ids = std::collections::HashSet::new();
+    let mut tabs: Vec<_> = (0..COUNT).map(start).collect();
+    for round in 0..=1 {
+        for (i, (tab, events)) in tabs.iter().enumerate() {
+            if round == 0 || i == LOST {
+                assert!(ids.insert(tab.id), "reused session ID in tab {i}");
+                loop {
+                    match events.recv().await? {
+                        Event::State(SessionState::Ready) => break,
+                        Event::State(state) if !state.closed() => {}
+                        Event::State(state) => anyhow::bail!("tab {i}: {state:?}"),
+                        _ => anyhow::bail!("unexpected event before tab {i} was ready"),
+                    }
+                }
+            }
+        }
+        assert_eq!(manager.active(), COUNT);
+        for (i, (tab, _)) in tabs.iter().enumerate() {
+            tab.write(vec![round * COUNT as u8 + i as u8]).unwrap();
+        }
+        for (i, (_, events)) in tabs.iter().enumerate() {
+            let Event::Output(bytes) = events.recv().await? else {
+                anyhow::bail!("missing echo on tab {i}");
+            };
+            assert_eq!(bytes.as_ref(), [round * COUNT as u8 + i as u8], "tab {i}");
+        }
+        if round == 0 {
+            let (lost, events) = &tabs[LOST];
+            lost.write(b"drop".to_vec()).unwrap();
+            assert!(matches!(
+                events.recv().await?,
+                Event::State(SessionState::Disconnecting)
+            ));
+            assert!(matches!(
+                events.recv().await?,
+                Event::State(SessionState::Disconnected(DisconnectReason::TransportLost))
+            ));
+            assert_eq!(lost.write(b"stale".to_vec()), Err(InputError::Closed));
+            tabs[LOST] = start(LOST);
+        }
+    }
+    manager.shutdown().await;
+    assert_eq!(manager.active(), 0);
+    for (_, _, server) in servers {
+        server.abort();
+    }
     Ok(())
 }
 
