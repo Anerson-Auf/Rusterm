@@ -23,6 +23,9 @@ impl server::Handler for Server {
         user: &str,
         password: &str,
     ) -> Result<server::Auth, Self::Error> {
+        if password == "invalid" {
+            return Ok(server::Auth::reject());
+        }
         assert_eq!((user, password), ("test", "test"));
         Ok(server::Auth::Accept)
     }
@@ -84,12 +87,26 @@ impl server::Handler for Server {
         .await;
         Ok(())
     }
+    async fn exec_request(
+        &mut self,
+        id: ChannelId,
+        command: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_success(id)?;
+        session.exit_status_request(id, if command == b"check" { 0 } else { 1 })?;
+        session.eof(id)?;
+        session.close(id)
+    }
     async fn data(
         &mut self,
         id: ChannelId,
         bytes: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if bytes == b"drop" {
+            return session.disconnect(Disconnect::ByApplication, "test", "en");
+        }
         if self.0.contains_key(&id) {
             session.data(id, bytes.to_vec())?;
         }
@@ -290,6 +307,8 @@ async fn exercise_connection() -> anyhow::Result<()> {
     shell.input.close().await?;
     ssh.disconnect(Disconnect::ByApplication, "test").await?;
     exercise_tab(port, &fingerprint).await?;
+    exercise_parallel(port, &fingerprint).await?;
+    exercise_equipment(port, &fingerprint).await?;
     server.abort();
     Ok(())
 }
@@ -329,8 +348,10 @@ async fn exercise_transfers(files: &Files) -> anyhow::Result<()> {
 }
 
 async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
-    use rusterm_session::{Event, FileAction, Job, Profile, Session, Target};
-    use rusterm_terminal::Input;
+    use rusterm_session::{
+        DisconnectReason, Event, FileAction, Job, Profile, SessionManager, SessionState, Target,
+    };
+    use rusterm_terminal::Size;
     use tokio_util::sync::CancellationToken;
     let profile = Profile {
         host: "127.0.0.1".into(),
@@ -338,21 +359,31 @@ async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
         user: "test".into(),
         key: None,
     };
-    let (tab, events) = Session::start(
-        &tokio::runtime::Handle::current(),
+    let manager = SessionManager::new(tokio::runtime::Handle::current());
+    let (tab, events) = manager.start(
         Target::Ssh {
             profile,
             secret: "test".into(),
             pin: None,
         },
+        Size::default(),
     );
     let Event::Verify(key, answer) = events.recv().await? else {
         anyhow::bail!("Missing host verification")
     };
     assert_eq!(key, fingerprint);
     answer.send(()).unwrap();
-    assert!(matches!(events.recv().await?, Event::Ready));
-    tab.input.send(Input::Data(b"test".to_vec())).await.unwrap();
+    for expected in [
+        SessionState::Connecting,
+        SessionState::Authenticating,
+        SessionState::OpeningShell,
+        SessionState::Ready,
+    ] {
+        assert!(
+            matches!(events.recv().await?, Event::State(state) if std::mem::discriminant(&state)==std::mem::discriminant(&expected))
+        );
+    }
+    tab.write(b"test".to_vec()).unwrap();
     tab.files
         .send(Job {
             directory: ".".into(),
@@ -365,13 +396,140 @@ async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
     let mut listed = false;
     for _ in 0..2 {
         match events.recv().await? {
-            Event::Output(data) => echoed = data == b"test",
+            Event::Output(data) => echoed = data.as_ref() == b"test",
             Event::Files(list) => listed = list.entries.len() == 1,
             _ => anyhow::bail!("Unexpected event"),
         }
     }
     assert!(listed && echoed);
     drop(tab);
-    assert!(matches!(events.recv().await?, Event::Closed(None)));
+    assert!(matches!(
+        events.recv().await?,
+        Event::State(SessionState::Disconnecting)
+    ));
+    assert!(matches!(
+        events.recv().await?,
+        Event::State(SessionState::Disconnected(DisconnectReason::User))
+    ));
+    manager.shutdown().await;
+    assert_eq!(manager.active(), 0);
+    Ok(())
+}
+
+fn profile(port: u16) -> rusterm_session::Profile {
+    rusterm_session::Profile {
+        host: "127.0.0.1".into(),
+        port,
+        user: "test".into(),
+        key: None,
+    }
+}
+
+async fn exercise_parallel(port: u16, pin: &str) -> anyhow::Result<()> {
+    use rusterm_session::{DisconnectReason, Event, SessionManager, SessionState, Target};
+    let manager = SessionManager::new(tokio::runtime::Handle::current());
+    let start = |pin| {
+        manager.start(
+            Target::Ssh {
+                profile: profile(port),
+                secret: "test".into(),
+                pin,
+            },
+            Default::default(),
+        )
+    };
+    let (waiting, events) = start(None);
+    let Event::Verify(_, answer) = events.recv().await? else {
+        anyhow::bail!("missing trust prompt")
+    };
+    waiting.disconnect();
+    assert!(matches!(
+        events.recv().await?,
+        Event::State(SessionState::Disconnected(DisconnectReason::User))
+    ));
+    assert!(answer.send(()).is_err());
+    let tabs: Vec<_> = (0..4).map(|_| start(Some(pin.into()))).collect();
+    for (i, (tab, events)) in tabs.iter().enumerate() {
+        loop {
+            match events.recv().await? {
+                Event::State(SessionState::Ready) => break,
+                Event::State(state) if !state.closed() => {}
+                _ => anyhow::bail!("connection failed"),
+            }
+        }
+        tab.write(vec![i as u8]).unwrap();
+        assert!(matches!(events.recv().await?,Event::Output(data) if data.as_ref()==[i as u8]));
+    }
+    assert_eq!(manager.active(), 4);
+    tabs[0].0.write(b"drop".to_vec()).unwrap();
+    let events = &tabs[0].1;
+    assert!(matches!(
+        events.recv().await?,
+        Event::State(SessionState::Disconnecting)
+    ));
+    assert!(matches!(
+        events.recv().await?,
+        Event::State(SessionState::Disconnected(DisconnectReason::TransportLost))
+    ));
+    tabs[1].0.write(b"alive".to_vec()).unwrap();
+    assert!(matches!(tabs[1].1.recv().await?,Event::Output(data) if data.as_ref()==b"alive"));
+    manager.shutdown().await;
+    assert_eq!(manager.active(), 0);
+    Ok(())
+}
+
+async fn exercise_equipment(port: u16, pin: &str) -> anyhow::Result<()> {
+    use rusterm_session::{
+        Profiles,
+        equipment::{self, Check, Status::*},
+    };
+    use tokio_util::sync::CancellationToken;
+    let profile = profile(port);
+    let profiles = |key: &str| {
+        serde_json::from_value::<Profiles>(serde_json::json!({
+            "recent":[profile],"known":{(profile.endpoint()):key}
+        }))
+        .unwrap()
+    };
+    assert!(Check::new(0, profile.clone(), &Profiles::default()).is_none());
+    let mut other = profile.clone();
+    other.user = "other".into();
+    assert!(Check::new(0, other, &profiles(pin)).is_none());
+    for (key, password, cmd, expected) in [
+        (
+            pin,
+            "test",
+            "check",
+            vec![Connecting, Executing(1), Executing(2), Checked],
+        ),
+        (
+            pin,
+            "test",
+            "fail",
+            vec![Connecting, Executing(1), Uncertain(1)],
+        ),
+        ("other", "test", "check", vec![Connecting, ChangedKey]),
+        (pin, "invalid", "check", vec![Connecting, AuthFailed]),
+    ] {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(10);
+        let mut jobs = vec![Check::new(0, profile.clone(), &profiles(key)).unwrap()];
+        if expected.last() != Some(&Checked) {
+            jobs.push(Check::new(1, profile.clone(), &profiles(key)).unwrap());
+        }
+        equipment::run(
+            jobs,
+            password.into(),
+            vec![cmd.into(), "check".into()],
+            tx,
+            CancellationToken::new(),
+        )
+        .await;
+        let mut actual = Vec::new();
+        while let Some((i, state)) = rx.recv().await {
+            assert_eq!(i, 0);
+            actual.push(state);
+        }
+        assert_eq!(actual, expected);
+    }
     Ok(())
 }

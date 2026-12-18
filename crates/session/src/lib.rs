@@ -1,4 +1,21 @@
+pub mod equipment;
+mod input;
 mod local;
+mod state;
+pub use input::InputError;
+use input::InputReader;
+use rusterm_terminal::Size;
+pub use state::{DisconnectReason, Failure, SessionError, SessionState};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Instant,
+};
+use tokio::sync::watch;
+use tokio_util::bytes::Bytes;
+
 mod profiles;
 mod remote;
 
@@ -34,48 +51,129 @@ pub struct Job {
 
 pub enum Event {
     Verify(String, oneshot::Sender<()>),
-    Ready,
-    Output(Vec<u8>),
+    State(SessionState),
+    Output(Bytes),
     Files(Listing),
     Progress(u64, u64),
     FileError(String),
-    Closed(Option<String>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SessionId(pub u64);
+
+pub struct SessionManager {
+    runtime: Handle,
+    active: watch::Sender<usize>,
+    shutdown: CancellationToken,
+}
+
+struct Running(watch::Sender<usize>);
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
+}
+
+impl SessionManager {
+    pub fn new(runtime: Handle) -> Self {
+        Self {
+            runtime,
+            active: watch::channel(0).0,
+            shutdown: CancellationToken::new(),
+        }
+    }
+
+    pub fn active(&self) -> usize {
+        *self.active.borrow()
+    }
+
+    pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut active = self.active.subscribe();
+        self.shutdown.cancel();
+        async move {
+            let _ = active.wait_for(|count| *count == 0).await;
+        }
+    }
+
+    pub fn start(&self, target: Target, size: Size) -> (Session, Receiver<Event>) {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = SessionId(NEXT.fetch_add(1, Ordering::Relaxed));
+        let stop = self.shutdown.child_token();
+        let (input, rx) = input::channel(stop.clone(), size);
+        let (files, jobs) = bounded(1);
+        let (tx, events) = bounded(64);
+        let cancel = stop.clone();
+        let overflow = Arc::new(AtomicBool::new(false));
+        let saturated = overflow.clone();
+        let running = Running(self.active.clone());
+        self.active.send_modify(|n| *n += 1);
+        self.runtime.spawn(async move {
+            let _running=running;
+            let started=Instant::now();
+            let local=matches!(target,Target::Local);
+            tracing::info!(target:"rusterm",session=id.0,local,"session_started");
+            let result=match target {
+                Target::Local=>local::run(rx,tx.clone(),cancel.clone()).await,
+                Target::Ssh{profile,secret,pin}=>remote::run(profile,secret,pin,rx,jobs,tx.clone(),cancel.clone()).await,
+            };
+            cancel.cancel();
+            let state=if saturated.load(Ordering::Acquire) {
+                SessionState::Failed(SessionError{kind:Failure::InputOverflow,detail:"Input limit: 2 MiB".into()})
+            }else{
+                match result{
+                    Ok(reason)=>SessionState::Disconnected(reason),
+                    Err(error)=>SessionState::Failed(SessionError::from_error(error,local)),
+                }
+            };
+            let reason=match &state{
+                SessionState::Failed(error)=>format!("{:?}",error.kind),
+                SessionState::Disconnected(reason)=>format!("{reason:?}"),
+                _=>unreachable!(),
+            };
+            tracing::info!(target:"rusterm",session=id.0,elapsed_ms=started.elapsed().as_millis() as u64,reason,"session_finished");
+            let _=tokio::time::timeout(std::time::Duration::from_secs(2),tx.send(Event::State(state))).await;
+        });
+        (
+            Session {
+                id,
+                input,
+                files,
+                stop,
+                overflow,
+            },
+            events,
+        )
+    }
 }
 
 pub struct Session {
-    pub input: Sender<Input>,
+    pub id: SessionId,
+    input: input::InputSender,
     pub files: Sender<Job>,
     stop: CancellationToken,
+    overflow: Arc<AtomicBool>,
 }
 
 impl Session {
-    pub fn start(runtime: &Handle, target: Target) -> (Self, Receiver<Event>) {
-        let (input, rx) = bounded(256);
-        let (files, jobs) = bounded(1);
-        let (tx, events) = bounded(64);
-        let stop = CancellationToken::new();
-        let cancel = stop.clone();
-        runtime.spawn(async move {
-            let result = match target {
-                Target::Local => local::run(rx, tx.clone(), cancel).await,
-                Target::Ssh {
-                    profile,
-                    secret,
-                    pin,
-                } => remote::run(profile, secret, pin, rx, jobs, tx.clone(), cancel).await,
-            };
-            let _ = tx
-                .send(Event::Closed(result.err().map(|e| format!("{e:#}"))))
-                .await;
-        });
-        (Self { input, files, stop }, events)
+    pub fn write(&self, data: Vec<u8>) -> Result<(), InputError> {
+        let result = self.input.write(data);
+        if matches!(result, Err(InputError::Full)) {
+            self.overflow.store(true, Ordering::Release);
+            self.stop.cancel();
+        }
+        result
+    }
+    pub fn resize(&self, size: Size) {
+        self.input.resize(size);
+    }
+    pub fn disconnect(&self) {
+        self.stop.cancel();
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.stop.cancel();
-        self.input.close();
+        self.disconnect();
         self.files.close();
     }
 }

@@ -68,3 +68,22 @@ fn mouse_reporting_obeys_application_mode() {
     screen.feed(b"\x1b[?1002l");
     assert!(!screen.reports_mouse());
 }
+
+#[test]
+fn reconnect_preserves_history_but_resets_modes_and_partial_sequences() {
+    let mut screen = Screen::default();
+    screen.resize(Size { cols: 80, rows: 24 });
+    screen.feed(b"previous\x1b[?1049h\x1b[?2004h\x1b[?1002h\x1b[31");
+    screen.new_shell();
+    assert!(!screen.reports_mouse());
+    assert_eq!(screen.paste("new"), b"new");
+    assert_eq!(screen.feed(b"\x1b[6n"), b"\x1b[1;1R");
+    screen.feed(b"new");
+    screen.scroll(10);
+    screen.select(0, 0, false, true);
+    screen.select(7, 0, true, false);
+    assert_eq!(screen.selected().as_deref(), Some("previous"));
+    screen.select(0, 1, false, true);
+    screen.select(30, 1, true, false);
+    assert!(screen.selected().unwrap().contains("Новый сеанс"));
+}

@@ -80,7 +80,7 @@ impl Drop for Browser {
 
 impl Tab {
     pub(super) fn request(&mut self, directory: String, action: FileAction) {
-        if self.files.pending.is_some() || !self.ready {
+        if self.files.pending.is_some() || !self.state.ready() {
             return;
         }
         let cancel = CancellationToken::new();
@@ -108,7 +108,7 @@ impl Workspace {
         let Some(tab) = self.current() else {
             return;
         };
-        let id = tab.id;
+        let id = tab.session.id;
         let path = tab.files.path();
         let selection = connect::pick_path(name.is_some(), cx);
         cx.spawn(async move |view, cx| {
@@ -120,7 +120,7 @@ impl Workspace {
                 None => FileAction::Upload(chosen),
             };
             let _ = view.update(cx, |this, cx| {
-                if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) {
+                if let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == id) {
                     tab.request(path, action);
                     cx.notify();
                 }
@@ -150,7 +150,7 @@ impl Workspace {
                     IconName::File
                 })
                 .small()
-                .text_color(rgb(if dir { 0x85b8fa } else { MUTED })),
+                .text_color(rgb(if dir { 0xdabc89 } else { MUTED })),
             )
             .child(div().min_w_0().flex_1().truncate().child(name.clone()));
         if dir {
@@ -165,9 +165,9 @@ impl Workspace {
                         .aria_label(name.clone())
                         .focusable()
                         .tab_stop(true)
-                        .focus_visible(|d| d.bg(rgb(0x29354a)))
+                        .focus_visible(|d| d.bg(rgb(0x353535)))
                         .cursor_pointer()
-                        .hover(|d| d.bg(rgb(0x263244)))
+                        .hover(|d| d.bg(rgb(0x292929)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(tab) = this.current_mut()
                                 && let Ok(path) = join(&tab.files.path(), &name)

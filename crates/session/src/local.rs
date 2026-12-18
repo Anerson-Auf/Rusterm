@@ -13,10 +13,16 @@ fn pty(size: Size) -> PtySize {
     }
 }
 
-pub async fn run(rx: Receiver<Input>, tx: Sender<Event>, cancel: CancellationToken) -> Result<()> {
+pub async fn run(
+    mut rx: InputReader,
+    tx: Sender<Event>,
+    cancel: CancellationToken,
+) -> Result<DisconnectReason> {
+    let size = rx.initial_size();
+    let _ = tx.send(Event::State(SessionState::OpeningShell)).await;
     let (mut child, mut reader, mut writer, master) =
-        tokio::task::spawn_blocking(|| -> Result<_> {
-            let pair = native_pty_system().openpty(pty(Size::default()))?;
+        tokio::task::spawn_blocking(move || -> Result<_> {
+            let pair = native_pty_system().openpty(pty(size))?;
             #[cfg(windows)]
             let mut command = CommandBuilder::new("powershell.exe");
             #[cfg(not(windows))]
@@ -32,8 +38,8 @@ pub async fn run(rx: Receiver<Input>, tx: Sender<Event>, cancel: CancellationTok
         })
         .await??;
     let mut killer = child.clone_killer();
-    let waiter = tokio::task::spawn_blocking(move || child.wait());
-    let _ = tx.send(Event::Ready).await;
+    let mut waiter = tokio::task::spawn_blocking(move || child.wait());
+    let _ = tx.send(Event::State(SessionState::Ready)).await;
     let mut read = tokio::task::spawn_blocking(move || -> Result<()> {
         let mut bytes = [0; 16384];
         loop {
@@ -44,7 +50,7 @@ pub async fn run(rx: Receiver<Input>, tx: Sender<Event>, cancel: CancellationTok
                 Err(e) => return Err(e.into()),
             };
             if tx
-                .send_blocking(Event::Output(bytes[..n].to_vec()))
+                .send_blocking(Event::Output(Bytes::copy_from_slice(&bytes[..n])))
                 .is_err()
             {
                 break;
@@ -52,9 +58,9 @@ pub async fn run(rx: Receiver<Input>, tx: Sender<Event>, cancel: CancellationTok
         }
         Ok(())
     });
-    let shutdown = rx.clone();
+    let runtime = Handle::current();
     let write = tokio::task::spawn_blocking(move || -> Result<()> {
-        while let Ok(input) = rx.recv_blocking() {
+        while let Some(input) = runtime.block_on(rx.next()) {
             match input {
                 Input::Data(bytes) => {
                     writer.write_all(&bytes)?;
@@ -66,16 +72,19 @@ pub async fn run(rx: Receiver<Input>, tx: Sender<Event>, cancel: CancellationTok
         Ok(())
     });
     let result = tokio::select! {
-        _=cancel.cancelled()=> Ok(()),
-        result=&mut read=> result?,
-        result=write=>result?,
-        _=waiter=> {
-            shutdown.close();
+        biased;
+        _=cancel.cancelled()=>Ok(DisconnectReason::User),
+        result=&mut read=> result?.map(|_|DisconnectReason::ShellExited),
+        result=write=>result?.map(|_|DisconnectReason::User),
+        result=&mut waiter=>{
+            cancel.cancel();
+            result??;
             let _=tokio::time::timeout(std::time::Duration::from_secs(1), &mut read).await;
-            return Ok(());
+            return Ok(DisconnectReason::ShellExited);
         }
     };
-    shutdown.close();
+    cancel.cancel();
     let _ = killer.kill();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), waiter).await;
     result
 }

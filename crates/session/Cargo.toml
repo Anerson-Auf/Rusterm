@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+calamine = "0.40"
+zip = { version = "9", default-features = false }
+encoding_rs = "0.8"
+zeroize = "1"
+tracing.workspace = true
 rusterm-ssh-engine.workspace = true
 rusterm-sftp-engine.workspace = true
 rusterm-terminal.workspace = true

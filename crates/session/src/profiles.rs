@@ -38,6 +38,8 @@ impl Profile {
 pub struct Profiles {
     pub recent: Vec<Profile>,
     known: BTreeMap<String, String>,
+    #[serde(default)]
+    accounts: std::collections::BTreeSet<(String, String)>,
 }
 
 impl Profiles {
@@ -70,6 +72,18 @@ impl Profiles {
         self.known.get(&profile.endpoint()).cloned()
     }
 
+    pub fn equipment_pin(&self, profile: &Profile) -> Option<String> {
+        if self
+            .accounts
+            .contains(&(profile.endpoint(), profile.user.clone()))
+            || self.recent.contains(profile)
+        {
+            self.fingerprint(profile)
+        } else {
+            None
+        }
+    }
+
     pub fn trust(&mut self, profile: &Profile, fingerprint: String) -> Result<()> {
         let mut next = self.clone();
         let pin = next
@@ -84,6 +98,10 @@ impl Profiles {
 
     pub fn remember(&mut self, profile: Profile) -> Result<()> {
         let mut next = self.clone();
+        if profile.key.is_none() {
+            next.accounts
+                .insert((profile.endpoint(), profile.user.clone()));
+        }
         next.recent.retain(|p| p != &profile);
         next.recent.insert(0, profile);
         next.recent.truncate(20);

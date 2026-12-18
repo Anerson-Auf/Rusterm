@@ -92,6 +92,9 @@ try {
         Write-Output "Signing key created for this Windows user at $KeyPath"
         return
     }
+    if (!(Test-Path -LiteralPath $KeyPath -PathType Leaf)) {
+        throw "Missing signing key at $KeyPath. Restore the original DPAPI key for this Windows account or specify -KeyPath. Only before the first release, use .\package.ps1 -InitKey."
+    }
     $key = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($KeyPath), $null, $scope)
     $consumed = 0
     try { $rsa.ImportPkcs8PrivateKey($key, [ref]$consumed) } finally { [Array]::Clear($key) }

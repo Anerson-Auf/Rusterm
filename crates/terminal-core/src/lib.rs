@@ -82,7 +82,7 @@ pub struct Screen {
     replies: Rc<RefCell<Replies>>,
 }
 
-pub const BACKGROUND: u32 = 0x0d1119;
+pub const BACKGROUND: u32 = 0x0d0d0d;
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub struct Style {
@@ -136,6 +136,26 @@ impl Screen {
         self.replies.borrow_mut().size = size;
         self.term.resize(size);
         true
+    }
+
+    pub fn new_shell(&mut self) {
+        let size = self.size();
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            self.term.swap_alt();
+        }
+        self.bottom();
+        let mut next = Self::default();
+        next.resize(size);
+        std::mem::swap(self.term.grid_mut(), next.term.grid_mut());
+        let grid = next.term.grid_mut();
+        grid.cursor = Default::default();
+        grid.saved_cursor = Default::default();
+        grid.clear_viewport();
+        next.feed("\x1b[36m── Новый сеанс ──\x1b[0m".as_bytes());
+        let grid = next.term.grid_mut();
+        grid.clear_viewport();
+        grid.cursor = Default::default();
+        *self = next;
     }
 
     pub fn feed(&mut self, data: &[u8]) -> Vec<u8> {
@@ -218,11 +238,11 @@ impl Screen {
                 fg = (fg & 0xfefefe) >> 1;
             }
             if content.selection.is_some_and(|s| s.contains(cell.point)) {
-                bg = 0x34537a;
+                bg = 0x594b38;
                 fg = 0xffffff;
             }
             if content.cursor.point == cell.point && content.cursor.shape != CursorShape::Hidden {
-                bg = if focused { 0x73e2c0 } else { 0x8795a7 };
+                bg = if focused { 0xdabc89 } else { 0x999999 };
                 fg = BACKGROUND;
             }
             let style = Style {

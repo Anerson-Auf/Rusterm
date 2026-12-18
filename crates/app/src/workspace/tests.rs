@@ -6,7 +6,7 @@ use gpui_kit::{base::Root, test::TestWindowExt};
 fn connection_form_and_terminal_layout(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        crate::graphite(cx);
     });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -32,6 +32,37 @@ fn connection_form_and_terminal_layout(cx: &mut TestAppContext) {
             assert!(host.visible());
             assert!(host.bounds().right() <= window.find("port").bounds().left());
             assert!(window.find("port").bounds().right() <= px(width));
+            window.click("equipment", cx);
+            window.render_frame(cx);
+            assert!(window.find("equipment-password").bounds().right() <= px(width));
+            assert!(
+                window.find("equipment-user").bounds().right()
+                    <= window.find("equipment-password").bounds().left()
+            );
+            view.update(cx, |workspace, cx| {
+                workspace.equipment.rows = (0..1000)
+                    .map(|_| {
+                        (
+                            rusterm_session::equipment::Device {
+                                ip: "2001:db8::1".parse().unwrap(),
+                                name: "a".repeat(200),
+                            },
+                            rusterm_session::equipment::Status::Untrusted,
+                        )
+                    })
+                    .collect();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            let action = window.find(("device-ssh", 0usize));
+            assert!(
+                action.visible() && action.bounds().right() <= px(width),
+                "{width} {:?} visible {}",
+                action.bounds(),
+                action.visible()
+            );
+            window.press("escape", cx);
+            window.render_frame(cx);
             window.click("host", cx);
             window.input(&"a".repeat(240), cx);
             assert_eq!(window.find("host").value(), Some("a".repeat(240).as_str()));
@@ -43,7 +74,7 @@ fn connection_form_and_terminal_layout(cx: &mut TestAppContext) {
             view.update(cx, |workspace, cx| {
                 workspace.start(Target::Local, window, cx);
                 let tab = workspace.current_mut().unwrap();
-                tab.ready = true;
+                tab.state = rusterm_session::SessionState::Ready;
                 tab.screen.feed(b"Welcome");
                 tab.profile = Some(Profile {
                     host: "host".repeat(100),

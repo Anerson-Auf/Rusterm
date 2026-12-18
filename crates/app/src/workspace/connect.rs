@@ -27,7 +27,10 @@ impl Form {
         };
         for input in [&form.host, &form.port, &form.user, &form.secret, &form.key] {
             cx.subscribe_in(input, w, |this, _, event: &InputEvent, w, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) && this.active.is_none() {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && this.active.is_none()
+                    && !this.equipment.visible
+                {
                     this.connect(w, cx);
                 }
             })
@@ -258,11 +261,11 @@ impl Workspace {
                         .aria_label(p.label())
                         .focusable()
                         .tab_stop(true)
-                        .focus_visible(|d| d.bg(rgb(0x29354a)))
+                        .focus_visible(|d| d.bg(rgb(0x353535)))
                         .cursor_pointer()
                         .rounded_md()
                         .p_2()
-                        .hover(|d| d.bg(rgb(0x243044)))
+                        .hover(|d| d.bg(rgb(0x292929)))
                         .child(
                             row()
                                 .child(Icon::new(IconName::SquareTerminal).text_color(rgb(ACCENT)))
@@ -347,32 +350,25 @@ impl Workspace {
                         row()
                             .justify_end()
                             .child(Button::new("reject").label("Отмена").on_click(
-                                cx.listener(move |this, _, w, cx| this.remove(id, w, cx)),
+                                cx.listener(move |this, _, w, cx| this.cancel(id, w, cx)),
                             ))
                             .child(
                                 Button::new("trust")
                                     .primary()
-                                    .label("Доверять и подключиться")
+                                    .disabled(tab.saving)
+                                    .label(if tab.saving {
+                                        "Сохранение…"
+                                    } else {
+                                        "Доверять и подключиться"
+                                    })
                                     .on_click(cx.listener(move |this, _, w, cx| {
                                         let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id)
                                         else {
                                             return;
                                         };
-                                        if let Some((key, answer)) = tab.trust.take() {
-                                            match this
-                                                .profiles
-                                                .trust(tab.profile.as_ref().unwrap(), key.clone())
-                                            {
-                                                Ok(()) => {
-                                                    tab.error = None;
-                                                    let _ = answer.send(());
-                                                    this.focus.focus(w, cx);
-                                                }
-                                                Err(e) => {
-                                                    tab.error = Some(e.to_string());
-                                                    tab.trust = Some((key, answer));
-                                                }
-                                            }
+                                        if let Some((key, _)) = &tab.trust {
+                                            this.store.save(tab, Some(key.clone()));
+                                            this.focus.focus(w, cx);
                                         }
                                         cx.notify();
                                     })),

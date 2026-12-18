@@ -12,10 +12,15 @@ param(
     [switch]$Build,
     [Parameter(Mandatory, ParameterSetName='Publish')]
     [switch]$Publish,
+    [Parameter(Mandatory, ParameterSetName='Doctor')]
+    [switch]$Doctor,
+    [Parameter(ParameterSetName='Doctor')]
     [Parameter(ParameterSetName='Publish')]
     [string]$Binary,
+    [Parameter(ParameterSetName='Doctor')]
     [Parameter(ParameterSetName='Publish')]
     [string]$KeyPath,
+    [Parameter(ParameterSetName='Doctor')]
     [Parameter(ParameterSetName='Publish')]
     [string]$Compiler
 )
@@ -94,6 +99,44 @@ function Assert-ReleaseTarget([string]$Commit, [version]$ReleaseVersion) {
     return $tagRef -cin $refs
 }
 
+function Test-GitHubPublisher {
+    if (!(Get-Command gh -ErrorAction SilentlyContinue)) { throw 'Install GitHub CLI first.' }
+    $permission = & gh repo view $repo --json viewerPermission --jq '.viewerPermission'
+    if ($LASTEXITCODE -ne 0 -or $permission -notin @('WRITE','MAINTAIN','ADMIN')) {
+        throw "Check gh auth status and write access to $repo."
+    }
+}
+
+if ($Doctor) {
+    if (!$KeyPath) { $KeyPath = "$HOME\.rusterm-release\signing-key.dpapi" }
+    if (!$Compiler) { $Compiler = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe' }
+    $check = @{ CheckOnly = $true }
+    if ($Binary) { $check.Binary = $Binary }
+    $checks = [ordered]@{
+        'Signing key file' = {
+            if (!(Test-Path -LiteralPath $KeyPath -PathType Leaf) -or !(Get-Item -LiteralPath $KeyPath).Length) {
+                throw "Restore the original key at $KeyPath or use -KeyPath. Run package.ps1 -InitKey only before the first release."
+            }
+        }
+        'Inno Setup' = { if (!(Get-Command $Compiler -CommandType Application -ErrorAction SilentlyContinue)) { throw "Install Inno Setup 6 or specify -Compiler. Missing $Compiler" } }
+        'GitHub' = { Test-GitHubPublisher }
+        "Git v$current" = { $null = Assert-ReleaseTarget (Invoke-ReleaseGit rev-parse HEAD) $current }
+        'Windows x64 EXE' = { & "$PSScriptRoot\package.ps1" @check }
+    }
+    $failed = 0
+    foreach ($item in $checks.GetEnumerator()) {
+        try {
+            & $item.Value
+            Write-Output "[OK] $($item.Key)"
+        } catch {
+            Write-Output "[FAIL] $($item.Key) - $($_.Exception.Message)"
+            $failed++
+        }
+    }
+    if ($failed) { throw "$failed release checks failed." }
+    return
+}
+
 if (!$Publish -and (!$Build -or $Next -or $Version)) {
     $candidate = if ($Version) { [version]($Version -replace '^v\.?', '') } else { Get-NextReleaseVersion $current }
     if ($candidate -le $current) { throw "Choose a version newer than $current." }
@@ -131,11 +174,7 @@ $check = @{ CheckOnly = $true }
 if ($PSBoundParameters.ContainsKey('Binary')) { $check.Binary = $Binary }
 & "$PSScriptRoot\package.ps1" @check
 $tagExists = Assert-ReleaseTarget $commit $current
-if (!(Get-Command gh -ErrorAction SilentlyContinue)) { throw 'Install GitHub CLI first.' }
-$permission = & gh repo view $repo --json viewerPermission --jq '.viewerPermission'
-if ($LASTEXITCODE -ne 0 -or $permission -notin @('WRITE','MAINTAIN','ADMIN')) {
-    throw "Check gh auth status and write access to $repo."
-}
+Test-GitHubPublisher
 
 if ($tagExists) {
     $releases = @(& gh release list --repo $repo --limit 100 --json tagName --jq '.[].tagName')

@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+tracing.workspace = true
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["fmt"] }
+dirs = "6"
 rusterm-session.workspace = true
 rusterm-terminal.workspace = true
 rusterm-sftp-engine.workspace = true

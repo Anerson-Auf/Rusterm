@@ -1,5 +1,7 @@
 mod connect;
+mod equipment;
 mod files;
+mod store;
 mod terminal;
 #[cfg(test)]
 mod tests;
@@ -15,15 +17,16 @@ use gpui_kit::{
     *,
 };
 use rusterm_session::{Event, FileAction, Profile, Profiles, Session, Target};
-use rusterm_terminal::{Input as TerminalInput, Screen};
+use rusterm_session::{SessionManager, SessionState};
+use rusterm_terminal::Screen;
 use std::time::Duration;
 use tokio::runtime::Handle;
 
-const PANEL: u32 = 0x161b26;
-const BORDER: u32 = 0x293142;
-const INK: u32 = 0xe0e7f2;
-const MUTED: u32 = 0x9caec6;
-const ACCENT: u32 = 0x72e2bf;
+const PANEL: u32 = 0x191919;
+const BORDER: u32 = 0x343434;
+const INK: u32 = 0xececea;
+const MUTED: u32 = 0xa4a4a1;
+const ACCENT: u32 = 0xdabc89;
 const ERROR: u32 = 0xff9c9c;
 
 fn icon(id: impl Into<ElementId>, name: IconName, label: &'static str) -> Button {
@@ -57,8 +60,9 @@ struct Tab {
     profile: Option<Profile>,
     session: Session,
     screen: Screen,
-    ready: bool,
-    closed: bool,
+    state: SessionState,
+    had_shell: bool,
+    saving: bool,
     error: Option<String>,
     trust: Option<(String, tokio::sync::oneshot::Sender<()>)>,
     files: files::Browser,
@@ -78,21 +82,19 @@ impl Tab {
             })
     }
     fn send(&mut self, data: Vec<u8>) {
-        if self.ready
-            && !data.is_empty()
-            && self
-                .session
-                .input
-                .try_send(TerminalInput::Data(data))
-                .is_err()
-        {
-            self.error = Some("Очередь ввода заполнена. Повтори ввод.".into());
+        if self.state.ready() && !data.is_empty() && self.session.write(data).is_err() {
+            self.error = Some("Ввод остановлен. Проверь состояние сеанса.".into());
         }
     }
 }
 
 pub struct Workspace {
     runtime: Handle,
+    manager: SessionManager,
+    retry: Option<usize>,
+    shutting_down: bool,
+    store: store::Store,
+    equipment: equipment::Equipment,
     form: connect::Form,
     profiles: Profiles,
     storage_error: Option<String>,
@@ -106,11 +108,7 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(runtime: Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_profiles(runtime, Profiles::load(), window, cx)
-    }
-
-    fn with_profiles(
+    pub fn with_profiles(
         runtime: Handle,
         profiles: anyhow::Result<Profiles>,
         window: &mut Window,
@@ -124,6 +122,11 @@ impl Workspace {
             ),
         };
         let this = Self {
+            manager: SessionManager::new(runtime.clone()),
+            store: store::Store::new(&runtime, profiles.clone(), cx),
+            retry: None,
+            shutting_down: false,
+            equipment: equipment::Equipment::new(window, cx),
             runtime,
             profiles,
             storage_error,
@@ -139,6 +142,9 @@ impl Workspace {
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             view.update(cx, |this, cx| {
+                if this.shutting_down {
+                    return false;
+                }
                 if !this.has_sessions() {
                     return true;
                 }
@@ -149,9 +155,21 @@ impl Workspace {
                     &["Отмена", "Закрыть"],
                     cx,
                 );
-                cx.spawn(async move |_, cx| {
+                cx.spawn(async move |view, cx| {
                     if matches!(answer.await, Ok(1)) {
-                        cx.update(|cx| cx.quit());
+                        if let Ok(task) = view.update(cx, |this, cx| {
+                            this.shutting_down = true;
+                            this.equipment.stop();
+                            let shutdown = this.manager.shutdown();
+                            cx.notify();
+                            this.runtime.spawn(async move {
+                                let _ =
+                                    tokio::time::timeout(Duration::from_secs(8), shutdown).await;
+                            })
+                        }) {
+                            let _ = task.await;
+                            cx.update(|cx| cx.quit());
+                        }
                     }
                 })
                 .detach();
@@ -167,7 +185,9 @@ impl Workspace {
     }
 
     fn has_sessions(&self) -> bool {
-        self.tabs.iter().any(|t| !t.closed)
+        self.manager.active() > 0
+            || self.equipment.running()
+            || self.tabs.iter().any(|t| !t.state.closed())
     }
     fn current(&self) -> Option<&Tab> {
         self.tabs.iter().find(|t| Some(t.id) == self.active)
@@ -177,6 +197,8 @@ impl Workspace {
     }
 
     fn switch(&mut self, id: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.retry = None;
+        self.equipment.visible = false;
         self.active = id;
         if id.is_none() {
             self.form
@@ -189,48 +211,80 @@ impl Workspace {
     }
 
     fn start(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shutting_down {
+            return;
+        }
         let profile = match &target {
             Target::Local => None,
             Target::Ssh { profile, .. } => Some(profile.clone()),
         };
-        let id = self.next_id;
-        self.next_id += 1;
-        let (session, events) = Session::start(&self.runtime, target);
-        self.tabs.push(Tab {
-            id,
-            profile,
-            session,
-            screen: Screen::default(),
-            ready: false,
-            closed: false,
-            error: None,
-            trust: None,
-            files: files::Browser::new(window, cx),
+        let reuse = self.retry.take().and_then(|id| {
+            self.tabs
+                .iter_mut()
+                .find(|t| t.id == id && t.state.closed() && t.profile == profile)
         });
+        let size = reuse.as_ref().map(|t| t.screen.size()).unwrap_or_default();
+        let (session, events) = self.manager.start(target, size);
+        let attempt = session.id;
+        let id;
+        if let Some(tab) = reuse {
+            id = tab.id;
+            tab.session = session;
+            tab.state = SessionState::Connecting;
+            tab.trust = None;
+            tab.saving = false;
+            tab.error = None;
+            tab.files = files::Browser::new(window, cx);
+        } else {
+            id = self.next_id;
+            self.next_id += 1;
+            self.tabs.push(Tab {
+                id,
+                profile,
+                session,
+                screen: Screen::default(),
+                state: SessionState::Connecting,
+                had_shell: false,
+                saving: false,
+                error: None,
+                trust: None,
+                files: files::Browser::new(window, cx),
+            });
+        }
         self.switch(Some(id), window, cx);
         cx.spawn(async move |view, cx| {
             while let Ok(first) = events.recv().await {
                 let output = matches!(first, Event::Output(_));
                 let exists = view.update(cx, |this, cx| {
-                    let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) else {
+                    let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == attempt) else {
                         return false;
                     };
                     let mut redraw = this.active == Some(id);
                     for event in std::iter::once(first)
                         .chain(std::iter::from_fn(|| events.try_recv().ok()).take(31))
                     {
-                        redraw |=
-                            matches!(event, Event::Closed(_) | Event::Ready | Event::Verify(..));
+                        redraw |= matches!(event, Event::State(_) | Event::Verify(..));
                         match event {
-                            Event::Verify(key, answer) => tab.trust = Some((key, answer)),
-                            Event::Ready => {
-                                tab.ready = true;
-                                if let Some(profile) = &tab.profile
-                                    && this.storage_error.is_none()
-                                    && let Err(error) = this.profiles.remember(profile.clone())
-                                {
-                                    tab.error = Some(error.to_string());
+                            Event::Verify(key, answer) => {
+                                tab.state = SessionState::VerifyingHost;
+                                tab.trust = Some((key, answer));
+                            }
+                            Event::State(state) => {
+                                if state.ready() {
+                                    if tab.had_shell {
+                                        tab.screen.new_shell();
+                                    }
+                                    tab.had_shell = true;
+                                    if this.storage_error.is_none() {
+                                        this.store.save(tab, None);
+                                    }
+                                } else if state.closed() {
+                                    tab.trust = None;
+                                    tab.error = state.message().map(String::from);
+                                    tab.files.visible = false;
+                                    tab.files.cancel();
                                 }
+                                tab.state = state;
                             }
                             Event::Output(bytes) => {
                                 let response = tab.screen.feed(&bytes);
@@ -239,14 +293,6 @@ impl Workspace {
                             Event::Files(list) => tab.files.loaded(list),
                             Event::FileError(error) => tab.files.failed(error),
                             Event::Progress(n, total) => tab.files.progress = Some((n, total)),
-                            Event::Closed(error) => {
-                                tab.closed = true;
-                                tab.ready = false;
-                                tab.trust = None;
-                                tab.error = error;
-                                tab.files.visible = false;
-                                tab.files.cancel();
-                            }
                         }
                     }
                     if redraw {
@@ -263,12 +309,40 @@ impl Workspace {
                         .await;
                 }
             }
+            let _ = view.update(cx, |this, cx| {
+                if let Some(tab) = this
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.session.id == attempt && !t.state.closed())
+                {
+                    tab.state = SessionState::Failed(rusterm_session::SessionError {
+                        kind: rusterm_session::Failure::Worker,
+                        detail: "Event stream closed".into(),
+                    });
+                    tab.error = tab.state.message().map(String::from);
+                    tab.trust = None;
+                    tab.files.visible = false;
+                    tab.files.cancel();
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
 
+    fn cancel(&mut self, id: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id && t.had_shell) {
+            tab.state = SessionState::Disconnecting;
+            tab.trust = None;
+            tab.session.disconnect();
+            cx.notify();
+        } else {
+            self.remove(id, w, cx);
+        }
+    }
+
     fn close(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.iter().any(|t| t.id == id && t.ready) {
+        if self.tabs.iter().any(|t| t.id == id && t.state.ready()) {
             let answer = window.prompt(
                 PromptLevel::Warning,
                 "Завершить сеанс?",
@@ -318,7 +392,7 @@ impl Workspace {
                     .gap_0()
                     .flex_shrink_0()
                     .rounded_md()
-                    .when(active, |r| r.bg(rgb(0x29354a)))
+                    .when(active, |r| r.bg(rgb(0x353535)))
                     .child(
                         Button::new(("tab", id))
                             .ghost()
@@ -326,9 +400,9 @@ impl Workspace {
                             .label(short)
                             .tooltip(name)
                             .aria_selected(active)
-                            .icon(if tab.closed {
+                            .icon(if tab.state.closed() {
                                 IconName::CircleX
-                            } else if tab.ready {
+                            } else if tab.state.ready() {
                                 IconName::SquareTerminal
                             } else {
                                 IconName::Loader
@@ -344,19 +418,26 @@ impl Workspace {
             );
         }
         row()
-            .h(px(48.))
+            .h(px(40.))
             .flex_shrink_0()
             .bg(rgb(PANEL))
             .border_b_1()
             .border_color(rgb(BORDER))
             .px_3()
-            .child(
-                row()
-                    .mr_2()
-                    .child(Icon::new(IconName::SquareTerminal).text_color(rgb(ACCENT)))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Rusterm")),
-            )
             .child(tabs)
+            .child(
+                Button::new("equipment")
+                    .ghost()
+                    .small()
+                    .label("Оборудование")
+                    .aria_selected(self.equipment.visible)
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        this.switch(None, w, cx);
+                        this.equipment.visible = true;
+                        this.focus.focus(w, cx);
+                        cx.notify();
+                    })),
+            )
             .child(
                 Button::new("local")
                     .ghost()
@@ -401,10 +482,12 @@ impl Workspace {
             self.switch(Some(self.tabs[i].id), w, cx);
         } else if k.key == "escape"
             && let Some(tab) = self.current()
-            && !tab.closed
-            && !tab.ready
+            && !tab.state.closed()
+            && !tab.state.ready()
         {
-            self.remove(tab.id, w, cx);
+            self.cancel(tab.id, w, cx);
+        } else if k.key == "escape" && self.equipment.visible {
+            self.switch(None, w, cx);
         } else if k.key == "escape" && self.active.is_none() && !self.tabs.is_empty() {
             self.switch(self.tabs.last().map(|t| t.id), w, cx);
         } else {
@@ -418,24 +501,24 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self.current() {
+            None if self.equipment.visible => self.equipment_page(cx).into_any_element(),
             None => self.connect_page(window, cx).into_any_element(),
             Some(tab) if tab.trust.is_some() => self.verify_page(tab, cx).into_any_element(),
-            Some(tab) if !tab.ready && !tab.closed => column()
+            Some(tab) if !tab.state.ready() && !tab.state.closed() => column()
                 .flex_1()
                 .items_center()
                 .justify_center()
                 .gap_3()
                 .track_focus(&self.focus)
-                .child(
-                    div()
-                        .max_w_full()
-                        .truncate()
-                        .child(format!("Подключение к {}", tab.label())),
-                )
+                .child(div().max_w_full().truncate().child(format!(
+                    "{} · {}",
+                    tab.state.label(),
+                    tab.label()
+                )))
                 .child(Button::new("cancel").label("Отмена").on_click(cx.listener(
                     |this, _, w, cx| {
                         if let Some(id) = this.active {
-                            this.remove(id, w, cx);
+                            this.cancel(id, w, cx);
                         }
                     },
                 )))
@@ -445,10 +528,19 @@ impl Render for Workspace {
         column()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(0x0f141e))
+            .bg(rgb(0x111111))
             .text_color(rgb(INK))
             .text_size(px(14.))
             .capture_key_down(cx.listener(Self::shortcuts))
+            .child(
+                gpui_kit::component::TitleBar::new().child(
+                    row()
+                        .px_2()
+                        .text_size(px(12.))
+                        .child(Icon::new(IconName::SquareTerminal).text_color(rgb(ACCENT)))
+                        .child("Rusterm"),
+                ),
+            )
             .child(self.header(cx))
             .child(content)
             .child(self.footer(cx))

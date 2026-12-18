@@ -76,7 +76,7 @@ impl Workspace {
         let Some(tab) = self.current_mut() else {
             return;
         };
-        if !modifiers.shift && tab.ready && tab.screen.reports_mouse() {
+        if !modifiers.shift && tab.state.ready() && tab.screen.reports_mouse() {
             if let Some(bytes) =
                 tab.screen
                     .mouse(action, col as usize, row, modifiers.control, modifiers.alt)
@@ -166,15 +166,8 @@ impl Workspace {
                         cols: ((f32::from(bounds.size.width) / CELL) as u16).clamp(2, 1000),
                         rows: ((f32::from(bounds.size.height) / LINE) as u16).clamp(1, 500),
                     };
-                    if tab.ready && tab.screen.resize(size) {
-                        if tab
-                            .session
-                            .input
-                            .try_send(TerminalInput::Resize(size))
-                            .is_err()
-                        {
-                            tab.error = Some("Не удалось изменить размер терминала".into());
-                        }
+                    if tab.state.ready() && tab.screen.resize(size) {
+                        tab.session.resize(size);
                         cx.notify();
                     }
                     paint(&tab.screen, bounds.origin, focused, w, cx);
@@ -230,9 +223,9 @@ impl Workspace {
             .child(
                 div()
                     .text_size(px(12.))
-                    .text_color(rgb(if tab.ready { ACCENT } else { MUTED }))
-                    .child(if tab.closed {
-                        "Завершён"
+                    .text_color(rgb(if tab.state.ready() { ACCENT } else { MUTED }))
+                    .child(if tab.state.closed() {
+                        tab.state.label()
                     } else if tab.profile.is_some() {
                         "SSH"
                     } else {
@@ -245,17 +238,36 @@ impl Workspace {
                 tab.screen.size().cols,
                 tab.screen.size().rows
             )));
-        if tab.closed {
+        if tab.state.closed() {
+            if let SessionState::Failed(error) = &tab.state {
+                let detail = error.detail.clone();
+                top = top.child(
+                    Button::new("details")
+                        .small()
+                        .ghost()
+                        .label("Детали")
+                        .on_click(move |_, w, cx| {
+                            let _answer = w.prompt(
+                                PromptLevel::Info,
+                                "Ошибка сеанса",
+                                Some(&detail),
+                                &["OK"],
+                                cx,
+                            );
+                        }),
+                );
+            }
             let profile = tab.profile.clone();
             top = top.child(
                 Button::new("retry")
                     .small()
                     .label("Открыть снова")
                     .on_click(cx.listener(move |this, _, w, cx| {
-                        this.remove(id, w, cx);
                         if let Some(p) = &profile {
                             this.load_profile(p, w, cx);
+                            this.retry = Some(id);
                         } else {
+                            this.retry = Some(id);
                             this.start(Target::Local, w, cx);
                         }
                     })),

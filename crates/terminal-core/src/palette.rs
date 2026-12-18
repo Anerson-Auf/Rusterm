@@ -2,7 +2,7 @@ use crate::BACKGROUND;
 use alacritty_terminal::{term::color::Colors, vte::ansi::Color};
 
 const ANSI: [u32; 16] = [
-    0x151b27, 0xf57886, 0x68d5a5, 0xecc47d, 0x82aaff, 0xc799ed, 0x65cfde, 0xd4dce8, 0x748299,
+    0x191919, 0xf57886, 0x68d5a5, 0xecc47d, 0x82aaff, 0xc799ed, 0x65cfde, 0xdedede, 0x818181,
     0xff99a5, 0x93f1ba, 0xffdb96, 0xaac6ff, 0xdcbcfa, 0x9cebfa, 0xffffff,
 ];
 
@@ -16,9 +16,9 @@ pub fn index(n: usize) -> u32 {
         }
         232..=255 => (8 + (n as u32 - 232) * 10) * 0x010101,
         257 => BACKGROUND,
-        258 => 0x73e2c0,
+        258 => 0xdabc89,
         259..=266 => (ANSI[n - 259] & 0xfefefe) >> 1,
-        _ => 0xd8e1ef,
+        _ => 0xe5e5e3,
     }
 }
 

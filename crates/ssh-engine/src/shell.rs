@@ -28,12 +28,21 @@ impl ShellInput {
 
 impl ShellOutput {
     pub async fn read(&mut self) -> Option<Bytes> {
+        self.recv().await.ok().flatten()
+    }
+
+    pub async fn recv(&mut self) -> Result<Option<Bytes>, SshError> {
         loop {
-            match self.0.wait().await? {
+            match self
+                .0
+                .wait()
+                .await
+                .ok_or(SshError::ChannelClosedUnexpectedly)?
+            {
                 ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
-                    return Some(data);
+                    return Ok(Some(data));
                 }
-                ChannelMsg::Close | ChannelMsg::Eof => return None,
+                ChannelMsg::Close | ChannelMsg::Eof => return Ok(None),
                 _ => {}
             }
         }

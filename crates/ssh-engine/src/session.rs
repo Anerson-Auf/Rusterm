@@ -28,6 +28,13 @@ pub struct SshSession {
 
 impl SshSession {
     pub async fn connect(cfg: Config) -> Result<Self, SshError> {
+        Self::connect_with(cfg, || async {}).await
+    }
+
+    pub async fn connect_with<F: Future<Output = ()>>(
+        cfg: Config,
+        authenticating: impl FnOnce() -> F,
+    ) -> Result<Self, SshError> {
         let (sender, receiver) = watch::channel(SessionState::Connecting);
 
         let ssh_config = Arc::new(client::Config {
@@ -60,6 +67,7 @@ impl SshSession {
             _ => SshError::ConnectionFailed(error),
         })?;
 
+        authenticating().await;
         timeout(
             cfg.auth_timeout,
             cfg.auth.authenticate(&mut handle, &cfg.username),

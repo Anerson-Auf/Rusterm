@@ -2,7 +2,6 @@ use super::*;
 use anyhow::{Context, Result};
 use rusterm_sftp_engine::Files;
 use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshError, SshSession};
-use rusterm_terminal::Size;
 use std::time::Duration;
 
 async fn connect(
@@ -33,14 +32,20 @@ async fn connect(
             },
         },
     };
-    match SshSession::connect(config(pin)).await {
+    let authenticating = || async {
+        let _ = tx.send(Event::State(SessionState::Authenticating)).await;
+    };
+    match SshSession::connect_with(config(pin), authenticating).await {
         Err(SshError::UnknownHost(key)) => {
             let (reply, decision) = oneshot::channel();
             tx.send(Event::Verify(key.clone(), reply))
                 .await
                 .map_err(|_| anyhow::anyhow!("Вкладка закрыта"))?;
             decision.await.context("Ключ не подтверждён")?;
-            Ok(SshSession::connect(config(Some(key))).await?)
+            tx.send(Event::State(SessionState::Connecting))
+                .await
+                .map_err(|_| anyhow::anyhow!("Вкладка закрыта"))?;
+            Ok(SshSession::connect_with(config(Some(key)), authenticating).await?)
         }
         result => Ok(result?),
     }
@@ -50,58 +55,75 @@ pub async fn run(
     profile: Profile,
     secret: String,
     pin: Option<String>,
-    rx: Receiver<Input>,
+    mut rx: InputReader,
     jobs: Receiver<Job>,
     tx: Sender<Event>,
     stop: CancellationToken,
-) -> Result<()> {
+) -> Result<DisconnectReason> {
+    let started = Instant::now();
     let session = tokio::select! {
-        _=stop.cancelled()=>return Ok(()),
+        biased;
+        _=stop.cancelled()=>return Ok(DisconnectReason::User),
         result=connect(profile,secret,pin,&tx)=>result?,
     };
-    let size = Size::default();
+    let _ = tx.send(Event::State(SessionState::OpeningShell)).await;
+    let size = rx.initial_size();
     let mut shell = tokio::select! {
-        _ = stop.cancelled() => return Ok(()),
-        result = session.open_shell(size.cols,size.rows) => result?,
+        _=stop.cancelled()=>return Ok(DisconnectReason::User),
+        result=session.open_shell(size.cols,size.rows)=>result?,
     };
-    if tx.send(Event::Ready).await.is_err() {
-        return Ok(());
+    tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64,"ssh_ready");
+    if tx.send(Event::State(SessionState::Ready)).await.is_err() {
+        return Ok(DisconnectReason::User);
     }
     let read = async {
-        while let Some(data) = shell.output.read().await {
-            if tx.send(Event::Output(data.to_vec())).await.is_err() {
-                break;
+        loop {
+            match shell.output.recv().await {
+                Ok(Some(data)) => {
+                    if tx.send(Event::Output(data)).await.is_err() {
+                        return DisconnectReason::User;
+                    }
+                }
+                Ok(None) => return DisconnectReason::ShellExited,
+                Err(_) => return DisconnectReason::TransportLost,
             }
         }
-        Ok(())
     };
     let write = async {
-        while let Ok(input) = rx.recv().await {
-            match input {
-                Input::Data(bytes) => shell.input.write(bytes).await?,
-                Input::Resize(size) => shell.input.resize(size.cols, size.rows).await?,
+        while let Some(input) = rx.next().await {
+            let result = match input {
+                Input::Data(bytes) => shell.input.write(bytes).await,
+                Input::Resize(size) => shell.input.resize(size.cols, size.rows).await,
+            };
+            if result.is_err() {
+                return DisconnectReason::TransportLost;
             }
         }
-        Ok(())
+        DisconnectReason::User
     };
     let files = file_worker(&session, jobs, &tx, &stop);
     tokio::pin!(files);
-    let result = tokio::select! {
-        _ = stop.cancelled() => Ok(()),
-        result = read => result,
-        result = write => result,
-        _ = &mut files => {
-            let _ = session.disconnect(Disconnect::ByApplication, "Closed").await;
-            return Ok(());
-        }
+    let mut disconnected = session.subscribe();
+    let (reason, finished) = tokio::select! {
+        biased;
+        _=stop.cancelled()=>(DisconnectReason::User,false),
+        reason=read=>(reason,false),
+        reason=write=>(reason,false),
+        _=disconnected.wait_for(|s| *s==rusterm_ssh_engine::SessionState::Disconnected)=>(DisconnectReason::TransportLost,false),
+        _=&mut files=>(DisconnectReason::User,true),
     };
     stop.cancel();
-    let _ = tokio::time::timeout(Duration::from_secs(3), files).await;
+    let _ = tx.try_send(Event::State(SessionState::Disconnecting));
+    if !finished {
+        let _ = tokio::time::timeout(Duration::from_secs(3), files).await;
+    }
     let _ = tokio::time::timeout(Duration::from_secs(2), shell.input.close()).await;
-    let _ = session
-        .disconnect(Disconnect::ByApplication, "Closed")
-        .await;
-    result
+    let _ = tokio::time::timeout(
+        Duration::from_secs(3),
+        session.disconnect(Disconnect::ByApplication, "Closed"),
+    )
+    .await;
+    Ok(reason)
 }
 
 async fn file_worker(
@@ -117,6 +139,7 @@ async fn file_worker(
             _ = stop.cancelled()=>return,
             result=jobs.recv()=>match result {Ok(job)=>job,Err(_)=>return},
         };
+        let started = Instant::now();
         let result = {
             let request = async {
                 if files.is_none() {
@@ -153,6 +176,7 @@ async fn file_worker(
                 result=&mut request=>result,
             }
         };
+        tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64, ok=result.is_ok(), "sftp_request");
         let event = match result {
             Ok(list) => Event::Files(list),
             Err(error) => {
