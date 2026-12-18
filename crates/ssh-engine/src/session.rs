@@ -24,6 +24,7 @@ pub struct SshSession {
     pub(crate) handle: Handle<SshHandler>,
     state_sender: watch::Sender<SessionState>,
     state: watch::Receiver<SessionState>,
+    pub(crate) routes: crate::forwarding::Routes,
 }
 
 impl SshSession {
@@ -43,6 +44,7 @@ impl SshSession {
             ..Default::default()
         });
 
+        let routes = crate::forwarding::Routes::default();
         let rejected = Arc::new(std::sync::OnceLock::new());
         let mut handle = timeout(
             cfg.connect_timeout,
@@ -53,6 +55,7 @@ impl SshSession {
                     expected: cfg.fingerprint,
                     rejected: rejected.clone(),
                     state_sender: sender.clone(),
+                    routes: routes.clone(),
                 },
             ),
         )
@@ -91,6 +94,7 @@ impl SshSession {
             handle,
             state_sender: sender,
             state: receiver,
+            routes,
         })
     }
 
