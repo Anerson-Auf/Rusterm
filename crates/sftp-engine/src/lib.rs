@@ -21,6 +21,16 @@ pub struct Entry {
     pub size: u64,
 }
 
+impl Entry {
+    /// Directories first, then files, each group ordered by name.
+    pub fn by_name(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .directory
+            .cmp(&self.directory)
+            .then_with(|| self.name.cmp(&other.name))
+    }
+}
+
 pub struct Listing {
     pub path: String,
     pub entries: Vec<Entry>,
@@ -94,11 +104,7 @@ impl Files {
                 size: item.metadata().len(),
             });
         }
-        entries.sort_by(|a, b| {
-            b.directory
-                .cmp(&a.directory)
-                .then_with(|| a.name.cmp(&b.name))
-        });
+        entries.sort_by(Entry::by_name);
         Ok(Listing {
             path,
             entries,

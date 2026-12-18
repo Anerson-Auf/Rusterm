@@ -24,11 +24,7 @@ pub(super) fn read(path: Option<PathBuf>) -> anyhow::Result<(PathBuf, Vec<Entry>
         };
         entries.push(entry);
     }
-    entries.sort_unstable_by(|a, b| {
-        b.directory
-            .cmp(&a.directory)
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    entries.sort_unstable_by(Entry::by_name);
     Ok((path, entries, skipped))
 }
 
@@ -105,7 +101,9 @@ impl Workspace {
                 match result {
                     Ok((path, entries, skipped)) => {
                         if let Some(from) = local.path.as_ref() {
-                            local.history.arrived(from, &path, direction);
+                            local
+                                .history
+                                .arrived(from, &path, direction, &local.entries, &entries);
                         }
                         local.path = Some(path);
                         local.entries = entries;
@@ -236,7 +234,7 @@ impl Workspace {
             pane = pane.child(muted(cx).child(message.clone()));
         }
         let view = cx.entity();
-        let list_id = SharedString::from(format!("local-{}-{:?}", id.0, local.path));
+        let list_id = ("local-files", tab.id);
         pane.child(
             uniform_list(list_id, local.entries.len(), move |range, _, cx| {
                 view.update(cx, |this, cx| {
@@ -254,6 +252,7 @@ impl Workspace {
                         .collect()
                 })
             })
+            .track_scroll(&local.history.scroll)
             .flex_1()
             .min_h_0(),
         )

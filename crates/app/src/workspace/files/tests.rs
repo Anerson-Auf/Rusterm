@@ -23,12 +23,126 @@ fn local_listing_reads_file_lengths_and_orders_directories_first() -> anyhow::Re
     Ok(())
 }
 
-#[gpui_kit::test]
-fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppContext) {
+fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::workspace::appearance::apply(crate::workspace::appearance::default_palette(), cx);
     });
+}
+
+#[gpui_kit::test]
+fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
+    init(cx);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut view = None;
+    let handle = cx.open_window(size(px(1140.), px(690.)), |w, cx| {
+        let workspace = cx.new(|cx| {
+            Workspace::with_profiles(runtime.handle().clone(), Ok(Profiles::default()), w, cx)
+        });
+        view = Some(workspace.clone());
+        Root::new(workspace, w, cx)
+    });
+    let view = view.unwrap();
+    cx.update_window(handle.into(), |_, w, cx| {
+        let entries = |start| {
+            (start..=100_000)
+                .map(|i| Entry {
+                    name: format!("file-{i:06}"),
+                    directory: false,
+                    size: 123,
+                })
+                .collect()
+        };
+        let id = view.update(cx, |this, cx| {
+            this.start(Target::Local, w, cx);
+            let tab = this.current_mut().unwrap();
+            tab.state = SessionState::Ready;
+            tab.profile = Some(Profile {
+                host: "node-01".into(),
+                port: 22,
+                user: "ops".into(),
+                key: None,
+            });
+            tab.files.layout = Layout::Files;
+            tab.files.local.path = Some("D:\\Releases".into());
+            tab.files.local.entries = entries(1);
+            tab.files.loaded(Listing {
+                path: "/var/log".into(),
+                entries: entries(1),
+                skipped: 0,
+            });
+            tab.session.id.0
+        });
+        let remote = SharedString::from(format!("{id}-remote-file-050002"));
+        let local = SharedString::from(format!("{id}-local-file-000082"));
+        w.render_frame(cx);
+        assert!(w.find_all(remote.clone()).is_empty());
+        let delta = |lines: f32| {
+            gpui_kit::ScrollDelta::Pixels(point(
+                px(0.),
+                px(-lines * super::history::ROW_HEIGHT - 7.),
+            ))
+        };
+        w.scroll("remote-pane", delta(50_000.), cx);
+        w.scroll("local-pane", delta(80.), cx);
+        let remote_top = w.find(remote.clone()).bounds().top();
+        assert!(
+            w.find_all(SharedString::from(format!("{id}-remote-file-000002")))
+                .is_empty()
+        );
+        let local_top = w.find(local.clone()).bounds().top();
+        view.update(cx, |this, cx| {
+            let files = &mut this.current_mut().unwrap().files;
+            files.loaded(Listing {
+                path: "/srv/agent".into(),
+                entries: vec![],
+                skipped: 0,
+            });
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.find_all(remote.clone()).is_empty());
+        w.click("remote-back", cx);
+        view.update(cx, |this, cx| {
+            let files = &mut this.current_mut().unwrap().files;
+            assert!(files.pending.is_some());
+            files.loaded(Listing {
+                path: "/var/log".into(),
+                entries: entries(0),
+                skipped: 0,
+            });
+            assert_eq!(
+                files.history.target(super::Navigation::Forward).unwrap(),
+                "/srv/agent"
+            );
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find(remote.clone()).bounds().top(), remote_top);
+        assert_eq!(w.find(local.clone()).bounds().top(), local_top);
+        view.update(cx, |this, cx| {
+            let files = &mut this.current_mut().unwrap().files;
+            files.failed("Permission denied".into());
+            assert_eq!(
+                files.history.target(super::Navigation::Forward).unwrap(),
+                "/srv/agent"
+            );
+            cx.notify();
+        });
+        w.click("terminal-only", cx);
+        w.click("files", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find(remote).bounds().top(), remote_top);
+        assert_eq!(w.find(local).bounds().top(), local_top);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppContext) {
+    init(cx);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();

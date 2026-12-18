@@ -102,7 +102,13 @@ impl Browser {
         };
         let direction = std::mem::take(&mut self.navigation);
         if let Some(previous) = &self.list {
-            self.history.arrived(&previous.path, &list.path, direction);
+            self.history.arrived(
+                &previous.path,
+                &list.path,
+                direction,
+                &previous.entries,
+                &list.entries,
+            );
         }
         self.selected_remote.clear();
         self.list = Some(list);
@@ -353,9 +359,8 @@ impl Workspace {
             }
             let view = cx.entity();
             let id = tab.id;
-            let list_id = SharedString::from(format!("files-{id}-{}", list.path));
             panel = panel.child(
-                uniform_list(list_id, list.entries.len(), move |range, _, cx| {
+                uniform_list(("files", id), list.entries.len(), move |range, _, cx| {
                     view.update(cx, |this, cx| {
                         let Some(tab) = this.current().filter(|t| t.id == id) else {
                             return Vec::new();
@@ -373,6 +378,7 @@ impl Workspace {
                             .collect()
                     })
                 })
+                .track_scroll(&browser.history.scroll)
                 .flex_1()
                 .min_h_0(),
             );

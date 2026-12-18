@@ -207,7 +207,7 @@ impl Workspace {
                 if local { "local" } else { "remote" }
             )))
             .w_full()
-            .h(px(32.))
+            .h(px(history::ROW_HEIGHT))
             .rounded_md()
             .px_2()
             .child(
