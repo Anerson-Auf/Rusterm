@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="864" height="196" viewBox="0 0 864 196" role="img" aria-labelledby="title description">
+  <title id="title">Терминал и SFTP</title>
+  <desc id="description">Команда ls показывает файлы каталога /srv/api. Эти же файлы можно скачать в панели справа.</desc>
+  <rect width="864" height="196" rx="12" fill="#141517"/>
+  <path fill="#202124" d="M12 0h840a12 12 0 0 1 12 12v36H0V12A12 12 0 0 1 12 0"/>
+  <path fill="#191a1d" d="M520 48h344v136a12 12 0 0 1-12 12H520z"/>
+  <path stroke="#383a3f" d="M0 48.5h864M519.5 0v196"/>
+  <path fill="none" stroke="#f6bc75" stroke-linejoin="round" stroke-width="2.4" d="m24 17 7 7-7 7m10 0h10"/>
+  <path fill="#f6bc75" d="M16 46h176v2H16z"/>
+  <g font-family="Segoe UI, sans-serif" font-size="16">
+    <g fill="#f5f2e9" font-weight="600">
+      <text x="58" y="30">ops@api-01</text>
+      <text x="544" y="30">SFTP</text>
+    </g>
+    <text fill="#b9bdc6" x="218" y="30">PowerShell</text>
+    <text fill="#b9bdc6" x="605" y="30">/srv/api</text>
+  </g>
+  <g font-family="Consolas, monospace" font-size="16" fill="#e1e2e4">
+    <text x="24" y="82"><tspan fill="#91d0ad">ops@api-01</tspan> <tspan fill="#eac289">/srv/api</tspan> $ ls -1</text>
+    <text x="24" y="111">api.log</text>
+    <text x="24" y="137">config.toml</text>
+    <text x="24" y="170"><tspan fill="#91d0ad">ops@api-01</tspan> <tspan fill="#eac289">/srv/api</tspan> $</text>
+    <text x="574" y="94">api.log</text>
+    <text x="574" y="148">config.toml</text>
+  </g>
+  <path fill="#f6bc75" d="M224 156h9v17h-9z"/>
+  <path stroke="#323338" d="M542 115.5h298"/>
+  <g fill="none" stroke="#b9bdc6" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M545 79h9l5 5v13h-14zM554 79v5h5m-11 5h8m-8 4h6"/>
+    <path d="M545 133h9l5 5v13h-14zM554 133v5h5m-11 5h8m-8 4h6"/>
+    <path stroke="#f6bc75" d="M826 80v14m-6-6 6 6 6-6m-6 46v14m-6-6 6 6 6-6"/>
+  </g>
+</svg>
