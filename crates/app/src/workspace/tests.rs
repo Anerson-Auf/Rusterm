@@ -82,7 +82,7 @@ fn connection_form_and_terminal_layout(cx: &mut TestAppContext) {
                     user: "user".into(),
                     key: None,
                 });
-                tab.files.visible = true;
+                tab.files.layout = super::files::Layout::Together;
                 tab.files.loaded(rusterm_sftp_engine::Listing {
                     path: "/".into(),
                     entries: (0..1000)
@@ -118,7 +118,7 @@ fn connection_form_and_terminal_layout(cx: &mut TestAppContext) {
             });
             window.render_frame(cx);
             assert!(window.find("remote-back").visible());
-            window.click("files", cx);
+            window.click("terminal-only", cx);
             window.render_frame(cx);
             assert!(view.read(cx).current().unwrap().screen.size().cols > cells.cols);
             window.press("ctrl-shift-t", cx);

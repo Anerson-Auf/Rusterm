@@ -273,37 +273,19 @@ impl Workspace {
                     })),
             );
         } else if tab.profile.is_some() {
-            top = top.child(
-                Button::new("files")
-                    .small()
-                    .ghost()
-                    .label("SFTP")
-                    .icon(if tab.files.visible {
-                        IconName::PanelRightClose
-                    } else {
-                        IconName::PanelRightOpen
-                    })
-                    .aria_expanded(tab.files.visible)
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        if let Some(tab) = this.current_mut() {
-                            tab.files.visible = !tab.files.visible;
-                            if tab.files.visible && tab.files.list.is_none() {
-                                tab.request(".".into(), FileAction::List);
-                            }
-                        }
-                        this.focus.focus(w, cx);
-                        cx.notify();
-                    })),
-            );
+            top = top.child(self.file_modes(tab, w, cx));
         }
         let mut body = row()
             .flex_1()
             .min_h_0()
             .gap_0()
             .items_stretch()
-            .child(terminal);
-        if tab.files.visible {
-            body = body.child(self.file_panel(tab, w, cx));
+            .on_drag_move(cx.listener(Self::resize_files));
+        if tab.files.layout != files::Layout::Files {
+            body = body.child(terminal);
+        }
+        if tab.files.layout != files::Layout::Terminal {
+            body = body.child(self.workspace_files(tab, w, cx));
         }
         column()
             .flex_1()

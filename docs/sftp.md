@@ -1,5 +1,17 @@
-# SFTP navigation
+# SSH and SFTP in the same tab
 
-Each SSH tab has its own folder history. Back returns to the last folder you opened, even if it is in another part of the tree. Forward retraces that path. Up opens the parent directory.
+Use the controls above the shell to switch between the terminal, a split workspace and a full file browser. Switching views keeps the session and both folders open. Drag the divider to adjust the split. In a narrow window the split shows the remote directory next to the terminal. Use the full file browser to see both directories.
+
+The computer pane opens in Downloads or your home directory. Use the folder button to choose another location or drive. The server pane starts in the SSH account's working directory.
+
+## Copy files
+
+Drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. The queue handles one file at a time and stops on an error or cancellation. Files already copied stay at the destination.
+
+Directories open for browsing. Directory trees and symbolic links are excluded from drag and drop.
+
+## Folder history
+
+Each pane in each SSH tab has its own folder history. Back returns to the last folder you opened, even if it is in another part of the tree. Forward retraces that path. Up opens the parent directory.
 
 Refreshing a listing, transferring a file or failing to open a folder leaves the history in place. Opening a new folder after going back discards the forward path. Rusterm keeps up to 64 visits in memory per pane. Closing the session clears them.
