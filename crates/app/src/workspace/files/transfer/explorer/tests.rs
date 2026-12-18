@@ -64,6 +64,7 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
                     key: None,
                 });
                 tab.files.layout = Layout::Files;
+                tab.files.conflict = rusterm_sftp_engine::Conflict::KeepBoth;
                 tab.files.loaded(Listing {
                     path: "/var".into(),
                     entries: vec![Entry {
@@ -117,6 +118,7 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
             for (index, path) in paths.iter().enumerate() {
                 let job = jobs.try_recv().unwrap();
                 assert_eq!(job.directory, "/var/log");
+                assert_eq!(job.conflict, rusterm_sftp_engine::Conflict::KeepBoth);
                 let FileAction::Upload(source) = job.action else {
                     panic!("expected upload")
                 };
@@ -124,12 +126,22 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
                 view.update(cx, |this, cx| {
                     let tab = this.current_mut().unwrap();
                     assert_eq!(tab.files.remaining(), 1 - index);
+                    tab.files
+                        .record_outcome(rusterm_sftp_engine::CopyOutcome::Renamed(format!(
+                            "copy-{index}"
+                        )));
                     tab.finish_file(Listing {
                         path: "/var/log".into(),
                         entries: vec![],
                         skipped: 0,
                     });
                     assert_eq!(tab.files.path(), "/var");
+                    if index == 1 {
+                        assert_eq!(
+                            tab.files.status.as_ref().unwrap().text().as_ref(),
+                            rusterm_i18n::copy_conflicts(0, 2)
+                        );
+                    }
                     cx.notify();
                 });
             }

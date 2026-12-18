@@ -173,6 +173,12 @@ labels! {
     no_files_match: "No matching files", "Совпадений нет";
     cached_folder: "Cached folder, checking for changes", "Папка из кэша, проверяю изменения";
     reading_folder: "Reading folder", "Чтение папки";
+    copy_name_too_long: "The numbered filename is too long", "Имя файла с номером слишком длинное";
+    no_free_copy_name: "The first 100 numbered names are taken", "Первые 100 имён с номерами уже заняты";
+    name_conflicts: "Name conflicts", "Совпадение имён";
+    conflict_stop: "Stop", "Остановить";
+    conflict_skip: "Skip", "Пропустить";
+    conflict_both: "Keep both", "Сохранить оба";
     pause_transfer: "Pause transfer", "Приостановить передачу";
     resume_transfer: "Resume transfer", "Продолжить передачу";
     stop_queue: "Stop queue", "Остановить очередь";
@@ -318,6 +324,8 @@ messages! {
     mib(count: f64): "{count:.1} MiB", "{count:.1} МиБ";
     skipped_remote(count: usize): "Skipped {count} links or special files", "Пропущено ссылок и особых файлов, {count}";
     skipped_local(count: usize): "Skipped items, {count}", "Пропущено объектов, {count}";
+    copy_conflicts(skipped: usize, renamed: usize): "Queue finished. Skipped {skipped}, renamed {renamed}", "Очередь завершена. Пропущено {skipped}, переименовано {renamed}";
+    saved_copy(name: &str): "Saved as {name}", "Сохранено как {name}";
     paused_at(done: String, total: String): "Paused {done} / {total}", "Пауза {done} / {total}";
     transfer_rate(rate: String): "{rate}/s", "{rate}/с";
     time_remaining(time: String): "{time} left", "Осталось {time}";

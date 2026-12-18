@@ -334,6 +334,7 @@ impl Workspace {
                             tab.refresh_remote_filter(cx);
                         }
                         Event::TransferCancelled => tab.files.cancelled(),
+                        Event::TransferOutcome(outcome) => tab.files.record_outcome(outcome),
                         Event::FileError(error) => {
                             reload_local |= tab.files.was_downloading();
                             tab.files.failed(error);

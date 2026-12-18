@@ -375,6 +375,20 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             w.click("together", cx);
             w.render_frame(cx);
             assert!(view.read(cx).current().unwrap().screen.size().cols < wide);
+            assert_eq!(
+                view.read(cx).current().unwrap().files.conflict,
+                super::Conflict::Stop
+            );
+            w.click("conflict-options", cx);
+            w.render_frame(cx);
+            assert!(w.find("conflict-both").bounds().right() <= px(width));
+            w.click("conflict-both", cx);
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx).current().unwrap().files.conflict,
+                super::Conflict::KeepBoth
+            );
+            assert!(w.find_all("conflict-both").is_empty());
             if width > 900. {
                 let before = w.find("local-pane").bounds();
                 let origin = w.find("files-divider").bounds().center();
@@ -393,6 +407,14 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             assert_eq!(view.read(cx).current().unwrap().screen.size().cols, wide);
             w.click("files", cx);
             w.render_frame(cx);
+            w.click("conflict-options", cx);
+            w.render_frame(cx);
+            w.click("conflict-skip", cx);
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx).current().unwrap().files.conflict,
+                super::Conflict::Skip
+            );
             let local = SharedString::from(format!("{id}-local-local-0"));
             let remote = SharedString::from(format!("{id}-remote-server-0"));
             if upload {

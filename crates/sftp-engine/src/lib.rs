@@ -17,6 +17,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 mod change;
+mod conflict;
+pub use conflict::{Conflict, CopyOutcome};
 mod directory;
 pub mod local;
 pub use change::{Change, local_name};
@@ -159,12 +161,23 @@ impl Files {
         name: &str,
         destination: &Path,
         cancel: &CancellationToken,
+        policy: Conflict,
         progress: impl Monitor,
-    ) -> Result<()> {
+    ) -> Result<CopyOutcome> {
         let remote = join(directory, name)?;
         safe_local_name(name)?;
-        let target = destination.join(name);
-        ensure!(!target.try_exists()?, tr::file_exists());
+        let folder = destination.to_owned();
+        tokio::task::spawn_blocking(move || local::folder(&folder)).await??;
+        let outcome = policy
+            .resolve(name, cancel, |candidate| {
+                conflict::local_occupied(destination.join(candidate))
+            })
+            .await?;
+        let Some(chosen) = outcome.destination(name) else {
+            return Ok(outcome);
+        };
+        safe_local_name(chosen)?;
+        let target = destination.join(chosen);
         ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
         let mut input = self.0.open(remote.as_str()).await?;
         let initial = input.metadata().await?;
@@ -183,7 +196,10 @@ impl Files {
                 named.file_type().is_file() && matches(&named),
                 tr::item_changed()
             );
-            ensure!(!target.try_exists()?, tr::file_exists());
+            ensure!(
+                !conflict::local_occupied(target.clone()).await?,
+                tr::file_exists()
+            );
             Ok(())
         })
         .await?;
@@ -195,16 +211,21 @@ impl Files {
         ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
         temp.persist_noclobber(target)
             .context(tr::save_download())?;
-        Ok(())
+        Ok(outcome)
+    }
+
+    async fn remote_occupied(&self, path: &str) -> Result<bool> {
+        // LSTAT also detects dangling symlinks. Permission errors do not imply absence.
+        match self.0.symlink_metadata(path).await {
+            Err(Error::Status(status)) if status.status_code == StatusCode::NoSuchFile => Ok(false),
+            Err(error) => Err(error.into()),
+            Ok(_) => Ok(true),
+        }
     }
 
     async fn require_free_name(&self, path: &str) -> Result<()> {
-        // LSTAT also detects dangling symlinks. Permission errors do not imply absence.
-        match self.0.symlink_metadata(path).await {
-            Err(Error::Status(status)) if status.status_code == StatusCode::NoSuchFile => Ok(()),
-            Err(error) => Err(error.into()),
-            Ok(_) => bail!(tr::file_exists()),
-        }
+        ensure!(!self.remote_occupied(path).await?, tr::file_exists());
+        Ok(())
     }
 
     pub async fn upload(
@@ -212,14 +233,23 @@ impl Files {
         directory: &str,
         local: &UploadSource,
         cancel: &CancellationToken,
+        policy: Conflict,
         progress: impl Monitor,
-    ) -> Result<()> {
+    ) -> Result<CopyOutcome> {
         ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
-        let target = join(directory, local.name()?)?;
+        let name = local.name()?;
+        self.checked_folder(directory).await?;
+        let outcome = policy
+            .resolve(name, cancel, |candidate| async move {
+                self.remote_occupied(&join(directory, &candidate)?).await
+            })
+            .await?;
+        let Some(chosen) = outcome.destination(name) else {
+            return Ok(outcome);
+        };
+        let target = join(directory, chosen)?;
         let mut input = local.open_file().await?;
         let metadata = input.metadata().await?;
-        self.checked_folder(directory).await?;
-        self.require_free_name(&target).await?;
         let temp = join(
             directory,
             &format!(".rusterm-{}.part", uuid::Uuid::new_v4()),
@@ -261,7 +291,7 @@ impl Files {
             ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
             // Use standard SFTP RENAME. The POSIX extension can replace an existing target.
             self.0.rename(temp.as_str(), target).await?;
-            Ok(())
+            Ok(outcome)
         }
         .await;
         drop(output);

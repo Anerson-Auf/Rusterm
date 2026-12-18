@@ -17,7 +17,7 @@ use super::*;
 use gpui_kit::base::TestSupportExt as _;
 use history::{History, Navigation};
 use rusterm_session::{Job, Pause, Progress};
-use rusterm_sftp_engine::{Change, Entry, Listing, UploadSource, join};
+use rusterm_sftp_engine::{Change, Conflict, CopyOutcome, Entry, Listing, UploadSource, join};
 use tokio_util::sync::CancellationToken;
 
 struct Preview {
@@ -37,6 +37,8 @@ pub(super) struct Browser {
     selected_local: BTreeSet<String>,
     selected_remote: BTreeSet<String>,
     queue: Queue,
+    conflict: Conflict,
+    choosing_conflict: bool,
     checking_drop: Option<Task<()>>,
     drop_review: Option<transfer::DropReview>,
     refresh_local: bool,
@@ -57,6 +59,8 @@ pub(super) struct Browser {
 
 enum Notice {
     Complete,
+    CopyCounts(usize, usize),
+    SavedAs(String),
     Stopped,
     Checking,
     Copied,
@@ -68,6 +72,8 @@ impl Notice {
     fn text(&self) -> SharedString {
         match self {
             Self::Complete => tr::transfer_done().into(),
+            Self::CopyCounts(skipped, renamed) => tr::copy_conflicts(*skipped, *renamed).into(),
+            Self::SavedAs(name) => tr::saved_copy(name).into(),
             Self::Stopped => tr::queue_stopped().into(),
             Self::Checking => tr::checking_files().into(),
             Self::Copied => tr::copied().into(),
@@ -100,6 +106,8 @@ impl Browser {
             selected_local: BTreeSet::new(),
             selected_remote: BTreeSet::new(),
             queue: Queue::default(),
+            conflict: Conflict::Stop,
+            choosing_conflict: false,
             checking_drop: None,
             drop_review: None,
             refresh_local: false,
@@ -321,6 +329,7 @@ impl Tab {
         }
         self.files.location = None;
         let cancel = CancellationToken::new();
+        self.files.choosing_conflict = false;
         self.files.prepare(&directory, &action);
         let action = if self.files.reading
             && self
@@ -344,6 +353,7 @@ impl Tab {
             .try_send(Job {
                 directory,
                 action,
+                conflict: self.files.conflict,
                 pause: self.files.pause.clone(),
                 cancel,
             })

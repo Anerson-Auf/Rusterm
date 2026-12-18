@@ -438,27 +438,121 @@ async fn exercise_transfers(files: &Files) -> anyhow::Result<()> {
     std::fs::write(&path, &data)?;
     let cancel = CancellationToken::new();
     let path = rusterm_sftp_engine::UploadSource::inspect(path)?;
-    files.upload("/", &path, &cancel, |_, _| {}).await?;
-    assert!(files.upload("/", &path, &cancel, |_, _| {}).await.is_err());
+    files
+        .upload("/", &path, &cancel, Default::default(), |_, _| {})
+        .await?;
+    assert!(
+        files
+            .upload("/", &path, &cancel, Default::default(), |_, _| {})
+            .await
+            .is_err()
+    );
     let cancelled = CancellationToken::new();
     cancelled.cancel();
     assert!(
         files
-            .download("/", filename, destination.path(), &cancelled, |_, _| {})
+            .download(
+                "/",
+                filename,
+                destination.path(),
+                &cancelled,
+                Default::default(),
+                |_, _| {}
+            )
             .await
             .is_err()
     );
     assert_eq!(std::fs::read_dir(destination.path())?.count(), 0);
     files
-        .download("/", filename, destination.path(), &cancel, |_, _| {})
+        .download(
+            "/",
+            filename,
+            destination.path(),
+            &cancel,
+            Default::default(),
+            |_, _| {},
+        )
         .await?;
     assert_eq!(std::fs::read(&output)?, data);
     assert!(
         files
-            .download("/", filename, destination.path(), &cancel, |_, _| {})
+            .download(
+                "/",
+                filename,
+                destination.path(),
+                &cancel,
+                Default::default(),
+                |_, _| {}
+            )
             .await
             .is_err()
     );
+    use rusterm_sftp_engine::{Conflict, CopyOutcome};
+    let other = source.path().join("another");
+    std::fs::create_dir(&other)?;
+    let alternate = other.join(filename);
+    std::fs::write(&alternate, b"second version")?;
+    let new = rusterm_sftp_engine::UploadSource::inspect(alternate)?;
+    assert_eq!(
+        files
+            .upload("/", &new, &cancel, Conflict::Skip, |_, _| {})
+            .await?,
+        CopyOutcome::Skipped
+    );
+    for index in 1..=2 {
+        let expected = format!("payload ({index}).bin");
+        assert_eq!(
+            files
+                .upload("/", &new, &cancel, Conflict::KeepBoth, |_, _| {})
+                .await?,
+            CopyOutcome::Renamed(expected.clone())
+        );
+        files
+            .download(
+                "/",
+                &expected,
+                destination.path(),
+                &cancel,
+                Conflict::Stop,
+                |_, _| {},
+            )
+            .await?;
+        assert_eq!(
+            std::fs::read(destination.path().join(&expected))?,
+            b"second version"
+        );
+    }
+    assert_eq!(
+        files
+            .download(
+                "/",
+                filename,
+                destination.path(),
+                &cancel,
+                Conflict::Skip,
+                |_, _| {}
+            )
+            .await?,
+        CopyOutcome::Skipped
+    );
+    assert_eq!(
+        files
+            .download(
+                "/",
+                filename,
+                destination.path(),
+                &cancel,
+                Conflict::KeepBoth,
+                |_, _| {}
+            )
+            .await?,
+        CopyOutcome::Renamed("payload (3).bin".into())
+    );
+    assert_eq!(
+        std::fs::read(destination.path().join("payload (3).bin"))?,
+        data
+    );
+    assert_eq!(std::fs::read(&output)?, data);
     Ok(())
 }
 
@@ -501,6 +595,7 @@ async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
     tab.write(b"test".to_vec()).unwrap();
     tab.files
         .send(Job {
+            conflict: Default::default(),
             pause: None,
             directory: ".".into(),
             action: FileAction::List,

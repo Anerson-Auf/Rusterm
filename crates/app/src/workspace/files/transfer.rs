@@ -39,6 +39,9 @@ pub(super) struct Queue {
     items: VecDeque<(String, FileAction)>,
     upload_folder: Option<String>,
     pub current: Option<String>,
+    skipped: usize,
+    renamed: usize,
+    last_copy: Option<String>,
 }
 
 impl Queue {
@@ -52,12 +55,23 @@ impl Queue {
                 .map(|(name, source)| (name, FileAction::Upload(source)))
                 .collect(),
             upload_folder: folder,
-            current: None,
+            ..Self::default()
         }
     }
 }
 
 impl Browser {
+    pub(in crate::workspace) fn record_outcome(&mut self, outcome: CopyOutcome) {
+        match outcome {
+            CopyOutcome::Copied => {}
+            CopyOutcome::Skipped => self.queue.skipped += 1,
+            CopyOutcome::Renamed(name) => {
+                self.queue.renamed += 1;
+                self.queue.last_copy = Some(name);
+            }
+        }
+    }
+
     fn selection(&self, side: Side) -> &BTreeSet<String> {
         match side {
             Side::Local => &self.selected_local,
@@ -155,6 +169,10 @@ impl Tab {
         if stopped || files.queue.items.is_empty() {
             if stopped && files.transfer {
                 files.status = Some(Notice::Stopped);
+            } else if files.queue.renamed == 1 && files.queue.skipped == 0 {
+                files.status = files.queue.last_copy.take().map(Notice::SavedAs);
+            } else if files.queue.renamed + files.queue.skipped > 0 {
+                files.status = Some(Notice::CopyCounts(files.queue.skipped, files.queue.renamed));
             }
             files.queue = Queue::default();
             files.selected_local.clear();
@@ -317,9 +335,43 @@ impl Workspace {
             })
     }
 
+    pub(super) fn conflict_buttons(
+        &self,
+        files: &Browser,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        row()
+            .px_2()
+            .py_1()
+            .gap_1()
+            .flex_wrap()
+            .child(muted(cx).child(tr::name_conflicts()))
+            .children(
+                [
+                    (Conflict::Stop, "conflict-stop", tr::conflict_stop()),
+                    (Conflict::Skip, "conflict-skip", tr::conflict_skip()),
+                    (Conflict::KeepBoth, "conflict-both", tr::conflict_both()),
+                ]
+                .map(|(choice, id, label)| {
+                    Button::new(id)
+                        .label(label)
+                        .small()
+                        .when(files.conflict == choice, |b| b.primary())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(tab) = this.current_mut().filter(|tab| !tab.files.busy()) {
+                                tab.files.conflict = choice;
+                                tab.files.choosing_conflict = false;
+                                cx.notify();
+                            }
+                        }))
+                }),
+            )
+    }
+
     pub(super) fn transfer_buttons(
         &self,
         files: &Browser,
+        paired: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let disabled = files.busy() || files.list.is_none() || files.local.path.is_none();
@@ -329,40 +381,68 @@ impl Workspace {
             .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(colors(cx).border))
-            .child(div().flex_1().text_size(px(13.)).child("SFTP"))
-            .children(
-                [
-                    (
-                        Side::Local,
-                        "to-server",
-                        tr::to_server(),
-                        IconName::ArrowRight,
-                    ),
-                    (
-                        Side::Remote,
-                        "to-computer",
-                        tr::to_computer(),
-                        IconName::ArrowLeft,
-                    ),
-                ]
-                .map(|(side, id, label, icon)| {
-                    let count = files.selection(side).len();
-                    Button::new(id)
-                        .small()
-                        .icon(icon)
-                        .label(if count > 0 {
-                            format!("{label} ({count})")
-                        } else {
-                            label.into()
-                        })
-                        .disabled(disabled || count == 0)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(tab) = this.current_mut() {
-                                tab.start_copy(side, None, None);
-                                cx.notify();
-                            }
-                        }))
-                }),
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.))
+                    .child("SFTP"),
             )
+            .child(
+                Button::new("conflict-options")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Settings2)
+                    .label(match files.conflict {
+                        Conflict::Stop => tr::name_conflicts(),
+                        Conflict::Skip => tr::conflict_skip(),
+                        Conflict::KeepBoth => tr::conflict_both(),
+                    })
+                    .tooltip(tr::name_conflicts())
+                    .disabled(files.busy())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(tab) = this.current_mut().filter(|tab| !tab.files.busy()) {
+                            tab.files.choosing_conflict = !tab.files.choosing_conflict;
+                            cx.notify();
+                        }
+                    })),
+            )
+            .when(paired, |d| {
+                d.children(
+                    [
+                        (
+                            Side::Local,
+                            "to-server",
+                            tr::to_server(),
+                            IconName::ArrowRight,
+                        ),
+                        (
+                            Side::Remote,
+                            "to-computer",
+                            tr::to_computer(),
+                            IconName::ArrowLeft,
+                        ),
+                    ]
+                    .map(|(side, id, label, icon)| {
+                        let count = files.selection(side).len();
+                        Button::new(id)
+                            .small()
+                            .icon(icon)
+                            .label(if count > 0 {
+                                format!("{label} ({count})")
+                            } else {
+                                label.into()
+                            })
+                            .disabled(disabled || count == 0)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(tab) = this.current_mut() {
+                                    tab.start_copy(side, None, None);
+                                    cx.notify();
+                                }
+                            }))
+                    }),
+                )
+            })
     }
 }
