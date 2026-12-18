@@ -341,6 +341,21 @@ impl Workspace {
     ) {
         let list = &mut self.form.library;
         list.busy = false;
+        if let Some(super::transfer::Notice::Importing(count)) = list.notice {
+            match result {
+                Err(error) => list.notice = Some(super::transfer::Notice::Error(error.to_string())),
+                Ok((profiles, _)) => {
+                    list.notice = Some(super::transfer::Notice::Imported(count));
+                    list.index.filter = Filter::Saved;
+                    list.index.folder.clear();
+                    list.search
+                        .update(cx, |input, cx| input.set_value("", w, cx));
+                    self.show_profiles(profiles, cx);
+                }
+            }
+            cx.notify();
+            return;
+        }
         match result {
             Err(error) => self.form.error = Some(tr::save_profile(error)),
             Ok((profiles, id)) => {

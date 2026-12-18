@@ -23,6 +23,7 @@ mod profiles;
 mod remote;
 
 use async_channel::{Receiver, Sender, bounded};
+pub use profiles::server_file;
 pub use profiles::{
     AgentProvider, LoginKey, Profile, ProfileWriter, Profiles, SavedServer, Server, ServerChange,
 };

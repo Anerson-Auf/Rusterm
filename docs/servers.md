@@ -17,3 +17,15 @@ Press `Ctrl+F` in the connection form. In a narrow window you can also use the s
 Click the entry, change its connection details and choose Edit server. Save updates the selected entry. Save a copy creates a separate entry with the new details. Remove asks for confirmation and leaves connection history and trusted host fingerprints in place.
 
 Rusterm saves the path to a key file or the selected agent fingerprint. The [profile database](profile-storage.md) contains no passwords, passphrases or private key material.
+
+## Import and export
+
+Use the down arrow beside Servers to open a UTF-8 OpenSSH config or a JSON file exported by Rusterm. Review the addresses first. Use the arrow keys to move and Space to toggle a row. Import saves the selected rows together without connecting. Esc cancels the import.
+
+The OpenSSH reader accepts literal `Host` aliases, `Host *` defaults, `HostName`, `User` and `Port`. The first value for each field wins. An alias without `HostName` becomes the address. The default port is 22. For a missing `User`, enter a username in the SSH form before opening the file.
+
+Rusterm puts these entries in the OpenSSH folder. It skips `IdentityFile` and `IdentitiesOnly`. Configure authentication in Rusterm after importing. Unsupported directives, including `Include`, `Match`, `ProxyCommand` and `ProxyJump`, stop the import at the indicated line. No command runs and no other file is opened by the parser.
+
+Use the up arrow to save all saved servers to a new JSON file. The file contains names, groups, tags, colors, favorites, addresses, ports and usernames. Keep it private. The export excludes authentication methods, paths to key files, SSH agent identities, passwords, trusted fingerprints and login history.
+
+Each file can contain up to 5,000 servers and 8 MiB. Rusterm skips a duplicate when the folder, name, address, port and username all match an existing entry. It leaves the original labels and login method intact.

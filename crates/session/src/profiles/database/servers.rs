@@ -23,10 +23,11 @@ pub struct SavedServer {
 pub enum ServerChange {
     Save(Option<i64>, Server),
     Remove(i64),
+    Import(Vec<Server>),
 }
 
 impl Server {
-    fn normalize(&mut self) -> Result<()> {
+    pub(in crate::profiles) fn normalize(&mut self) -> Result<()> {
         self.profile.validate()?;
         self.name = self.name.trim().to_owned();
         if self.name.is_empty() {
@@ -145,6 +146,22 @@ impl ProfileWriter {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let selected = match change {
             ServerChange::Save(id, server) => Some(save(&tx, id, server)?),
+            ServerChange::Import(mut servers) => {
+                for server in &mut servers {
+                    server.normalize()?;
+                    ensure!(server.profile.key.is_none(), tr::server_file_invalid());
+                }
+                let count = servers.len();
+                let unique = crate::server_file::new_only(&read(&tx)?, servers);
+                ensure!(
+                    count > 0 && count == unique.len(),
+                    tr::server_import_changed()
+                );
+                for server in unique {
+                    save(&tx, None, server)?;
+                }
+                None
+            }
             ServerChange::Remove(id) => {
                 let count = tx.execute("DELETE FROM saved_servers WHERE id=?1", [id])?;
                 ensure!(count == 1, tr::server_missing());
