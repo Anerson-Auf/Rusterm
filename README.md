@@ -1,67 +1,55 @@
-# Rusterm
+# <img src="crates/app/assets/rusterm.svg" width="32" height="32" alt=""> Rusterm
 
-SSH-терминал для Windows x64. Читайте журналы сервера и передавайте файлы по SFTP в одной вкладке. Для локальных команд откройте PowerShell в соседней.
+An SSH and SFTP client for Windows x64. Keep a shell open while you browse files on the same server, or open a local PowerShell tab alongside it.
 
-[Скачать Rusterm для Windows x64](https://github.com/Anerson-Auf/Rusterm/releases/latest)
+[Download Rusterm for Windows x64](https://github.com/Anerson-Auf/Rusterm/releases/latest)
 
-В разделе Assets выберите файл с окончанием `-windows-x64-setup.exe`. Установщик работает от имени текущего пользователя. Файл `-update.bin` нужен встроенному обновлению.
+Under Assets, run the file ending in `-windows-x64-setup.exe`. It installs Rusterm for your Windows account.
 
-![Схема рабочей вкладки. Слева терминал, справа файлы сервера по SFTP](docs/ssh-sftp.svg)
+![An SSH shell listing the same files shown in the SFTP panel](docs/ssh-sftp.svg)
 
-## Первое подключение
+## Features
 
-1. Нажмите «SSH». Введите адрес сервера, порт и имя пользователя.
-2. Укажите пароль или выберите приватный ключ и при необходимости введите его парольную фразу. Нажмите «Подключиться».
-3. При первом входе сверьте отпечаток ключа сервера с администратором по независимому каналу. Если он совпал, нажмите «Доверять и подключиться». Если знакомый сервер сменил ключ, сначала выясните причину.
-4. Нажмите «SFTP» в открытой вкладке. «Загрузить» отправляет файл в текущий каталог сервера, «Папка» создаёт каталог, стрелка у файла скачивает его на компьютер.
+- Connect with a password or a private key. Verify the server fingerprint on first use.
+- Switch between SSH sessions and local PowerShell tabs. Reconnect in the same tab and keep the previous output.
+- Browse remote directories, create folders, upload and download files, and cancel a transfer in progress.
+- [Check a list of devices](docs/equipment.md) from Excel or a text file. Rusterm runs commands on one device at a time and retries unreachable hosts.
 
-Для повторного входа выберите сервер в разделе «Недавние». Rusterm хранит до 20 недавних профилей и отпечатки серверов в `%LOCALAPPDATA%\Rusterm\profiles.json`. В профиле сохраняется путь к ключу. Пароль и парольную фразу нужно вводить заново.
+## First connection
 
-## Горячие клавиши
+Choose SSH, enter the host, port and username, then supply a password or select a private key. Confirm the fingerprint with the server administrator before trusting a new host. If a known host presents a different key, check why it changed before reconnecting.
 
-| Действие | Сочетание |
+Open SFTP in the connected tab to browse the server. Use the download arrow next to a file to choose a local destination.
+
+Rusterm stores recent connections, key paths and trusted host fingerprints in `%LOCALAPPDATA%\Rusterm\profiles.json`. Rusterm does not write passwords or key passphrases to this file.
+
+## Shortcuts
+
+| Action | Keys |
 | --- | --- |
-| Открыть форму подключения | `Ctrl+Shift+T` |
-| Следующая или предыдущая вкладка | `Ctrl+Tab` или `Ctrl+Shift+Tab` |
-| Закрыть активную вкладку | `Ctrl+Shift+W` |
-| Скопировать выделение | `Ctrl+Shift+C` |
-| Вставить из буфера | `Ctrl+Shift+V` или `Shift+Insert` |
-| Прокрутить историю на страницу | `Shift+PageUp` или `Shift+PageDown` |
+| Open the connection form | `Ctrl+Shift+T` |
+| Next or previous tab | `Ctrl+Tab` or `Ctrl+Shift+Tab` |
+| Close the active tab | `Ctrl+Shift+W` |
+| Copy the selection | `Ctrl+Shift+C` |
+| Paste | `Ctrl+Shift+V` or `Shift+Insert` |
+| Scroll one page | `Shift+PageUp` or `Shift+PageDown` |
 
-## Что добавилось в main после v0.1.1
+## Build from source
 
-После обрыва нажмите «Открыть снова». При подключении с тем же профилем Rusterm сохранит вкладку и предыдущий вывод. На сервере откроется новый сеанс. Причину отключения покажет кнопка «Детали». Журналы лежат в `%LOCALAPPDATA%\Rusterm\logs`.
-
-### Проверка оборудования
-
-В разделе «Оборудование» нажмите «Импорт списка». Подойдут XLSX, XLS, TXT, CSV и TSV до 4 МиБ. На первом листе таблицы укажите IP в колонке A и имя в колонке B. Для TXT достаточно двух полей через пробел. Допускается до 5000 уникальных адресов.
-
-```text
-192.0.2.10  53452
-192.0.2.11  45523
-192.0.2.12  Склад 2
-```
-
-Сначала войдите на каждое своё устройство по SSH с тем же IP, портом 22, логином и паролем. Затем укажите общий логин и пароль для проверки. Каждая непустая строка запускается отдельной командой SSH exec. Изменение каталога командой `cd` на следующую строку не переносится.
-
-Нажмите «Проверить» и сверьте число устройств и команд перед запуском. Rusterm обходит устройства по одному с паузой в две секунды. Через 30 секунд после прохода он повторяет только недоступные адреса. При ошибке входа, смене ключа или неясном результате команды очередь останавливается. «Остановить» прерывает обход. Уже отправленная команда могла выполниться.
-
-## Сборка из исходников
-
-Понадобятся Rust для `x86_64-pc-windows-msvc`, инструменты сборки Visual Studio для C++ и Windows SDK. Откройте PowerShell в корне репозитория и запустите приложение.
+Install the Rust MSVC toolchain for Windows x64, Visual Studio C++ Build Tools and the Windows SDK. Run this command from the repository root to start Rusterm.
 
 ```powershell
 cargo run --locked -p app -j 6
 ```
 
-Для проверки SSH и SFTP закройте приложение и запустите тест. Он поднимает сервер на локальном интерфейсе.
+The SSH and SFTP tests start their own local servers.
 
 ```powershell
 cargo test --locked -p rusterm-session --test loopback -j 6 -- --test-threads=6
 ```
 
-## Как помочь
+## Contributing
 
-Принимаем [сообщения об ошибках](https://github.com/Anerson-Auf/Rusterm/issues) и [pull requests](https://github.com/Anerson-Auf/Rusterm/pulls). В сообщении укажите версию Windows и Rusterm, шаги для повтора и ожидаемый результат. Уберите из примеров реальные адреса, логины и секреты.
+[Bug reports](https://github.com/Anerson-Auf/Rusterm/issues) and [pull requests](https://github.com/Anerson-Auf/Rusterm/pulls) are welcome. Include the steps to reproduce the issue and your Windows and Rusterm versions. Remove hostnames, usernames and credentials from logs before sharing them.
 
-Для каждого независимого изменения откройте отдельный PR. Опишите, как его проверить. Версию проекта обновляет сопровождающий при выпуске.
+Keep each PR focused on one change and describe how to test it. The maintainer handles release versions.
