@@ -20,7 +20,7 @@ pub enum AuthMethod {
 }
 
 impl AuthMethod {
-    pub async fn authenticate(
+    pub(crate) async fn authenticate(
         &self,
         handle: &mut Handle<SshHandler>,
         username: &str,
@@ -32,9 +32,15 @@ impl AuthMethod {
                 .map_err(SshError::AuthenticationFailed)?,
 
             Self::PrivateKey { path, passphrase } => {
+                let path = path.clone();
+                let passphrase = passphrase.clone();
                 let key = Arc::new(
-                    load_secret_key(path, passphrase.as_deref())
-                        .map_err(SshError::PrivateKeyLoadFailed)?,
+                    tokio::task::spawn_blocking(move || {
+                        load_secret_key(path, passphrase.as_deref())
+                    })
+                    .await
+                    .map_err(|_| SshError::KeyReaderStopped)?
+                    .map_err(SshError::PrivateKeyLoadFailed)?,
                 );
 
                 let hash = handle

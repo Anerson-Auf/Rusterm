@@ -1,8 +1,23 @@
 use russh::{client, keys::PublicKeyOrCertificate};
 use tokio::sync::watch;
 
-use crate::session::SessionState;
+use crate::{errors::SshError, session::SessionState};
+use std::sync::{Arc, OnceLock};
+
+fn verify(expected: Option<&str>, actual: String) -> Result<(), SshError> {
+    match expected {
+        Some(pin) if pin == actual => Ok(()),
+        Some(pin) => Err(SshError::HostKeyChanged {
+            expected: pin.into(),
+            actual,
+        }),
+        None => Err(SshError::UnknownHost(actual)),
+    }
+}
+
 pub struct SshHandler {
+    pub(crate) expected: Option<String>,
+    pub(crate) rejected: Arc<OnceLock<SshError>>,
     pub(crate) state_sender: watch::Sender<SessionState>,
 }
 impl client::Handler for SshHandler {
@@ -12,9 +27,17 @@ impl client::Handler for SshHandler {
         &mut self,
         server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        println!("Server key: {:?}", server_public_key);
-
-        Ok(true)
+        let actual = server_public_key
+            .public_key()
+            .fingerprint(russh::keys::HashAlg::Sha256)
+            .to_string();
+        match verify(self.expected.as_deref(), actual) {
+            Ok(()) => Ok(true),
+            Err(error) => {
+                let _ = self.rejected.set(error);
+                Ok(false)
+            }
+        }
     }
     async fn disconnected(
         &mut self,
@@ -22,5 +45,22 @@ impl client::Handler for SshHandler {
     ) -> Result<(), Self::Error> {
         self.state_sender.send_replace(SessionState::Disconnected);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_matching_pin_is_trusted() {
+        assert!(matches!(
+            verify(None, "a".into()),
+            Err(SshError::UnknownHost(_))
+        ));
+        assert!(matches!(
+            verify(Some("b"), "a".into()),
+            Err(SshError::HostKeyChanged { .. })
+        ));
+        assert!(verify(Some("a"), "a".into()).is_ok());
     }
 }

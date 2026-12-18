@@ -1,6 +1,28 @@
 [package]
 name = "app"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 
 [dependencies]
+rusterm-session.workspace = true
+rusterm-terminal.workspace = true
+rusterm-sftp-engine.workspace = true
+tokio.workspace = true
+tokio-util = "0.7"
+gpui-kit = "=1.0.0"
+anyhow = "1"
+serde_json = "1"
+reqwest = "0.13.5"
+semver = "1"
+ring = "0.17"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+gpui-kit = { version = "=1.0.0", features = ["test-support"] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_Security", "Win32_Foundation"] }

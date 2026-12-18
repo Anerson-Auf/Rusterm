@@ -1,9 +1,7 @@
-use tokio_util::bytes::Bytes;
-
 use crate::output::OutputError;
 
 pub trait CommandOutputSink {
-    async fn write_out(&mut self, bytes: &[u8]) -> Result<(), OutputError>;
-    async fn write_err(&mut self, bytes: &[u8]) -> Result<(), OutputError>;
-    async fn flush(&mut self) -> Result<(), OutputError>;
+    fn write_out(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), OutputError>> + Send;
+    fn write_err(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), OutputError>> + Send;
+    fn flush(&mut self) -> impl Future<Output = Result<(), OutputError>> + Send;
 }

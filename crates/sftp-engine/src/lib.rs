@@ -1,14 +1,254 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
+use anyhow::{Context, Result, bail, ensure};
+use russh_sftp::{client::SftpSession, protocol::OpenFlags};
+use rusterm_ssh_engine::SshSession;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+use tokio::{
+    fs::File,
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    time::timeout,
+};
+use tokio_util::sync::CancellationToken;
+
+pub struct Files(SftpSession);
+
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub name: String,
+    pub directory: bool,
+    pub size: u64,
+}
+
+pub struct Listing {
+    pub path: String,
+    pub entries: Vec<Entry>,
+    pub skipped: usize,
+}
+
+pub fn join(directory: &str, name: &str) -> Result<String> {
+    ensure!(
+        !matches!(name, "" | "." | "..")
+            && !name.contains(['/', '\\', '\0'])
+            && !name.chars().any(char::is_control),
+        "Invalid file name"
+    );
+    Ok(format!("{}/{name}", directory.trim_end_matches('/')))
+}
+
+fn safe_local_name(name: &str) -> Result<()> {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_uppercase();
+    ensure!(
+        !name.contains([':', '*', '?', '"', '<', '>', '|'])
+            && !name.ends_with([' ', '.'])
+            && !matches!(
+                stem.as_str(),
+                "NUL" | "CON" | "PRN" | "AUX" | "CONIN$" | "CONOUT$"
+            )
+            && !["COM", "LPT"]
+                .iter()
+                .any(|prefix| stem
+                    .strip_prefix(prefix)
+                    .is_some_and(|s| s.chars().count() == 1 && s.chars().all(char::is_numeric))),
+        "Invalid local file name"
+    );
+    Ok(())
+}
+
+impl Files {
+    pub async fn connect(session: &SshSession) -> Result<Self> {
+        let stream = session.open_sftp().await?;
+        Ok(Self(
+            timeout(Duration::from_secs(15), SftpSession::new(stream)).await??,
+        ))
+    }
+
+    pub async fn list(&self, directory: &str) -> Result<Listing> {
+        let path = self.0.canonicalize(directory).await?.to_str()?.to_owned();
+        ensure!(
+            path.starts_with('/') && !path.chars().any(char::is_control),
+            "Invalid remote path"
+        );
+        let mut entries = Vec::new();
+        let mut skipped = 0;
+        for item in self.0.read_dir(path.as_str()).await? {
+            let filename = item.file_name();
+            let kind = item.file_type();
+            let Ok(name) = filename.to_str() else {
+                skipped += 1;
+                continue;
+            };
+            if join(&path, name).is_err() || !(kind.is_dir() || kind.is_file()) {
+                skipped += 1;
+                continue;
+            }
+            entries.push(Entry {
+                name: name.into(),
+                directory: kind.is_dir(),
+                size: item.metadata().len(),
+            });
+        }
+        entries.sort_by(|a, b| {
+            b.directory
+                .cmp(&a.directory)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Ok(Listing {
+            path,
+            entries,
+            skipped,
+        })
+    }
+
+    pub async fn mkdir(&self, directory: &str, name: &str) -> Result<()> {
+        self.0.create_dir(join(directory, name)?).await?;
+        Ok(())
+    }
+
+    pub async fn download(
+        &self,
+        directory: &str,
+        name: &str,
+        destination: &Path,
+        cancel: &CancellationToken,
+        progress: impl FnMut(u64, u64),
+    ) -> Result<()> {
+        let remote = join(directory, name)?;
+        safe_local_name(name)?;
+        let target = destination.join(name);
+        ensure!(!target.try_exists()?, "File already exists");
+        let mut input = self.0.open(remote).await?;
+        let size = input.metadata().await?.len();
+        let (file, temp) = tempfile::NamedTempFile::new_in(destination)?.into_parts();
+        let mut output = File::from_std(file);
+        transfer(&mut input, &mut output, size, cancel, progress).await?;
+        output.sync_all().await?;
+        drop(output);
+        ensure!(!cancel.is_cancelled(), "Transfer cancelled");
+        temp.persist_noclobber(target)
+            .context("Cannot save download")?;
+        Ok(())
+    }
+
+    pub async fn upload(
+        &self,
+        directory: &str,
+        local: &Path,
+        cancel: &CancellationToken,
+        progress: impl FnMut(u64, u64),
+    ) -> Result<()> {
+        let name = local
+            .file_name()
+            .and_then(|s| s.to_str())
+            .context("Invalid file name")?;
+        let target = join(directory, name)?;
+        let mut input = File::open(local).await?;
+        let metadata = input.metadata().await?;
+        ensure!(metadata.is_file(), "Choose a regular file");
+        ensure!(
+            !self.0.try_exists(target.as_str()).await?,
+            "File already exists"
+        );
+        let temp = join(
+            directory,
+            &format!(".rusterm-{}.part", uuid::Uuid::new_v4()),
+        )?;
+        let mut output = self
+            .0
+            .open_with_flags(
+                temp.as_str(),
+                OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE,
+            )
+            .await?;
+        let result = async {
+            transfer(&mut input, &mut output, metadata.len(), cancel, progress).await?;
+            output.shutdown().await?;
+            ensure!(!cancel.is_cancelled(), "Transfer cancelled");
+            self.0.rename(temp.as_str(), target).await?;
+            Ok(())
+        }
+        .await;
+        drop(output);
+        if result.is_err() {
+            let _ = self.0.remove_file(temp).await;
+        }
+        result
+    }
+}
+
+async fn transfer(
+    mut input: impl AsyncRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+    total: u64,
+    cancel: &CancellationToken,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<()> {
+    let mut buffer = vec![0; 65536];
+    let mut count = 0;
+    let mut last = Instant::now();
+    progress(0, total);
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => bail!("Transfer cancelled"),
+        result = async {
+            loop {
+                let n = input.read(&mut buffer).await?;
+                if n == 0 { break; }
+                count += n as u64;
+                ensure!(count <= total, "Source file grew during transfer");
+                output.write_all(&buffer[..n]).await?;
+                if last.elapsed() >= Duration::from_millis(100) {
+                    progress(count, total);
+                    last = Instant::now();
+                }
+            }
+            ensure!(count == total, "Incomplete transfer");
+            output.flush().await?;
+            progress(count, total);
+            Ok(())
+        } => result,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
+    fn rejects_path_components_and_devices() {
+        for name in ["..", ".", "", "a/b", r"a\b", "a\nb"] {
+            assert!(join("/", name).is_err());
+        }
+        for name in ["nul.txt", "COM1", "f:stream", "a."] {
+            assert!(safe_local_name(name).is_err());
+        }
+        assert_eq!(join("/", "данные.txt").unwrap(), "/данные.txt");
+    }
+    #[tokio::test]
+    async fn binary_transfer_and_incomplete_source() {
+        let bytes = vec![0xff; 130000];
+        let mut dst = Vec::new();
+        let cancel = CancellationToken::new();
+        transfer(&bytes[..], &mut dst, bytes.len() as u64, &cancel, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(bytes, dst);
+        assert!(
+            transfer(&[][..], &mut dst, 1, &cancel, |_, _| {})
+                .await
+                .is_err()
+        );
+        cancel.cancel();
+        assert!(
+            transfer(&bytes[..], &mut dst, 130000, &cancel, |_, _| {})
+                .await
+                .is_err()
+        );
+        assert_eq!(bytes, dst);
     }
 }

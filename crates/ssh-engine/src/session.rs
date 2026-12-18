@@ -36,19 +36,29 @@ impl SshSession {
             ..Default::default()
         });
 
+        let rejected = Arc::new(std::sync::OnceLock::new());
         let mut handle = timeout(
             cfg.connect_timeout,
             client::connect(
                 ssh_config,
                 (cfg.host, cfg.port),
                 SshHandler {
+                    expected: cfg.fingerprint,
+                    rejected: rejected.clone(),
                     state_sender: sender.clone(),
                 },
             ),
         )
         .await
         .map_err(|_| SshError::ConnectionTimeout)?
-        .map_err(SshError::ConnectionFailed)?;
+        .map_err(|error| match rejected.get() {
+            Some(SshError::UnknownHost(actual)) => SshError::UnknownHost(actual.clone()),
+            Some(SshError::HostKeyChanged { expected, actual }) => SshError::HostKeyChanged {
+                expected: expected.clone(),
+                actual: actual.clone(),
+            },
+            _ => SshError::ConnectionFailed(error),
+        })?;
 
         timeout(
             cfg.auth_timeout,
@@ -57,7 +67,7 @@ impl SshSession {
         .await
         .map_err(|_| SshError::AuthenticationTimeout)??;
 
-        sender.send_if_modified(|state| {
+        let connected = sender.send_if_modified(|state| {
             if *state == SessionState::Connecting {
                 *state = SessionState::Connected;
                 true
@@ -66,6 +76,9 @@ impl SshSession {
             }
         });
 
+        if !connected || handle.is_closed() {
+            return Err(SshError::Disconnected);
+        }
         Ok(Self {
             handle,
             state_sender: sender,
@@ -113,12 +126,17 @@ impl SshSession {
                 }
 
                 Err(_) => {
+                    self.restore_connection_state();
                     return Err(SshError::DisconnectTimeout);
                 }
             }
         }
 
-        self.wait_disconnected().await
+        let result = self.wait_disconnected().await;
+        if changed && result.is_err() {
+            self.restore_connection_state();
+        }
+        result
     }
 
     fn restore_connection_state(&self) {

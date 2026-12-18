@@ -4,13 +4,23 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[test]]
+name = "live"
+required-features = ["live-tests"]
+
+[features]
+live-tests = []
+
 [dependencies]
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt", "rt-multi-thread"] }
 thiserror.workspace = true
 tracing.workspace = true
 russh = "0.66.2"
-eyre = "0.6.14"
 tokio-util = "0.7.20"
 
 [dev-dependencies]
+eyre = "0.6.14"
 tempfile = "3.27.0"
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+aws-lc-rs = { version = "1", features = ["prebuilt-nasm"] }

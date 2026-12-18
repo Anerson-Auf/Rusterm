@@ -7,6 +7,7 @@ pub struct KeepAliveConfig {
 }
 
 pub struct Config {
+    pub fingerprint: Option<String>,
     pub host: String,
     pub port: u16,
     pub username: String,

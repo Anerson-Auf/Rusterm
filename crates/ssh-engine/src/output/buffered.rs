@@ -7,6 +7,12 @@ pub struct BufferedSink {
     err: Vec<u8>,
     limit: usize,
 }
+impl Default for BufferedSink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BufferedSink {
     pub fn new() -> Self {
         Self::with_limit(MAX_OUTPUT_SIZE)

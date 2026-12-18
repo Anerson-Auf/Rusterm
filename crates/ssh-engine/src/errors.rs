@@ -2,6 +2,17 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum SshError {
+    #[error("Unknown SSH host key: {0}")]
+    UnknownHost(String),
+    #[error("SSH host key changed! Expected {expected}, received {actual}")]
+    HostKeyChanged { expected: String, actual: String },
+    #[error("SSH request rejected: {0}")]
+    RequestRejected(&'static str),
+    #[error("SSH channel failed: {0}")]
+    Channel(#[from] russh::Error),
+    #[error("Private key reader stopped")]
+    KeyReaderStopped,
+
     #[error("connection timed out")]
     ConnectionTimeout,
 

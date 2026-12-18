@@ -6,6 +6,12 @@ pub struct StdOutputSink {
     stdout: Stdout,
     stderr: Stderr,
 }
+impl Default for StdOutputSink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl StdOutputSink {
     pub fn new() -> Self {
         Self {

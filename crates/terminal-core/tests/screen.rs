@@ -1,0 +1,70 @@
+use rusterm_terminal::{Key, Screen, Size};
+
+#[test]
+fn vt_sequences_across_chunks_and_cursor_reports() {
+    let mut screen = Screen::default();
+    for b in "\x1b[38;2;1;2;3m界á".as_bytes() {
+        screen.feed(&[*b]);
+    }
+    let runs = screen.runs(true);
+    assert_eq!((runs[0].width, runs[0].style.fg), (2, 0x010203));
+    assert_eq!(runs[1].text, "á");
+    assert_eq!(screen.feed(b"\x1b[6n"), b"\x1b[1;4R");
+}
+
+#[test]
+fn full_screen_modes_and_keys() {
+    let mut screen = Screen::default();
+    screen.feed(b"original\x1b[?1049h\x1b[?1h\x1b[?2004h");
+    assert_eq!(screen.paste("hi\x1b"), b"\x1b[200~hi\x1b[201~");
+    assert_eq!(
+        screen
+            .key(Key {
+                name: "up",
+                ..Default::default()
+            })
+            .unwrap(),
+        b"\x1bOA"
+    );
+    assert_eq!(
+        screen
+            .key(Key {
+                name: "c",
+                ctrl: true,
+                ..Default::default()
+            })
+            .unwrap(),
+        [3]
+    );
+    screen.feed(b"\x1b[?1049l");
+    screen.resize(Size { cols: 80, rows: 24 });
+    screen.select(0, 0, false, true);
+    screen.select(7, 0, true, false);
+    assert_eq!(screen.selected().as_deref(), Some("original"));
+}
+
+#[test]
+fn mouse_reporting_obeys_application_mode() {
+    use rusterm_terminal::Mouse;
+    let mut screen = Screen::default();
+    assert!(!screen.reports_mouse());
+    screen.feed(b"\x1b[?1002h\x1b[?1006h");
+    assert_eq!(
+        screen.mouse(Mouse::Press, 0, 1, false, false).unwrap(),
+        b"\x1b[<0;1;2M"
+    );
+    assert_eq!(
+        screen.mouse(Mouse::Release, 0, 1, false, false).unwrap(),
+        b"\x1b[<0;1;2m"
+    );
+    assert_eq!(
+        screen.mouse(Mouse::Drag, 3, 7, true, false).unwrap(),
+        b"\x1b[<48;4;8M"
+    );
+    assert_eq!(
+        screen.mouse(Mouse::Wheel(-1), 3, 7, false, false).unwrap(),
+        b"\x1b[<65;4;8M"
+    );
+    screen.feed(b"\x1b[?1002l");
+    assert!(!screen.reports_mouse());
+}

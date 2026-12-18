@@ -4,6 +4,8 @@ members = [
     "crates/ssh-engine",
     "crates/sftp-engine",
     "crates/app",
+    "crates/terminal-core",
+    "crates/session",
 ]
 
 [workspace.package]
@@ -12,6 +14,8 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
+rusterm-terminal = { path = "crates/terminal-core" }
+rusterm-session = { path = "crates/session" }
 rusterm-ssh-engine = { path = "crates/ssh-engine" }
 rusterm-sftp-engine = { path = "crates/sftp-engine" }
 

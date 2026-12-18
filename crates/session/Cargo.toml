@@ -1,0 +1,24 @@
+[package]
+name = "rusterm-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusterm-ssh-engine.workspace = true
+rusterm-sftp-engine.workspace = true
+rusterm-terminal.workspace = true
+tokio.workspace = true
+tokio-util = "0.7"
+portable-pty = "0.9"
+async-channel = "2"
+anyhow = "1"
+serde = {version="1", features=["derive"]}
+serde_json = "1"
+dirs = "6"
+tempfile = "3"
+
+[dev-dependencies]
+russh = "0.66.2"
+russh-sftp = { version = "4", features = ["raw-string"] }
+rand = "0.10"
