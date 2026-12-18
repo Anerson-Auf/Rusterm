@@ -126,6 +126,10 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
             let files = &this.current().unwrap().files;
             assert_eq!(files.path(), "/srv/agent");
             assert_eq!(files.displayed().unwrap().path, "/var/log");
+            assert_eq!(
+                files.selection_label(super::Side::Remote),
+                (super::tr::folder_items(100_000), false)
+            );
             assert!(files.selected_remote.is_empty());
             assert!(files.history.target(super::Navigation::Forward).is_none());
             assert_eq!(
@@ -493,6 +497,10 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                     assert!(!pause.requested());
                 }
             }
+            w.click("toggle-transfers", cx);
+            w.render_frame(cx);
+            assert!(view.read(cx).file_layout.collapsed());
+            assert!(w.find("pause-transfer").bounds().right() <= w.find("stop").bounds().left());
             w.click("stop", cx);
             assert!(
                 view.read(cx)
@@ -515,7 +523,37 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                     assert_eq!(tab.files.path(), "/srv/agent");
                     assert_eq!(tab.files.remaining(), 0);
                     assert!(!tab.files.transferring());
+                    assert!(tab.files.has_transfers());
                 });
+                w.render_frame(cx);
+                w.click("show-transfers", cx);
+                w.render_frame(cx);
+                let files = &view.read(cx).current().unwrap().files;
+                assert!(!view.read(cx).file_layout.collapsed() && files.activity.history);
+                assert_eq!(files.path(), "/srv/agent");
+                view.update(cx, |this, cx| {
+                    let activity = &mut this.current_mut().unwrap().files.activity;
+                    for i in 0..110 {
+                        let file = super::FileAction::Download(format!("file-{i}"), "out".into());
+                        activity.begin("/var", &file);
+                        activity.skipped();
+                    }
+                    activity.history = true;
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                let key = |n: usize| SharedString::from(format!("transfer-{id}-{n}"));
+                assert!(w.find(key(111)).visible());
+                assert!(w.find_all(key(12)).is_empty());
+                w.scroll(
+                    key(111),
+                    gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-4000.))),
+                    cx,
+                );
+                w.render_frame(cx);
+                assert!(w.find_all(key(111)).is_empty());
+                assert!(w.find(key(12)).visible());
+                assert!(w.find_all(key(11)).is_empty());
             } else {
                 view.update(cx, |this, _| {
                     let files = &mut this.current_mut().unwrap().files;
@@ -528,4 +566,125 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
         })
         .unwrap();
     }
+}
+
+#[gpui_kit::test]
+fn path_suggestions_preserve_the_listing_until_enter(cx: &mut TestAppContext) {
+    init(cx);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut view = None;
+    let handle = cx.open_window(size(px(580.), px(430.)), |w, cx| {
+        let workspace = cx.new(|cx| {
+            Workspace::with_profiles(
+                runtime.handle().clone(),
+                Ok(Profiles::default()),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        view = Some(workspace.clone());
+        Root::new(workspace, w, cx)
+    });
+    let view = view.unwrap();
+    cx.update_window(handle.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = SessionState::Ready;
+            tab.profile = Some(Profile {
+                host: "node".into(),
+                port: 22,
+                user: "ops".into(),
+                key: None,
+            });
+            tab.files.layout = Layout::Files;
+            let entries = || {
+                ["апрель", "архив логов", "файл"]
+                    .into_iter()
+                    .map(|name| Entry {
+                        hidden: false,
+                        stamp: None,
+                        name: name.into(),
+                        directory: name != "файл",
+                        size: 0,
+                    })
+                    .collect()
+            };
+            tab.files.loaded(Listing {
+                path: "/var/log".into(),
+                entries: entries(),
+                skipped: 0,
+            });
+            tab.files.local.path = Some(r"D:\logs".into());
+            tab.files.local.entries = std::sync::Arc::new(entries());
+        });
+        w.render_frame(cx);
+        w.click("remote-path", cx);
+        w.input("/var/log/а", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(w.find("location-input").value(), Some("/var/log/а"));
+        assert!(w.find(("folder-hint", 0usize)).visible());
+        let hint = w.find(("folder-hint", 1usize)).bounds();
+        assert!(
+            hint.right() <= px(580.) && hint.bottom() <= px(430.) && hint.size.width > px(90.),
+            "{hint:?}"
+        );
+        w.press("down", cx);
+        w.press("down", cx);
+        w.press("tab", cx);
+        assert_eq!(
+            w.find("location-input").value(),
+            Some("/var/log/архив логов/")
+        );
+        assert!(view.read(cx).current().unwrap().session.files.is_empty());
+        w.press("escape", cx);
+        w.click("remote-path", cx);
+        w.input("/var/log/ап", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        w.click(("folder-hint", 0usize), cx);
+        assert_eq!(w.find("location-input").value(), Some("/var/log/апрель/"));
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).current().unwrap().files.path(), "/var/log");
+        #[cfg(windows)]
+        {
+            w.click("local-path", cx);
+            w.input(r"d:\logs\АР", cx);
+        }
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, w, cx| {
+        #[cfg(windows)]
+        {
+            w.press("tab", cx);
+            assert_eq!(
+                w.find("location-input").value(),
+                Some(r"d:\logs\архив логов\")
+            );
+            w.press("escape", cx);
+        }
+        w.click("remote-path", cx);
+        w.input("/var/log/ар", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.press("down", cx);
+        w.press("enter", cx);
+        let tab = view.read(cx).current().unwrap();
+        assert!(!tab.files.editing());
+        assert!(tab.session.files.is_full());
+    })
+    .unwrap();
 }

@@ -80,7 +80,7 @@ impl Workspace {
         let wide = w.viewport_size().width >= px(820.);
         let mut footer = row()
             .flex_shrink_0()
-            .h(px(34.))
+            .h(px(28.))
             .px_3()
             .border_t_1()
             .border_color(rgb(colors(cx).border))
