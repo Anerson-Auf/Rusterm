@@ -59,10 +59,18 @@ labels! {
     toggle_zoom: "Maximize or restore pane", "Развернуть или восстановить панель";
     switch_tab: "Switch to tab", "Перейти на вкладку";
     terminal_files: "Terminal and files", "Терминал и файлы";
-    pin_tab: "Pin tab", "Закрепить вкладку";
-    unpin_tab: "Unpin tab", "Открепить вкладку";
     close_tab: "Close tab", "Закрыть вкладку";
     palette: "Color palette", "Цветовая палитра";
+    infrastructure: "Infrastructure", "Инфраструктура";
+    servers: "Servers", "Серверы";
+    find_server: "Find a server, tab or action", "Найти сервер, вкладку или действие";
+    no_matches: "No matches", "Совпадений нет";
+    action: "Action", "Действие";
+    previous_tab: "Previous tab (Ctrl+Shift+Tab)", "Предыдущая вкладка (Ctrl+Shift+Tab)";
+    next_tab: "Next tab (Ctrl+Tab)", "Следующая вкладка (Ctrl+Tab)";
+    pin_tab: "Pin tab", "Закрепить вкладку";
+    unpin_tab: "Unpin tab", "Открепить вкладку";
+    duplicate_tab: "Duplicate tab", "Дублировать вкладку";
     equipment: "Devices", "Оборудование";
     local: "Local", "Локальный";
     shortcuts: "Keyboard shortcuts", "Горячие клавиши";
@@ -83,6 +91,14 @@ labels! {
     server: "Server", "Сервер";
     port: "Port", "Порт";
     user: "Username", "Пользователь";
+    vault_save: "Save in Windows", "Запомнить в Windows";
+    vault_save_hint: "Save or replace the password after successful login", "Сохранить или заменить пароль после успешного входа";
+    vault_login: "Use saved password", "Войти из Windows";
+    vault_forget: "Forget saved password", "Удалить сохранённый пароль";
+    vault_forgotten: "Password removed", "Пароль удалён";
+    vault_unverified: "Connect manually and verify the host first.", "Сначала подключись вручную и проверь ключ сервера.";
+    vault_write_error: "Connected, but Windows could not save the password.", "Подключено, но Windows не удалось сохранить пароль.";
+    vault_unavailable: "Password not found or Windows Credential Manager unavailable.", "Пароль не найден или диспетчер учётных данных Windows недоступен.";
     manual_login: "Password or file", "Пароль или файл";
     prompts: "Prompts", "По запросу";
     interactive_login: "Keyboard-interactive", "Запросы сервера";
@@ -110,7 +126,6 @@ labels! {
     connect: "Connect", "Подключиться";
     key: "Key", "Ключ";
     password: "Password", "Пароль";
-    servers: "Servers", "Серверы";
     saved_servers: "Saved", "Мои";
     favorites: "Favorites", "Избранное";
     recent: "Recent", "Недавние";
@@ -372,6 +387,11 @@ labels! {
     terminal: "Terminal", "Терминал";
     together: "Split", "Вместе";
     files: "Files", "Файлы";
+    transfers: "Transfers", "Передачи";
+    history: "History", "История";
+    transfer_error: "Transfer failed", "Ошибка передачи";
+    toggle_transfers: "Toggle transfer details", "Свернуть или раскрыть передачи";
+    remove_queued: "Remove from queue", "Убрать из очереди";
     transfer: "Transfer", "Передача";
     stop_folder: "Stop reading folder", "Остановить чтение папки";
     folder_stopped: "Stopped reading the folder.", "Чтение папки остановлено.";
@@ -397,6 +417,7 @@ labels! {
     name_conflicts: "Name conflicts", "Совпадение имён";
     conflict_stop: "Stop", "Остановить";
     conflict_skip: "Skip", "Пропустить";
+    transfer_skipped: "Skipped", "Пропущено";
     conflict_both: "Keep both", "Сохранить оба";
     pause_transfer: "Pause transfer", "Приостановить передачу";
     resume_transfer: "Resume transfer", "Продолжить передачу";
@@ -476,6 +497,7 @@ labels! {
     offline: "Offline", "Недоступен";
     untrusted: "SSH sign-in required", "Нужен вход по SSH";
     key_changed: "Key changed", "Ключ изменился";
+    handshake_failed: "SSH negotiation failed", "Ошибка согласования SSH";
     auth_failed: "Sign-in failed", "Ошибка входа";
     checked: "Checked", "Проверен";
     up_to_date: "Rusterm is up to date", "Установлена последняя версия";
@@ -546,6 +568,7 @@ labels! {
 }
 
 messages! {
+    online_count(ready:usize,total:usize): "Connected {ready} of {total}", "Подключено {ready} из {total}";
     read_profiles(error: impl Display): "Could not open the profile database. {error}", "Не удалось открыть базу подключений. {error}";
     broadcast_count(n: usize): "Broadcast, selected {n}", "Рассылка, выбрано {n}";
     broadcast_queued(n: usize): "Queued for {n} tabs. Check the output in each terminal.", "Команда в очереди у {n} вкладок. Проверь вывод в каждом терминале.";
@@ -576,8 +599,10 @@ messages! {
     copy_conflicts(skipped: usize, renamed: usize): "Queue finished. Skipped {skipped}, renamed {renamed}", "Очередь завершена. Пропущено {skipped}, переименовано {renamed}";
     saved_copy(name: &str): "Saved as {name}", "Сохранено как {name}";
     paused_at(done: String, total: String): "Paused {done} / {total}", "Пауза {done} / {total}";
-    transfer_rate(rate: String): "{rate}/s", "{rate}/с";
     time_remaining(time: String): "{time} left", "Осталось {time}";
+    per_second(size: &str): "{size}/s", "{size}/с";
+    selected_files(count: usize, size: &str): "Selected {count}, {size}", "Выбрано {count}, {size}";
+    folder_items(count:usize): "Items {count}", "Элементов {count}";
     queued(name: &str, left: usize): "{name}, {left} queued", "{name}, в очереди {left}";
     download(name: &str): "Download {name}", "Скачать {name}";
     folder_error(error: impl Display): "Could not open the folder. {error}", "Папка недоступна. {error}";
@@ -592,6 +617,8 @@ messages! {
     invalid_device_name(row: usize): "Row {row}, enter a name of 1 to 200 characters", "Строка {row}, укажи имя от 1 до 200 символов";
     duplicate_ip(row: usize, ip: std::net::IpAddr): "Row {row}, IP {ip} is already in the list", "Строка {row}, IP {ip} уже есть в списке";
     command_number(index: usize): "Command {index}…", "Команда {index}…";
+    command_failed(index: usize, code: u32): "Command {index} · exit {code}", "Команда {index} · код {code}";
+    command_rejected(index: usize): "Exec {index} rejected", "Exec {index} отклонён";
     check_command(index: usize): "Check command {index}", "Проверь команду {index}";
     download_version(version: &str): "Download v{version}", "Скачать v{version}";
     update_progress(done: u64, total: String, speed: u64): "{done} / {total} MiB, {speed} KiB/s", "{done} / {total} МиБ, {speed} КиБ/с";

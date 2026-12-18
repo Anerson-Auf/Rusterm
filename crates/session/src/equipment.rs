@@ -3,7 +3,8 @@ use anyhow::{Context, Result, ensure};
 use calamine::{Data, Reader, Xls, Xlsx};
 use rusterm_i18n as tr;
 use rusterm_ssh_engine::{
-    AuthMethod, Config, KeepAliveConfig, SshError, SshSession, output::BufferedSink,
+    AuthMethod, Config, KeepAliveConfig, SshError, SshSession, command::CommandTermination,
+    output::BufferedSink,
 };
 use std::{
     collections::HashSet,
@@ -204,6 +205,9 @@ pub enum Status {
     Untrusted,
     ChangedKey,
     AuthFailed,
+    HandshakeFailed,
+    CommandFailed(usize, u32),
+    ExecRejected(usize),
     Executing(usize),
     Uncertain(usize),
     Checked,
@@ -218,12 +222,27 @@ impl Status {
             Self::Untrusted => tr::untrusted(),
             Self::ChangedKey => tr::key_changed(),
             Self::AuthFailed => tr::auth_failed(),
+            Self::HandshakeFailed => tr::handshake_failed(),
+            Self::CommandFailed(i, code) => return tr::command_failed(i, code),
+            Self::ExecRejected(i) => return tr::command_rejected(i),
             Self::Executing(i) => return tr::command_number(i),
             Self::Uncertain(i) => return tr::check_command(i),
             Self::Checked => tr::checked(),
         }
         .into()
     }
+    pub fn blocks_run(self) -> bool {
+        matches!(
+            self,
+            Self::ChangedKey
+                | Self::AuthFailed
+                | Self::HandshakeFailed
+                | Self::CommandFailed(..)
+                | Self::ExecRejected(_)
+                | Self::Uncertain(_)
+        )
+    }
+
     pub fn eligible(self) -> bool {
         matches!(
             self,
@@ -281,7 +300,8 @@ async fn check(
     };
     let session = match SshSession::connect(cfg).await {
         Ok(session) => session,
-        Err(SshError::ConnectionTimeout | SshError::ConnectionFailed(_)) => return Status::Offline,
+        Err(error) if error.is_network_connect_error() => return Status::Offline,
+        Err(SshError::ConnectionFailed(_)) => return Status::HandshakeFailed,
         Err(SshError::HostKeyChanged { .. } | SshError::UnknownHost(_)) => {
             return Status::ChangedKey;
         }
@@ -301,9 +321,19 @@ async fn check(
             session.call_stream(command, stop.clone(), &mut output),
         )
         .await;
-        if !matches!(result,Ok(Ok(ref done)) if done.success()) {
+        let Ok(Ok(done)) = result else {
             return Status::Uncertain(i + 1);
+        };
+        if done.success() {
+            continue;
         }
+        return match (&done.termination, done.exit_status()) {
+            (CommandTermination::CommandRejected, _) => Status::ExecRejected(i + 1),
+            (CommandTermination::Completed, Some(code)) if code != 0 => {
+                Status::CommandFailed(i + 1, code)
+            }
+            _ => Status::Uncertain(i + 1),
+        };
     }
     Status::Checked
 }

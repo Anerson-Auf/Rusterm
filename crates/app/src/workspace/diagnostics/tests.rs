@@ -39,6 +39,7 @@ fn diagnostics_mount_visible_tabs_and_never_forward_navigation(cx: &mut TestAppC
         });
         w.render_frame(cx);
         w.press("ctrl-shift-p", cx);
+        assert!(view.read(cx).pane_visible(99));
         w.input("diagnostics", cx);
         w.press("enter", cx);
         w.render_frame(cx);

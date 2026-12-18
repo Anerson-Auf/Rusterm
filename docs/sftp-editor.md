@@ -1,6 +1,6 @@
 # Edit text over SFTP
 
-Open a file's actions in the remote pane and choose Edit text. Ctrl+S writes the current file. Save as creates a new file in the same folder and switches the editor to the copy. The copy must have a free name. Closing or reloading a modified buffer asks before discarding it.
+Right-click a remote file or open its actions and choose Edit text. Ctrl+S writes the current file. Save as creates a new file in the same folder and switches the editor to the copy. The copy must have a free name. Closing or reloading a modified buffer asks before discarding it.
 
 The editor accepts regular UTF-8 files up to 256 KiB. It keeps a UTF-8 BOM, LF or CRLF line endings and the presence or absence of a final newline. It rejects mixed line endings, binary data and bidirectional control codes. A lost session leaves the buffer available to copy until you close it.
 

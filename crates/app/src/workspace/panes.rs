@@ -19,7 +19,6 @@ impl Workspace {
             return false;
         };
         if !self.in_workspace()
-            || self.commands.is_some()
             || self.paste.is_some()
             || active.files.layout == files::Layout::Files
             || !(active.state.ready() || active.state.closed())

@@ -19,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Windows x64 is required' }
 
 function Resolve-RustermRelease {
-    param([string[]]$Paths, [string]$Version)
+    param([string[]]$Paths, [string]$Version, [string]$BuildId)
 
     $diagnostics = foreach ($path in $Paths) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -37,6 +37,10 @@ function Resolve-RustermRelease {
         }
         if ($product -ne 'Rusterm' -or $actual -ne $Version) {
             "Wrong product or version in $description. Found '$product' '$actual'."
+            continue
+        }
+        if ($info.Comments -cne "Rusterm SHA256 $BuildId") {
+            "Missing or stale build identifier in $description. Rebuild from the current sources."
             continue
         }
         $reader = [IO.BinaryReader]::new($file.OpenRead())
@@ -67,7 +71,9 @@ if (!$InitKey) {
         )
         $candidates | Sort-Object -Descending -Property { [IO.File]::GetLastWriteTimeUtc($_) }
     }
-    $binaryPath = Resolve-RustermRelease -Paths $paths -Version $version
+    . "$PSScriptRoot\build-inputs.ps1"
+    $buildId = Get-RustermBuildId $root
+    $binaryPath = Resolve-RustermRelease -Paths $paths -Version $version -BuildId $buildId
     Write-Output "Rusterm $version (Windows x64) — $binaryPath"
     if ($CheckOnly) { return }
 }
@@ -103,6 +109,7 @@ try {
     [IO.File]::WriteAllBytes($public, $rsa.ExportRSAPublicKey())
     $update = Join-Path $out "Rusterm-$version-windows-x64-update.bin"
     Copy-Item -LiteralPath $binaryPath -Destination $update -Force
+    $null = Resolve-RustermRelease -Paths @($update) -Version $version -BuildId $buildId
     Write-ReleaseSignature $update 'Rusterm/windows-x64/app'
     & $Compiler "/DVersion=$version" "/DBinary=$update" "/DPublicKey=$public" "$PSScriptRoot\setup.iss"
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }

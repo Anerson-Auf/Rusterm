@@ -1,6 +1,6 @@
 # Appearance
 
-Open the palette button in the tab bar. Try Graphite, North, Pine or Plum for a dark workspace, or Day for a light one. The sample below the presets shows the tab and shell together.
+Open Appearance with the palette button in the title bar. Try Graphite, North, Pine or Plum for a dark workspace, or Day for a light one. The sample below the presets shows the tab and shell together.
 
 Edit any of the six swatches by typing a hex value such as `#86C8FB`. You can change the window, panels, text and accent, plus the terminal background and foreground. The cursor uses the accent color.
 
