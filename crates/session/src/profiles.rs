@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
 mod database;
-pub use database::layout;
+pub use database::{layout, snippets};
 pub use database::passwords::{ForgetPassword, PasswordSave, SavedLogin};
 pub mod server_file;
 pub use database::{ProfileWriter, SavedServer, Server, ServerChange, ServerOptions};

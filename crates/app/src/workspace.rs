@@ -11,6 +11,7 @@ mod panes;
 mod paste;
 pub(crate) mod shortcuts;
 use shortcuts::{Binding, binding};
+mod snippets;
 mod startup;
 mod status;
 mod store;
@@ -151,6 +152,7 @@ pub struct Workspace {
     editor: Option<appearance::Editor>,
     commands: Option<commands::Palette>,
     forwarding: Option<tunnels::Panel>,
+    snippets: Option<snippets::Library>,
     shortcuts: Option<shortcuts::Editor>,
     startup: startup::Startup,
     form: connect::Form,
@@ -218,6 +220,7 @@ impl Workspace {
             editor: None,
             commands: None,
             forwarding: None,
+            snippets: None,
             shortcuts: None,
             startup: Default::default(),
             runtime,
@@ -650,6 +653,10 @@ impl Workspace {
         if self.editor.is_some() {
             return;
         }
+        if self.snippets.is_some() {
+            self.snippet_keys(event, w, cx);
+            return;
+        }
         if self.forwarding.is_some() {
             if event.keystroke.key == "escape" {
                 self.back_from_tunnels(w, cx);
@@ -749,7 +756,9 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.filter_commands(cx);
-        let content = if let Some(panel) = &self.forwarding {
+        let content = if let Some(library) = &self.snippets {
+            self.snippet_page(library, cx).into_any_element()
+        } else if let Some(panel) = &self.forwarding {
             self.tunnel_page(panel, cx).into_any_element()
         } else if let Some(editor) = &self.shortcuts {
             self.shortcut_page(editor, cx).into_any_element()
@@ -831,23 +840,15 @@ impl Render for Workspace {
                         }),
                 ),
             )
-            .when(
-                self.forwarding.is_none()
-                    && self.commands.is_none()
-                    && self.shortcuts.is_none()
-                    && self.editor.is_none(),
-                |d| d.child(self.header(window, cx)),
-            )
+            .when(self.in_workspace() && self.commands.is_none(), |d| {
+                d.child(self.header(window, cx))
+            })
             .when(self.editor.is_none() && self.language.open, |d| {
                 d.child(self.language_options(cx))
             })
-            .when(
-                self.forwarding.is_none()
-                    && self.editor.is_none()
-                    && self.commands.is_none()
-                    && self.shortcuts.is_none(),
-                |root| root.children(self.layout_notice(cx)),
-            )
+            .when(self.in_workspace() && self.commands.is_none(), |root| {
+                root.children(self.layout_notice(cx))
+            })
             .when_some(self.window_notice, |root, notice| {
                 root.child(
                     row()

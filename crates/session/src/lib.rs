@@ -28,7 +28,7 @@ mod remote;
 
 use async_channel::{Receiver, Sender, bounded};
 pub use profiles::layout;
-pub use profiles::server_file;
+pub use profiles::{server_file, snippets};
 pub use profiles::{
     AgentProvider, ForgetPassword, LoginKey, PasswordSave, Profile, ProfileWriter, Profiles,
     SavedLogin, SavedServer, Server, ServerChange, ServerOptions,
