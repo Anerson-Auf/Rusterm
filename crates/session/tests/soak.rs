@@ -135,19 +135,12 @@ async fn expect_echo(events: &SessionEvents, mut remaining: &[u8]) -> anyhow::Re
     Ok(())
 }
 
-#[tokio::test]
-#[ignore = "30 loopback sessions, set RUSTERM_SOAK_SECONDS=28800 for eight hours"]
-async fn thirty_sessions() -> anyhow::Result<()> {
-    let seconds = match std::env::var("RUSTERM_SOAK_SECONDS") {
-        Ok(value) => value.parse::<u64>()?,
-        Err(std::env::VarError::NotPresent) => 10,
-        Err(e) => return Err(e.into()),
-    };
-    anyhow::ensure!((1..=86400).contains(&seconds));
-    let manager = SessionManager::new(tokio::runtime::Handle::current());
+async fn open_tabs(
+    manager: &SessionManager,
+) -> anyhow::Result<Vec<(rusterm_session::Session, SessionEvents)>> {
     let mut tabs = Vec::new();
     for _ in 0..SERVERS {
-        start_server(&manager, &mut tabs).await?;
+        start_server(manager, &mut tabs).await?;
     }
     timeout(Duration::from_secs(30), async {
         for (_, events) in &tabs {
@@ -162,6 +155,69 @@ async fn thirty_sessions() -> anyhow::Result<()> {
         Ok::<_, anyhow::Error>(())
     })
     .await??;
+
+    Ok(tabs)
+}
+
+#[tokio::test]
+#[ignore = "opens and drops ten batches of 30 loopback SSH sessions"]
+async fn repeated_tab_close() -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Handle::current();
+    let manager = SessionManager::new(runtime.clone());
+    let tasks = runtime.metrics().num_alive_tasks();
+    for round in 1..=10 {
+        let tabs = open_tabs(&manager).await?;
+        assert_eq!(manager.active(), SERVERS * PER_SERVER);
+        timeout(Duration::from_secs(15), async {
+            for (tab, _) in &tabs {
+                tab.write(tab.id.0.to_be_bytes().to_vec()).unwrap();
+            }
+            for (tab, events) in &tabs {
+                expect_echo(events, &tab.id.0.to_be_bytes()).await?;
+                let stats = tab.input_stats();
+                assert_eq!((stats.pending_bytes, stats.discarded_bytes), (0, 0));
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+        eprintln!(
+            "round={round} pid={} active={}",
+            std::process::id(),
+            manager.active()
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        // Closing tabs drops both handles. Keep the manager alive for the next round.
+        drop(tabs);
+        timeout(Duration::from_secs(10), async {
+            while manager.active() != 0 || runtime.metrics().num_alive_tasks() != tasks {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "round {round} left {} sessions and {} tasks, started with {tasks} tasks",
+                manager.active(),
+                runtime.metrics().num_alive_tasks()
+            )
+        })?;
+        eprintln!("round={round} active=0 tasks={tasks}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "30 loopback sessions, set RUSTERM_SOAK_SECONDS=28800 for eight hours"]
+async fn thirty_sessions() -> anyhow::Result<()> {
+    let seconds = match std::env::var("RUSTERM_SOAK_SECONDS") {
+        Ok(value) => value.parse::<u64>()?,
+        Err(std::env::VarError::NotPresent) => 10,
+        Err(e) => return Err(e.into()),
+    };
+    anyhow::ensure!((1..=86400).contains(&seconds));
+    let manager = SessionManager::new(tokio::runtime::Handle::current());
+    let tabs = open_tabs(&manager).await?;
 
     let started = Instant::now();
     let mut previous = started;

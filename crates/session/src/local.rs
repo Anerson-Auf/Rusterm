@@ -13,24 +13,40 @@ fn pty(size: Size) -> PtySize {
     }
 }
 
+#[cfg(all(test, windows))]
+mod tests;
+
 pub async fn run(
+    rx: InputReader,
+    tx: Sender<Event>,
+    cancel: CancellationToken,
+) -> Result<DisconnectReason> {
+    run_program(rx, tx, cancel, || {
+        #[cfg(windows)]
+        let mut command = CommandBuilder::new("powershell.exe");
+        #[cfg(not(windows))]
+        let mut command = CommandBuilder::new_default_prog();
+        command.env("TERM", "xterm-256color");
+        if let Some(home) = dirs::home_dir() {
+            command.cwd(home);
+        }
+        command
+    })
+    .await
+}
+
+async fn run_program(
     mut rx: InputReader,
     tx: Sender<Event>,
     cancel: CancellationToken,
+    program: impl FnOnce() -> CommandBuilder + Send + 'static,
 ) -> Result<DisconnectReason> {
     let size = rx.initial_size();
     let _ = tx.send(Event::State(SessionState::OpeningShell)).await;
     let (mut child, mut reader, mut writer, master) =
         tokio::task::spawn_blocking(move || -> Result<_> {
             let pair = native_pty_system().openpty(pty(size))?;
-            #[cfg(windows)]
-            let mut command = CommandBuilder::new("powershell.exe");
-            #[cfg(not(windows))]
-            let mut command = CommandBuilder::new_default_prog();
-            command.env("TERM", "xterm-256color");
-            if let Some(home) = dirs::home_dir() {
-                command.cwd(home);
-            }
+            let command = program();
             let reader = pair.master.try_clone_reader()?;
             let writer = pair.master.take_writer()?;
             let child = pair.slave.spawn_command(command)?;
