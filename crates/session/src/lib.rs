@@ -48,9 +48,11 @@ pub enum Target {
 
 pub enum FileAction {
     List,
-    CreateDirectory(String),
-    Upload(PathBuf),
+    Refresh,
+    Change(rusterm_sftp_engine::Change),
+    Upload(rusterm_sftp_engine::UploadSource),
     Download(String, PathBuf),
+    CopyFolder(rusterm_sftp_engine::FolderCopy),
 }
 
 struct FolderQuery {
@@ -62,14 +64,21 @@ pub struct Job {
     pub directory: String,
     pub action: FileAction,
     pub cancel: CancellationToken,
+    pub pause: Option<Pause>,
+    pub conflict: rusterm_sftp_engine::Conflict,
 }
+
+pub use rusterm_transfer::{Pause, Progress};
 
 pub enum Event {
     Verify(String, oneshot::Sender<()>),
     State(SessionState),
     Output(Bytes),
+    FilePage(Listing),
     Files(Listing),
-    Progress(u64, u64),
+    Progress(Progress),
+    TransferCancelled,
+    TransferOutcome(rusterm_sftp_engine::CopyOutcome),
     FileError(String),
 }
 

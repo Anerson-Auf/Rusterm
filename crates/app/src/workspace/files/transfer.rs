@@ -2,10 +2,22 @@ use super::*;
 use rusterm_session::SessionId;
 use std::collections::{BTreeSet, VecDeque};
 
+mod explorer;
+pub(super) use explorer::DropReview;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Side {
     Local,
     Remote,
+}
+
+impl Side {
+    pub(super) fn other(self) -> Self {
+        match self {
+            Self::Local => Self::Remote,
+            Self::Remote => Self::Local,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -33,43 +45,101 @@ impl Render for DragFile {
 
 #[derive(Default)]
 pub(super) struct Queue {
-    pub(super) names: VecDeque<String>,
-    target: Option<String>,
-    side: Option<Side>,
+    items: VecDeque<(String, FileAction)>,
+    upload_folder: Option<String>,
     pub current: Option<String>,
+    skipped: usize,
+    renamed: usize,
+    last_copy: Option<String>,
+    folder_result: Option<Notice>,
+}
+
+impl Queue {
+    pub(super) fn waiting_name(&self, index: usize) -> Option<&str> {
+        self.items.get(index).map(|(name, _)| name.as_str())
+    }
+
+    pub(super) fn remove_waiting(&mut self, name: &str) -> bool {
+        let Some(index) = self.items.iter().position(|(key, _)| key == name) else {
+            return false;
+        };
+        self.items.remove(index);
+        true
+    }
+
+    fn uploads(
+        files: impl IntoIterator<Item = (String, UploadSource)>,
+        folder: Option<String>,
+    ) -> Self {
+        Self {
+            items: files
+                .into_iter()
+                .map(|(name, source)| (name, FileAction::Upload(source)))
+                .collect(),
+            upload_folder: folder,
+            ..Self::default()
+        }
+    }
 }
 
 impl Browser {
+    pub(in crate::workspace) fn record_outcome(&mut self, outcome: CopyOutcome) {
+        match outcome {
+            CopyOutcome::Copied => {}
+            CopyOutcome::Folder {
+                name,
+                files,
+                omitted,
+            } => {
+                self.activity.saved_as(&name);
+                self.queue.folder_result = Some(Notice::FolderCopied(name, files, omitted));
+            }
+            CopyOutcome::Skipped => {
+                self.activity.skipped();
+                self.queue.skipped += 1;
+            }
+            CopyOutcome::Renamed(name) => {
+                self.queue.renamed += 1;
+                self.activity.saved_as(&name);
+                self.queue.last_copy = Some(name);
+            }
+        }
+    }
+
     fn selection(&self, side: Side) -> &BTreeSet<String> {
         match side {
             Side::Local => &self.selected_local,
             Side::Remote => &self.selected_remote,
         }
     }
-    pub(super) fn selection_summary(&self, side: Side, cx: &App) -> Div {
+    pub(super) fn selection_label(&self, side: Side) -> (String, bool) {
         let selected = self.selection(side);
-        let text = if selected.is_empty() {
+        let active = !selected.is_empty() && (side == Side::Local || self.preview.is_none());
+        let text = if !active {
             let count = match side {
                 Side::Local => self.local.entries.len(),
-                Side::Remote => self.list.as_ref().map_or(0, |l| l.entries.len()),
+                Side::Remote => self.displayed().map_or(0, |l| l.entries.len()),
             };
-            tr::folder_items(count)
+            tr::folder_items(self.count(side, count))
         } else {
             tr::selected_files(selected.len(), &pretty(self.selected_bytes[side as usize]))
         };
+        (text, active)
+    }
+
+    pub(super) fn selection_summary(&self, side: Side, cx: &App) -> Div {
+        let (text, active) = self.selection_label(side);
         muted(cx)
             .h(px(22.))
             .flex_shrink_0()
             .pt_1()
             .border_t_1()
             .border_color(rgb(colors(cx).border))
-            .when(!selected.is_empty(), |r| {
-                r.text_color(rgb(colors(cx).palette.accent))
-            })
+            .when(active, |r| r.text_color(rgb(colors(cx).palette.accent)))
             .truncate()
             .child(text)
     }
-    fn select(&mut self, side: Side, name: &str, bytes: u64, additive: bool) {
+    pub(super) fn select(&mut self, side: Side, name: &str, bytes: u64, additive: bool) {
         let selected = match side {
             Side::Local => &mut self.selected_local,
             Side::Remote => &mut self.selected_remote,
@@ -89,15 +159,14 @@ impl Browser {
         }
     }
     pub(super) fn remaining(&self) -> usize {
-        self.queue.names.len()
+        self.queue.items.len()
     }
 }
 
 impl Tab {
-    fn start_copy(&mut self, side: Side, dragged: Option<&str>, target: Option<String>) {
+    pub(super) fn start_copy(&mut self, side: Side, dragged: Option<&str>, target: Option<String>) {
         let files = &mut self.files;
-        if !self.state.ready() || files.busy() || files.list.is_none() || files.local.path.is_none()
-        {
+        if !self.state.ready() || files.busy() || files.list.is_none() {
             return;
         }
         let selected = files.selection(side);
@@ -108,41 +177,45 @@ impl Tab {
         if names.is_empty() {
             return;
         }
-        files.queue = Queue {
-            names,
-            side: Some(side),
-            target,
-            current: None,
+        let Some(local) = &files.local.path else {
+            return;
         };
+        let queue = match side {
+            Side::Local => Queue::uploads(
+                names.into_iter().map(|name| {
+                    let source = UploadSource::chosen(local.join(&name));
+                    (name, source)
+                }),
+                target,
+            ),
+            Side::Remote => {
+                let dest = target.map_or_else(|| local.clone(), |folder| local.join(folder));
+                Queue {
+                    items: names
+                        .into_iter()
+                        .map(|name| (name.clone(), FileAction::Download(name, dest.clone())))
+                        .collect(),
+                    ..Default::default()
+                }
+            }
+        };
+        files.queue = queue;
         self.next_copy();
     }
 
     fn next_copy(&mut self) {
         let files = &mut self.files;
-        let Some(name) = files.queue.names.pop_front() else {
+        let Some((name, action)) = files.queue.items.pop_front() else {
             return;
         };
-        let Some(local) = files.local.path.as_ref() else {
-            return;
-        };
-        let Some(side) = files.queue.side else { return };
         let mut path = files.path();
-        let target = files.queue.target.as_deref();
-        let action = match side {
-            Side::Local => {
-                if let Some(folder) = target {
-                    let Ok(child) = join(&path, folder) else {
-                        return;
-                    };
-                    path = child;
-                }
-                FileAction::Upload(local.join(&name))
-            }
-            Side::Remote => {
-                let dest = target.map_or_else(|| local.clone(), |folder| local.join(folder));
-                FileAction::Download(name.clone(), dest)
-            }
-        };
+        if let Some(folder) = &files.queue.upload_folder {
+            let Ok(child) = join(&path, folder) else {
+                files.failed(tr::invalid_file().into());
+                return;
+            };
+            path = child;
+        }
         files.queue.current = Some(name);
         self.request(path, action);
     }
@@ -152,18 +225,25 @@ impl Tab {
         let stopped = files.pending.as_ref().is_some_and(|t| t.is_cancelled());
         files.activity.end(true, stopped);
         let reload = files.refresh_local;
-        let nested = files.queue.side == Some(Side::Local) && files.queue.target.is_some();
+        let nested = files.queue.upload_folder.is_some();
         if nested {
             // The worker lists the target folder after a drop, not the folder being viewed.
             files.pending = None;
+            files.pause = None;
             files.progress = None;
             files.status = Some(Notice::Complete);
         } else {
             files.loaded(listing);
         }
-        if stopped || files.queue.names.is_empty() {
-            if stopped {
+        if stopped || files.queue.items.is_empty() {
+            if stopped && files.transfer {
                 files.status = Some(Notice::Stopped);
+            } else if let Some(result) = files.queue.folder_result.take() {
+                files.status = Some(result);
+            } else if files.queue.renamed == 1 && files.queue.skipped == 0 {
+                files.status = files.queue.last_copy.take().map(Notice::SavedAs);
+            } else if files.queue.renamed + files.queue.skipped > 0 {
+                files.status = Some(Notice::CopyCounts(files.queue.skipped, files.queue.renamed));
             }
             files.queue = Queue::default();
             files.selected_local.clear();
@@ -183,6 +263,9 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         element
+            .when(side == Side::Remote, |el| {
+                Self::explorer_target(el, folder.clone(), cx)
+            })
             .drag_over::<DragFile>(move |style, drag, _, cx| {
                 if drag.side != side {
                     style
@@ -198,18 +281,11 @@ impl Workspace {
                     return;
                 }
                 if let Some(tab) = this.current_mut().filter(|t| t.session.id == drag.id) {
-                    let Some(remote) = tab.files.list.as_ref() else {
-                        return;
-                    };
-                    let local = &tab.files.local.entries;
-                    let (from, to) = match side {
-                        Side::Local => (&remote.entries, local),
-                        Side::Remote => (local, &remote.entries),
-                    };
-                    if !from.iter().any(|e| !e.directory && e.name == drag.name)
+                    if tab.files.busy()
+                        || !tab.files.contains_visible(drag.side, &drag.name, false)
                         || folder
                             .as_ref()
-                            .is_some_and(|s| !to.iter().any(|e| e.directory && &e.name == s))
+                            .is_some_and(|s| !tab.files.contains_visible(side, s, true))
                     {
                         return;
                     }
@@ -219,7 +295,29 @@ impl Workspace {
             }))
     }
 
-    pub(super) fn file_row(
+    pub(super) fn open_child(
+        &mut self,
+        id: SessionId,
+        side: Side,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self
+            .current_mut()
+            .filter(|t| t.session.id == id && !t.files.busy())
+        else {
+            return;
+        };
+        if side == Side::Local {
+            let path = tab.files.local.path.as_ref().map(|p| p.join(name));
+            self.read_local(id, path, Navigation::Open, cx);
+        } else if let Ok(path) = join(&tab.files.path(), name) {
+            tab.request(path, FileAction::List);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn row_contents(
         tab: &Tab,
         side: Side,
         entry: &Entry,
@@ -230,7 +328,8 @@ impl Workspace {
         let name = entry.name.clone();
         let id = tab.session.id;
         let local = side == Side::Local;
-        let selected = tab.files.selection(side).contains(&name);
+        let selected =
+            (local || tab.files.preview.is_none()) && tab.files.selection(side).contains(&name);
         let mut item = row()
             .id(SharedString::from(format!(
                 "{}-{}-{name}",
@@ -265,6 +364,7 @@ impl Workspace {
                     .focus_visible(|d| d.bg(rgb(colors(cx).selection)))
                     .hover(|d| d.bg(rgb(colors(cx).hover)))
             });
+        item = item.child(Self::item_actions(tab, side, entry, i, busy, cx));
         if entry.directory {
             item = item.child(
                 Icon::new(IconName::ChevronRight)
@@ -274,23 +374,8 @@ impl Workspace {
             if busy {
                 return item;
             }
-            return Self::drop_zone(item, side, Some(name.clone()), cx).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    let Some(tab) = this
-                        .current_mut()
-                        .filter(|t| t.session.id == id && !t.files.busy())
-                    else {
-                        return;
-                    };
-                    if local {
-                        let path = tab.files.local.path.as_ref().map(|p| p.join(&name));
-                        this.read_local(id, path, Navigation::Open, cx);
-                    } else if let Ok(path) = join(&tab.files.path(), &name) {
-                        tab.request(path, FileAction::List);
-                        cx.notify();
-                    }
-                },
-            ));
+            return Self::drop_zone(item, side, Some(name.clone()), cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_child(id, side, &name, cx)));
         }
         let bytes = entry.size;
         let download = name.clone();
@@ -330,9 +415,43 @@ impl Workspace {
             })
     }
 
+    pub(super) fn conflict_buttons(
+        &self,
+        files: &Browser,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        row()
+            .px_2()
+            .py_1()
+            .gap_1()
+            .flex_wrap()
+            .child(muted(cx).child(tr::name_conflicts()))
+            .children(
+                [
+                    (Conflict::Stop, "conflict-stop", tr::conflict_stop()),
+                    (Conflict::Skip, "conflict-skip", tr::conflict_skip()),
+                    (Conflict::KeepBoth, "conflict-both", tr::conflict_both()),
+                ]
+                .map(|(choice, id, label)| {
+                    Button::new(id)
+                        .label(label)
+                        .small()
+                        .when(files.conflict == choice, |b| b.primary())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(tab) = this.current_mut().filter(|tab| !tab.files.busy()) {
+                                tab.files.conflict = choice;
+                                tab.files.choosing_conflict = false;
+                                cx.notify();
+                            }
+                        }))
+                }),
+            )
+    }
+
     pub(super) fn transfer_buttons(
         &self,
         files: &Browser,
+        paired: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let disabled = files.busy() || files.list.is_none() || files.local.path.is_none();
@@ -342,41 +461,69 @@ impl Workspace {
             .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(colors(cx).border))
-            .child(div().flex_1().text_size(px(13.)).child("SFTP"))
-            .children(
-                [
-                    (
-                        Side::Local,
-                        "to-server",
-                        tr::to_server(),
-                        IconName::ArrowRight,
-                    ),
-                    (
-                        Side::Remote,
-                        "to-computer",
-                        tr::to_computer(),
-                        IconName::ArrowLeft,
-                    ),
-                ]
-                .map(|(side, id, label, icon)| {
-                    let count = files.selection(side).len();
-                    Button::new(id)
-                        .small()
-                        .icon(icon)
-                        .label(if count > 0 {
-                            format!("{label} ({count})")
-                        } else {
-                            label.into()
-                        })
-                        .when(count > 0, |b| b.primary())
-                        .disabled(disabled || count == 0)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(tab) = this.current_mut() {
-                                tab.start_copy(side, None, None);
-                                cx.notify();
-                            }
-                        }))
-                }),
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.))
+                    .child("SFTP"),
             )
+            .child(
+                Button::new("conflict-options")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Settings2)
+                    .label(match files.conflict {
+                        Conflict::Stop => tr::name_conflicts(),
+                        Conflict::Skip => tr::conflict_skip(),
+                        Conflict::KeepBoth => tr::conflict_both(),
+                    })
+                    .tooltip(tr::name_conflicts())
+                    .disabled(files.busy())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(tab) = this.current_mut().filter(|tab| !tab.files.busy()) {
+                            tab.files.choosing_conflict = !tab.files.choosing_conflict;
+                            cx.notify();
+                        }
+                    })),
+            )
+            .when(paired, |d| {
+                d.children(
+                    [
+                        (
+                            Side::Local,
+                            "to-server",
+                            tr::to_server(),
+                            IconName::ArrowRight,
+                        ),
+                        (
+                            Side::Remote,
+                            "to-computer",
+                            tr::to_computer(),
+                            IconName::ArrowLeft,
+                        ),
+                    ]
+                    .map(|(side, id, label, icon)| {
+                        let count = files.selection(side).len();
+                        Button::new(id)
+                            .small()
+                            .icon(icon)
+                            .label(if count > 0 {
+                                format!("{label} ({count})")
+                            } else {
+                                label.into()
+                            })
+                            .when(count > 0, |b| b.primary())
+                            .disabled(disabled || count == 0)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(tab) = this.current_mut() {
+                                    tab.start_copy(side, None, None);
+                                    cx.notify();
+                                }
+                            }))
+                    }),
+                )
+            })
     }
 }

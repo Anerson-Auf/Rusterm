@@ -30,7 +30,11 @@ impl Workspace {
             return;
         };
         tab.files.layout = layout;
-        tab.files.create = false;
+        tab.files.draft = None;
+        tab.files.drop_review = None;
+        if tab.files.checking_drop.take().is_some() {
+            tab.files.status = None;
+        }
         tab.files.location = None;
         if layout != Layout::Terminal {
             if tab.files.list.is_none() {
@@ -114,21 +118,53 @@ impl Workspace {
             .min_w_0()
             .flex_1()
             .bg(rgb(colors(cx).palette.panel))
-            .when(paired, |d| d.child(self.transfer_buttons(files, cx)));
+            .child(self.transfer_buttons(files, paired, cx))
+            .when(files.choosing_conflict && !files.busy(), |d| {
+                d.child(self.conflict_buttons(files, cx))
+            });
         let mut panes = row().flex_1().items_stretch().min_h_0().gap_0();
-        if paired {
-            panes = panes
-                .child(self.local_panel(tab, cx))
-                .child(div().w(px(1.)).bg(rgb(colors(cx).border)));
+        let width = if paired { space / 2. } else { space };
+        if let Some(review) = &files.drop_review {
+            panes = panes.child(self.drop_panel(tab, review, cx));
+        } else if let Some(draft) = &files.draft {
+            panes = panes.child(self.change_panel(files, draft, cx));
+        } else {
+            if paired {
+                panes = panes
+                    .child(self.local_panel(tab, width, cx))
+                    .child(div().w(px(1.)).bg(rgb(colors(cx).border)));
+            }
+            panes = panes.child(self.file_panel(tab, width, cx));
         }
-        panes = panes.child(self.file_panel(tab, cx));
         group = group.child(panes);
         if files.has_transfers() {
             group =
                 group.child(self.activity(tab, !paired, w.viewport_size().height < px(570.), cx));
         }
         if files.pending.is_some() && !files.transfer {
-            group = group.child(muted(cx).px_2().py_1().child(tr::reading_folder()));
+            let status = if !files.reading {
+                tr::changing_item()
+            } else if files.preview.as_ref().is_some_and(|p| p.cached) {
+                tr::cached_folder()
+            } else {
+                tr::reading_folder()
+            };
+            group = group.child(
+                row()
+                    .px_2()
+                    .py_1()
+                    .child(muted(cx).min_w_0().flex_1().truncate().child(status))
+                    .when(files.reading, |d| {
+                        d.child(
+                            icon("stop-reading-folder", IconName::Close, tr::stop_folder())
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    if let Some(tab) = this.current() {
+                                        tab.files.cancel();
+                                    }
+                                })),
+                        )
+                    }),
+            );
         }
         group = group.when_some(files.status.as_ref().map(Notice::text), |d, status| {
             d.child(

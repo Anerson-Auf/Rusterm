@@ -202,13 +202,13 @@ impl Workspace {
                 .list
                 .as_ref()
                 .filter(|l| same_directory(side, parent, &l.path))
-                .map(|l| &l.entries),
+                .map(|l| l.entries.as_slice()),
             Side::Local => files
                 .local
                 .path
                 .as_ref()
                 .filter(|p| same_directory(side, parent, &p.to_string_lossy()))
-                .map(|_| &files.local.entries),
+                .map(|_| files.local.entries.as_slice()),
         };
         if let Some(entries) = entries {
             hints.names = entries

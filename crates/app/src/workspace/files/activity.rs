@@ -1,23 +1,24 @@
 use super::*;
 use std::collections::VecDeque;
-use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct Activity {
     current: Option<Transfer>,
+    serial: u64,
     log: VecDeque<(Transfer, Outcome)>,
     pub history: bool,
 }
 
 struct Transfer {
+    serial: u64,
     name: String,
     route: String,
     upload: bool,
-    started: Instant,
 }
 
 enum Outcome {
     Complete,
+    Skipped,
     Stopped,
     Failed,
 }
@@ -27,6 +28,7 @@ impl Activity {
         let (name, route, upload) = match action {
             FileAction::Upload(source) => (
                 source
+                    .path()
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
@@ -34,12 +36,23 @@ impl Activity {
                 format!(
                     "{}  →  {remote}",
                     source
+                        .path()
                         .parent()
                         .unwrap_or_else(|| std::path::Path::new(""))
                         .display()
                 ),
                 true,
             ),
+            FileAction::CopyFolder(copy) => {
+                let local = copy.local.display();
+                let upload = copy.direction == Direction::Upload;
+                let route = if upload {
+                    format!("{local}  →  {remote}")
+                } else {
+                    format!("{remote}  →  {local}")
+                };
+                (copy.item.name.clone(), route, upload)
+            }
             FileAction::Download(name, dest) => (
                 name.clone(),
                 format!("{remote}  →  {}", dest.display()),
@@ -47,24 +60,38 @@ impl Activity {
             ),
             _ => return,
         };
+        self.serial += 1;
         self.current = Some(Transfer {
+            serial: self.serial,
             name,
             route,
             upload,
-            started: Instant::now(),
         });
         self.history = false;
     }
 
+    pub fn skipped(&mut self) {
+        self.finish(Outcome::Skipped);
+    }
+
+    pub fn saved_as(&mut self, name: &str) {
+        if let Some(item) = &mut self.current {
+            item.name = name.to_owned();
+        }
+    }
+
     pub fn end(&mut self, success: bool, cancelled: bool) {
+        self.finish(if success {
+            Outcome::Complete
+        } else if cancelled {
+            Outcome::Stopped
+        } else {
+            Outcome::Failed
+        });
+    }
+
+    fn finish(&mut self, outcome: Outcome) {
         if let Some(item) = self.current.take() {
-            let outcome = if success {
-                Outcome::Complete
-            } else if cancelled {
-                Outcome::Stopped
-            } else {
-                Outcome::Failed
-            };
             self.log.push_front((item, outcome));
             self.log.truncate(100);
         }
@@ -162,6 +189,26 @@ impl Workspace {
                             })),
                     )
                     .child(div().min_w_0().flex_1())
+                    .when_some(files.pause.as_ref().filter(|_| {
+                        matches!(files.progress,
+                            Some(Progress::Running { done, total, .. } | Progress::Paused { done, total })
+                                if done < total
+                        ) && files.pending.as_ref().is_some_and(|token| !token.is_cancelled())
+                    }), |d, pause| {
+                        let pause = pause.clone();
+                        let requested = pause.requested();
+                        let (symbol, hint) = if requested {
+                            (IconName::Play, tr::resume_transfer())
+                        } else {
+                            (IconName::Pause, tr::pause_transfer())
+                        };
+                        d.child(icon("pause-transfer", symbol, hint).on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                pause.set(!requested);
+                                cx.notify();
+                            }),
+                        ))
+                    })
                     .when(files.transferring(), |r| {
                         r.child(icon("stop", IconName::Close, tr::stop_queue()).on_click(
                             cx.listener(|this, _, _, cx| {
@@ -194,48 +241,77 @@ impl Workspace {
         }
         if history {
             let height = activity.log.len().min(if short { 1 } else { 4 }) as f32 * 28.;
+            let id = tab.session.id;
+            let view = cx.entity();
             return panel.child(
-                column()
-                    .id(("transfer-log", tab.id))
-                    .h(px(height))
-                    .overflow_y_scroll()
-                    .children(activity.log.iter().map(|(item, outcome)| {
-                        let (label, color) = match outcome {
-                            Outcome::Complete => (tr::transfer_done(), scheme.success),
-                            Outcome::Stopped => (tr::transfer_cancelled(), scheme.muted),
-                            Outcome::Failed => (tr::transfer_error(), scheme.error),
+                uniform_list(
+                    ("transfer-log", tab.id),
+                    activity.log.len(),
+                    move |range, _, cx| {
+                        let Some(tab) = view.read(cx).current().filter(|tab| tab.session.id == id)
+                        else {
+                            return Vec::new();
                         };
-                        row()
-                            .px_2()
-                            .flex_shrink_0()
-                            .h(px(28.))
-                            .text_size(px(12.))
-                            .child(
-                                Icon::new(if item.upload {
-                                    IconName::ArrowUp
-                                } else {
-                                    IconName::ArrowDown
-                                })
-                                .small(),
-                            )
-                            .child(div().min_w_0().flex_1().truncate().child(item.name.clone()))
-                            .child(
-                                muted(cx)
-                                    .max_w(relative(0.52))
-                                    .truncate()
-                                    .text_color(rgb(color))
-                                    .child(label),
-                            )
-                    })),
+                        let scheme = colors(cx);
+                        range
+                            .filter_map(|index| {
+                                let (item, outcome) = tab.files.activity.log.get(index)?;
+                                let (label, color) = match outcome {
+                                    Outcome::Complete => (tr::transfer_done(), scheme.success),
+                                    Outcome::Skipped => (tr::transfer_skipped(), scheme.muted),
+                                    Outcome::Stopped => (tr::transfer_cancelled(), scheme.muted),
+                                    Outcome::Failed => (tr::transfer_error(), scheme.error),
+                                };
+                                Some(
+                                    row()
+                                        .id(SharedString::from(format!(
+                                            "transfer-{}-{}",
+                                            id.0, item.serial
+                                        )))
+                                        .test_support()
+                                        .px_2()
+                                        .flex_shrink_0()
+                                        .h(px(28.))
+                                        .text_size(px(12.))
+                                        .child(
+                                            Icon::new(if item.upload {
+                                                IconName::ArrowUp
+                                            } else {
+                                                IconName::ArrowDown
+                                            })
+                                            .small(),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .truncate()
+                                                .child(item.name.clone()),
+                                        )
+                                        .child(
+                                            muted(cx)
+                                                .max_w(relative(0.52))
+                                                .truncate()
+                                                .text_color(rgb(color))
+                                                .child(label),
+                                        ),
+                                )
+                            })
+                            .collect()
+                    },
+                )
+                .h(px(height)),
             );
         }
         let Some(item) = &activity.current else {
             return panel;
         };
-        let rate = files.progress.and_then(|(bytes, _)| {
-            let elapsed = item.started.elapsed().as_secs_f64();
-            (elapsed >= 0.25).then(|| tr::per_second(&pretty((bytes as f64 / elapsed) as u64)))
-        });
+        let running = match files.progress {
+            Some(Progress::Running { done, total, .. } | Progress::Paused { done, total }) => {
+                Some((done, total))
+            }
+            _ => None,
+        };
         let mut current = column()
             .px_2()
             .py_1()
@@ -253,29 +329,61 @@ impl Workspace {
                         .text_color(rgb(scheme.palette.accent)),
                     )
                     .child(div().min_w_0().flex_1().truncate().child(item.name.clone()))
-                    .when_some(files.progress, |r, (n, total)| {
+                    .when(files.progress == Some(Progress::Waiting), |r| {
+                        r.child(muted(cx).child(tr::waiting_for_slot()))
+                    })
+                    .when_some(running, |r, (n, total)| {
                         let percent =
                             (n as f64 / total.max(1) as f64 * 100.).clamp(0., 100.) as u32;
-                        r.when(!compact, |r| {
-                            r.child(muted(cx).child(format!("{} / {}", pretty(n), pretty(total))))
-                        })
+                        r.when(
+                            !compact || matches!(files.progress, Some(Progress::Paused { .. })),
+                            |r| {
+                                let label =
+                                    if matches!(files.progress, Some(Progress::Paused { .. })) {
+                                        tr::paused_at(pretty(n), pretty(total))
+                                    } else {
+                                        format!("{} / {}", pretty(n), pretty(total))
+                                    };
+                                r.child(muted(cx).min_w_0().truncate().child(label))
+                            },
+                        )
                         .child(format!("{percent}%"))
                     }),
             )
             .when(!short, |c| {
                 c.child(
-                    row()
-                        .child(
-                            muted(cx)
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(item.route.clone()),
-                        )
-                        .when_some(rate, |r, rate| r.child(muted(cx).child(rate))),
+                    row().child(
+                        muted(cx)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(item.route.clone()),
+                    ),
                 )
             });
-        if let Some((n, total)) = files.progress {
+        if let Some(
+            progress @ Progress::Running {
+                done,
+                total,
+                bytes_per_second: Some(rate),
+            },
+        ) = files.progress
+            && done < total
+        {
+            current = current.child(
+                row()
+                    .justify_between()
+                    .child(muted(cx).child(tr::per_second(&pretty(rate))))
+                    .when_some(progress.eta(), |r, eta| {
+                        let s = eta.as_secs();
+                        let time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+                        r.child(muted(cx).child(tr::time_remaining(time)))
+                    })
+                    .id("transfer-speed")
+                    .test_support(),
+            );
+        }
+        if let Some((n, total)) = running {
             current = current.child(
                 div()
                     .h(px(3.))
@@ -306,7 +414,7 @@ impl Workspace {
                             };
                             range
                                 .filter_map(|index| {
-                                    let name = t.files.queue.names.get(index)?.clone();
+                                    let name = t.files.queue.waiting_name(index)?.to_owned();
                                     Some(
                                         row()
                                             .h(px(26.))
@@ -322,7 +430,10 @@ impl Workspace {
                                             .child(muted(cx).child(tr::filter_waiting()))
                                             .child(
                                                 icon(
-                                                    ("remove-queued", index),
+                                                    SharedString::from(format!(
+                                                        "remove-queued-{}-{name}",
+                                                        id.0
+                                                    )),
                                                     IconName::Close,
                                                     tr::remove_queued(),
                                                 )
@@ -330,14 +441,8 @@ impl Workspace {
                                                     if let Some(t) = v
                                                         .current_mut()
                                                         .filter(|t| t.session.id == id)
-                                                        && let Some(i) = t
-                                                            .files
-                                                            .queue
-                                                            .names
-                                                            .iter()
-                                                            .position(|s| s == &name)
+                                                        && t.files.queue.remove_waiting(&name)
                                                     {
-                                                        t.files.queue.names.remove(i);
                                                         cx.notify();
                                                     }
                                                 })),
@@ -352,5 +457,27 @@ impl Workspace {
             );
         }
         panel
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Activity, FileAction, Outcome};
+
+    #[test]
+    fn history_records_skips_and_the_actual_saved_name() {
+        let mut activity = Activity::default();
+        let file = FileAction::Download("notes".into(), "out".into());
+        activity.begin("/var", &file);
+        activity.skipped();
+        activity.end(true, false);
+        assert!(matches!(activity.log[0].1, Outcome::Skipped));
+        activity.begin("/var", &file);
+        activity.saved_as("notes (1)");
+        activity.end(true, false);
+        assert_eq!(activity.log.len(), 2);
+        assert_eq!(activity.log[0].0.name, "notes (1)");
+        assert!(matches!(activity.log[0].1, Outcome::Complete));
+        assert!(matches!(activity.log[1].1, Outcome::Skipped));
     }
 }

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use russh_sftp::{
     client::{SftpSession, error::Error},
-    protocol::{OpenFlags, StatusCode},
+    protocol::{FileAttributes, OpenFlags, SftpString, StatusCode},
 };
 use rusterm_i18n as tr;
 use rusterm_ssh_engine::SshSession;
@@ -16,11 +16,42 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod change;
+mod conflict;
+pub use conflict::{Conflict, CopyOutcome};
+mod directory;
+pub mod local;
+mod tree;
+pub use change::{Change, local_name};
+pub use directory::DirectoryReader;
+pub use local::UploadSource;
+pub use tree::{Direction, FolderCopy, FolderPlan};
+
 pub struct Files(SftpSession);
+
+pub trait Monitor {
+    fn report(&mut self, done: u64, total: u64);
+
+    fn pause_requested(&self) -> bool {
+        false
+    }
+    fn wait(&mut self, _done: u64, _total: u64) -> impl Future<Output = Result<()>> + Send {
+        std::future::ready(Ok(()))
+    }
+}
+
+impl<F: FnMut(u64, u64)> Monitor for F {
+    fn report(&mut self, done: u64, total: u64) {
+        self(done, total)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub name: String,
+    pub hidden: bool,
+    /// Last write, or the creation time for a local Windows directory.
+    pub stamp: Option<std::time::SystemTime>,
     pub directory: bool,
     pub size: u64,
 }
@@ -41,13 +72,38 @@ pub struct Listing {
     pub skipped: usize,
 }
 
+impl Listing {
+    fn append(&mut self, filename: SftpString, attrs: FileAttributes) {
+        if filename == "." || filename == ".." {
+            return;
+        }
+        let kind = attrs.file_type();
+        let Ok(name) = String::from_utf8(filename.into_bytes()) else {
+            self.skipped += 1;
+            return;
+        };
+        if !valid_name(&name) || !(kind.is_dir() || kind.is_file()) {
+            self.skipped += 1;
+            return;
+        }
+        self.entries.push(Entry {
+            hidden: name.starts_with('.'),
+            stamp: attrs.modified().ok(),
+            name,
+            directory: kind.is_dir(),
+            size: attrs.len(),
+        });
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && !name.contains(['/', '\\', '\0'])
+        && !name.chars().any(char::is_control)
+}
+
 pub fn join(directory: &str, name: &str) -> Result<String> {
-    ensure!(
-        !matches!(name, "" | "." | "..")
-            && !name.contains(['/', '\\', '\0'])
-            && !name.chars().any(char::is_control),
-        tr::invalid_file()
-    );
+    ensure!(valid_name(name), tr::invalid_file());
     Ok(format!("{}/{name}", directory.trim_end_matches('/')))
 }
 
@@ -89,36 +145,16 @@ impl Files {
             path.starts_with('/') && !path.chars().any(char::is_control),
             tr::invalid_remote_path()
         );
-        let mut entries = Vec::new();
-        let mut skipped = 0;
-        for item in self.0.read_dir(path.as_str()).await? {
-            let filename = item.file_name();
-            let kind = item.file_type();
-            let Ok(name) = filename.to_str() else {
-                skipped += 1;
-                continue;
-            };
-            if join(&path, name).is_err() || !(kind.is_dir() || kind.is_file()) {
-                skipped += 1;
-                continue;
-            }
-            entries.push(Entry {
-                name: name.into(),
-                directory: kind.is_dir(),
-                size: item.metadata().len(),
-            });
-        }
-        entries.sort_by(Entry::by_name);
-        Ok(Listing {
+        let mut list = Listing {
             path,
-            entries,
-            skipped,
-        })
-    }
-
-    pub async fn mkdir(&self, directory: &str, name: &str) -> Result<()> {
-        self.0.create_dir(join(directory, name)?).await?;
-        Ok(())
+            entries: Vec::new(),
+            skipped: 0,
+        };
+        for item in self.0.read_dir(list.path.as_str()).await? {
+            list.append(item.file_name(), item.metadata());
+        }
+        list.entries.sort_unstable_by(Entry::by_name);
+        Ok(list)
     }
 
     pub async fn download(
@@ -127,50 +163,95 @@ impl Files {
         name: &str,
         destination: &Path,
         cancel: &CancellationToken,
-        progress: impl FnMut(u64, u64),
-    ) -> Result<()> {
+        policy: Conflict,
+        progress: impl Monitor,
+    ) -> Result<CopyOutcome> {
         let remote = join(directory, name)?;
         safe_local_name(name)?;
-        let target = destination.join(name);
-        ensure!(!target.try_exists()?, tr::file_exists());
-        let mut input = self.0.open(remote).await?;
-        let size = input.metadata().await?.len();
+        let folder = destination.to_owned();
+        tokio::task::spawn_blocking(move || local::folder(&folder)).await??;
+        let outcome = policy
+            .resolve(name, cancel, |candidate| {
+                conflict::local_occupied(destination.join(candidate))
+            })
+            .await?;
+        let Some(chosen) = outcome.destination(name) else {
+            return Ok(outcome);
+        };
+        safe_local_name(chosen)?;
+        let target = destination.join(chosen);
+        ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
+        let mut input = self.0.open(remote.as_str()).await?;
+        let initial = input.metadata().await?;
+        let size = initial.len();
         let (file, temp) = tempfile::NamedTempFile::new_in(destination)?.into_parts();
         let mut output = File::from_std(file);
-        transfer(&mut input, &mut output, size, cancel, progress).await?;
+        let matches = |attrs: &FileAttributes| {
+            initial.size.is_some()
+                && initial.mtime.is_some()
+                && attrs.size == initial.size
+                && attrs.mtime == initial.mtime
+        };
+        let resumed = transfer(&mut input, &mut output, size, cancel, progress, || async {
+            let named = self.0.symlink_metadata(remote.as_str()).await?;
+            ensure!(
+                named.file_type().is_file() && matches(&named),
+                tr::item_changed()
+            );
+            ensure!(
+                !conflict::local_occupied(target.clone()).await?,
+                tr::file_exists()
+            );
+            Ok(())
+        })
+        .await?;
+        if resumed {
+            ensure!(matches(&input.metadata().await?), tr::item_changed());
+        }
         output.sync_all().await?;
         drop(output);
         ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
         temp.persist_noclobber(target)
             .context(tr::save_download())?;
-        Ok(())
+        Ok(outcome)
+    }
+
+    async fn remote_occupied(&self, path: &str) -> Result<bool> {
+        // LSTAT also detects dangling symlinks. Permission errors do not imply absence.
+        match self.0.symlink_metadata(path).await {
+            Err(Error::Status(status)) if status.status_code == StatusCode::NoSuchFile => Ok(false),
+            Err(error) => Err(error.into()),
+            Ok(_) => Ok(true),
+        }
     }
 
     async fn require_free_name(&self, path: &str) -> Result<()> {
-        // LSTAT also detects dangling symlinks. Permission errors do not imply absence.
-        match self.0.symlink_metadata(path).await {
-            Err(Error::Status(status)) if status.status_code == StatusCode::NoSuchFile => Ok(()),
-            Err(error) => Err(error.into()),
-            Ok(_) => bail!(tr::file_exists()),
-        }
+        ensure!(!self.remote_occupied(path).await?, tr::file_exists());
+        Ok(())
     }
 
     pub async fn upload(
         &self,
         directory: &str,
-        local: &Path,
+        local: &UploadSource,
         cancel: &CancellationToken,
-        progress: impl FnMut(u64, u64),
-    ) -> Result<()> {
-        let name = local
-            .file_name()
-            .and_then(|s| s.to_str())
-            .context(tr::invalid_file())?;
-        let target = join(directory, name)?;
-        let mut input = File::open(local).await?;
+        policy: Conflict,
+        progress: impl Monitor,
+    ) -> Result<CopyOutcome> {
+        ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
+        let name = local.name()?;
+        self.checked_folder(directory).await?;
+        let outcome = policy
+            .resolve(name, cancel, |candidate| async move {
+                self.remote_occupied(&join(directory, &candidate)?).await
+            })
+            .await?;
+        let Some(chosen) = outcome.destination(name) else {
+            return Ok(outcome);
+        };
+        let target = join(directory, chosen)?;
+        let mut input = local.open_file().await?;
         let metadata = input.metadata().await?;
-        ensure!(metadata.is_file(), tr::regular_file());
-        self.require_free_name(&target).await?;
         let temp = join(
             directory,
             &format!(".rusterm-{}.part", uuid::Uuid::new_v4()),
@@ -183,14 +264,36 @@ impl Files {
             )
             .await?;
         let result = async {
-            transfer(&mut input, &mut output, metadata.len(), cancel, progress).await?;
+            transfer(
+                &mut input,
+                &mut output,
+                metadata.len(),
+                cancel,
+                progress,
+                || async {
+                    let named = local.open_file().await?.metadata().await?;
+                    ensure!(
+                        named.len() == metadata.len()
+                            && named.modified()? == metadata.modified()?,
+                        tr::item_changed()
+                    );
+                    self.require_free_name(&target).await?;
+                    Ok(())
+                },
+            )
+            .await?;
             output.shutdown().await?;
+            let current = input.metadata().await?;
+            ensure!(
+                metadata.len() == current.len() && metadata.modified()? == current.modified()?,
+                tr::item_changed()
+            );
             ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
             self.require_free_name(&target).await?;
             ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
             // Use standard SFTP RENAME. The POSIX extension can replace an existing target.
             self.0.rename(temp.as_str(), target).await?;
-            Ok(())
+            Ok(outcome)
         }
         .await;
         drop(output);
@@ -201,36 +304,46 @@ impl Files {
     }
 }
 
-async fn transfer(
+async fn transfer<F: Future<Output = Result<()>>>(
     mut input: impl AsyncRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
     total: u64,
     cancel: &CancellationToken,
-    mut progress: impl FnMut(u64, u64),
-) -> Result<()> {
+    mut progress: impl Monitor,
+    mut recheck: impl FnMut() -> F,
+) -> Result<bool> {
+    let mut resumed = false;
     let mut buffer = vec![0; 65536];
     let mut count = 0;
     let mut last = Instant::now();
-    progress(0, total);
+    progress.report(0, total);
     tokio::select! {
         biased;
         _ = cancel.cancelled() => bail!(tr::transfer_cancelled()),
         result = async {
             loop {
+                while count < total && progress.pause_requested() {
+                    output.flush().await?;
+                    progress.wait(count, total).await?;
+                    recheck().await?;
+                    resumed = true;
+                    last = Instant::now();
+                    progress.report(count, total);
+                }
                 let n = input.read(&mut buffer).await?;
                 if n == 0 { break; }
                 count += n as u64;
                 ensure!(count <= total, tr::source_grew());
                 output.write_all(&buffer[..n]).await?;
                 if last.elapsed() >= Duration::from_millis(100) {
-                    progress(count, total);
+                    progress.report(count, total);
                     last = Instant::now();
                 }
             }
             ensure!(count == total, tr::incomplete_transfer());
             output.flush().await?;
-            progress(count, total);
-            Ok(())
+            progress.report(count, total);
+            Ok(resumed)
         } => result,
     }
 }
@@ -249,24 +362,74 @@ mod tests {
         assert_eq!(join("/", "данные.txt").unwrap(), "/данные.txt");
     }
     #[tokio::test]
+    async fn pause_after_the_final_block_does_not_wait_for_resume() {
+        struct LatePause(std::cell::Cell<u8>);
+
+        impl Monitor for LatePause {
+            fn report(&mut self, _: u64, _: u64) {}
+            fn pause_requested(&self) -> bool {
+                self.0.replace(1) != 0
+            }
+            async fn wait(&mut self, _: u64, _: u64) -> Result<()> {
+                panic!("no data left to transfer");
+            }
+        }
+
+        let mut dst = Vec::new();
+        let resumed = transfer(
+            &b"done"[..],
+            &mut dst,
+            4,
+            &CancellationToken::new(),
+            LatePause(std::cell::Cell::new(0)),
+            || async { Ok(()) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(dst, b"done");
+        assert!(!resumed);
+    }
+
+    #[tokio::test]
     async fn binary_transfer_and_incomplete_source() {
         let bytes = vec![0xff; 130000];
         let mut dst = Vec::new();
         let cancel = CancellationToken::new();
-        transfer(&bytes[..], &mut dst, bytes.len() as u64, &cancel, |_, _| {})
-            .await
-            .unwrap();
+        transfer(
+            &bytes[..],
+            &mut dst,
+            bytes.len() as u64,
+            &cancel,
+            |_, _| {},
+            || async { Ok(()) },
+        )
+        .await
+        .unwrap();
         assert_eq!(bytes, dst);
         assert!(
-            transfer(&[][..], &mut dst, 1, &cancel, |_, _| {})
-                .await
-                .is_err()
+            transfer(
+                &[][..],
+                &mut dst,
+                1,
+                &cancel,
+                |_, _| {},
+                || async { Ok(()) }
+            )
+            .await
+            .is_err()
         );
         cancel.cancel();
         assert!(
-            transfer(&bytes[..], &mut dst, 130000, &cancel, |_, _| {})
-                .await
-                .is_err()
+            transfer(
+                &bytes[..],
+                &mut dst,
+                130000,
+                &cancel,
+                |_, _| {},
+                || async { Ok(()) }
+            )
+            .await
+            .is_err()
         );
         assert_eq!(bytes, dst);
     }

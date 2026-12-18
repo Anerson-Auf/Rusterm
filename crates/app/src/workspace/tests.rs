@@ -179,6 +179,8 @@ fn connection_form_and_terminal_layout(cx: &mut TestAppContext) {
                     path: "/".into(),
                     entries: (0..1000)
                         .map(|i| rusterm_sftp_engine::Entry {
+                            hidden: false,
+                            stamp: None,
                             name: format!("{i}-{}", "x".repeat(240)),
                             directory: i % 2 == 1,
                             size: 45600000000,

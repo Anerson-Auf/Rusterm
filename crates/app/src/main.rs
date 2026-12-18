@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod updates;
+#[cfg(windows)]
+mod window_icons;
 mod workspace;
 use gpui_kit::{component::TitleBar, *};
 
@@ -26,7 +28,7 @@ fn diagnostics() -> Option<tracing_appender::non_blocking::WorkerGuard> {
 }
 
 #[cfg(windows)]
-fn hide_window_border(window: &Window) {
+fn configure_window(window: &Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Graphics::Dwm::{
         DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute,
@@ -39,9 +41,11 @@ fn hide_window_border(window: &Window) {
         return;
     };
     let color = DWMWA_COLOR_NONE;
+    let hwnd = handle.hwnd.get() as _;
     unsafe {
+        window_icons::install(hwnd);
         DwmSetWindowAttribute(
-            handle.hwnd.get() as _,
+            hwnd,
             DWMWA_BORDER_COLOR as u32,
             std::ptr::from_ref(&color).cast(),
             std::mem::size_of_val(&color) as u32,
@@ -122,7 +126,7 @@ fn main() -> anyhow::Result<()> {
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
             #[cfg(windows)]
-            hide_window_border(window);
+            configure_window(window);
             window.on_next_frame(move |_,_|tracing::info!(target:"rusterm",elapsed_ms=started.elapsed().as_millis() as u64,"first_frame"));
             cx.new(|cx| {
                 let mut workspace = workspace::Workspace::with_profiles(handle, profiles, language, window, cx);
