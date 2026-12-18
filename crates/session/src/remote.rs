@@ -144,6 +144,24 @@ async fn file_worker(
             _ = stop.cancelled()=>return,
             result=jobs.recv()=>match result {Ok(job)=>job,Err(_)=>return},
         };
+        let permit = if matches!(job.action, FileAction::Upload(_) | FileAction::Download(..)) {
+            let slot = tokio::select! {
+                biased;
+                _=stop.cancelled()=>return,
+                slot=TRANSFERS.acquire(session.host_fingerprint(), &job.cancel, ||{
+                    let _=tx.try_send(Event::Progress(Progress::Waiting));
+                })=>slot
+            };
+            let Some(slot) = slot else {
+                if tx.send(Event::TransferCancelled).await.is_err() {
+                    return;
+                }
+                continue;
+            };
+            Some(slot)
+        } else {
+            None
+        };
         let started = Instant::now();
         let result = {
             let request = async {
@@ -176,19 +194,6 @@ async fn file_worker(
                         .await;
                 }
                 reader = None;
-                let permit =
-                    if matches!(job.action, FileAction::Upload(_) | FileAction::Download(..)) {
-                        Some(
-                            TRANSFERS
-                                .acquire(session.host_fingerprint(), &job.cancel, || {
-                                    let _ = tx.try_send(Event::Progress(Progress::Waiting));
-                                })
-                                .await
-                                .context(tr::transfer_cancelled())?,
-                        )
-                    } else {
-                        None
-                    };
                 if files.is_none() {
                     files = Some(Files::connect(session).await?);
                 }

@@ -117,7 +117,10 @@ async fn limits_are_shared_by_sessions_and_cancelled_waiters_leave_no_files() ->
         let global = Client::start(&manager, &c).await?;
         global.waiting().await?;
         global.cancel.cancel();
-        assert!(matches!(global.events.recv().await?, Event::FileError(_)));
+        assert!(matches!(
+            global.events.recv().await?,
+            Event::TransferCancelled
+        ));
         assert_eq!(std::fs::read_dir(global.dir.path())?.count(), 0);
         one.finish().await?;
         same_server.running().await?;

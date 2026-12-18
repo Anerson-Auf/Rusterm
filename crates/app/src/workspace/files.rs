@@ -274,13 +274,21 @@ impl Browser {
         self.pending = None;
     }
     pub fn failed(&mut self, error: String) {
+        self.end_request(Notice::Error(error));
+    }
+
+    pub(super) fn cancelled(&mut self) {
+        self.end_request(Notice::Stopped);
+    }
+
+    fn end_request(&mut self, status: Notice) {
         self.reading = false;
         self.preview = None;
         self.navigation = Navigation::Open;
         self.queue = Queue::default();
         self.selected_local.clear();
         self.selected_remote.clear();
-        self.status = Some(Notice::Error(error));
+        self.status = Some(status);
         self.progress = None;
         self.pending = None;
     }

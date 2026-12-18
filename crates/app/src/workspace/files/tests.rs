@@ -471,6 +471,14 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                     assert_eq!(tab.files.remaining(), 0);
                     assert!(!tab.files.transferring());
                 });
+            } else {
+                view.update(cx, |this, _| {
+                    let files = &mut this.current_mut().unwrap().files;
+                    files.cancelled();
+                    assert!(matches!(files.status, Some(super::Notice::Stopped)));
+                    assert!(!files.busy());
+                    assert!(files.progress.is_none());
+                });
             }
         })
         .unwrap();
