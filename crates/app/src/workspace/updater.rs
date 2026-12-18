@@ -90,9 +90,9 @@ impl Workspace {
         match &self.update {
             Update::Idle => {
                 let hint = if self.active.is_some() {
-                    tr::copy_paste()
+                    tr::copy_paste().to_owned()
                 } else {
-                    tr::new_tab_shortcut()
+                    format!("{}   {}", Binding::New.hint(cx), tr::new_server())
                 };
                 footer = footer.child(div().flex_1().min_w_0().truncate().child(hint));
                 if self.installed {

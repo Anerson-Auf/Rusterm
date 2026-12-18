@@ -41,8 +41,8 @@ impl Bar {
                 let key = &event.keystroke;
                 match key.key.as_str() {
                     "escape" => this.close_find(w, cx),
+                    _ if binding(key, cx) == Some(Binding::Find) => this.open_find(w, cx),
                     "enter" => this.step_find(key.modifiers.shift, w, cx),
-                    "f" if key.modifiers.control && key.modifiers.shift => this.open_find(w, cx),
                     _ => return,
                 }
                 cx.stop_propagation();

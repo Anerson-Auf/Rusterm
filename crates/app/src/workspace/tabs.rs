@@ -130,21 +130,20 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn tab_shortcut(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let mods = key.modifiers;
-        if !mods.control || !mods.shift || mods.alt || mods.platform {
+    pub(super) fn tab_shortcut(&mut self, action: Option<Binding>, cx: &mut Context<Self>) -> bool {
+        let Some(action @ (Binding::Pin | Binding::Left | Binding::Right)) = action else {
             return false;
-        }
+        };
         let Some(active) = self.active else {
             return false;
         };
         let Some(index) = self.tabs.iter().position(|t| t.id == active) else {
             return false;
         };
-        match key.key.as_str() {
-            "d" => self.pin_tab(active, cx),
-            "pageup" | "pagedown" => {
-                let delta = if key.key == "pageup" { -1 } else { 1 };
+        match action {
+            Binding::Pin => self.pin_tab(active, cx),
+            Binding::Left | Binding::Right => {
+                let delta = if action == Binding::Left { -1 } else { 1 };
                 if let Some(dest) = index
                     .checked_add_signed(delta)
                     .and_then(|i| self.tabs.get(i))

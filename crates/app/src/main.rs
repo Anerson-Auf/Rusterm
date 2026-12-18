@@ -64,6 +64,10 @@ fn main() -> anyhow::Result<()> {
     let handle = runtime.handle().clone();
     application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
+        workspace::shortcuts::init(
+            cx,
+            dirs::config_local_dir().map(|dir| dir.join("Rusterm/shortcuts.json")),
+        );
         gpui_kit::component::set_locale(rusterm_i18n::Language::current().code());
         workspace::appearance::apply(appearance, cx);
         cx.on_window_closed(|cx, _| {

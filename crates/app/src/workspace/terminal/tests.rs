@@ -228,6 +228,94 @@ fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn shortcut_changes_wait_for_a_successful_save(cx: &mut TestAppContext) {
+    use crate::workspace::{Binding, shortcuts};
+    let (_runtime, view, handle) = workspace(cx);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("shortcuts.json");
+    cx.simulate_window_resize(handle, size(px(580.), px(430.)));
+    cx.update_window(handle, |_, w, cx| {
+        shortcuts::init(cx, Some(path.clone()));
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            v.current_mut().unwrap().state = rusterm_session::SessionState::Ready;
+        });
+        w.render_frame(cx);
+        w.press("ctrl-shift-k", cx);
+        w.render_frame(cx);
+        assert!(w.find("save-keys").bounds().right() <= px(580.));
+        w.click(("shortcut", Binding::Commands as usize), cx);
+        for rejected in ["ctrl-shift-t", "ctrl-shift-v", "ctrl-c", "g"] {
+            w.press(rejected, cx);
+            w.render_frame(cx);
+            assert_eq!(w.find("save-keys").disabled(), Some(true));
+        }
+        w.press("ctrl-shift-g", cx);
+        w.click(("shortcut", Binding::Find as usize), cx);
+        w.press("ctrl-shift-p", cx);
+        assert_eq!(Binding::Commands.hint(cx), "Ctrl+Shift+P");
+        w.click("save-keys", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        assert!(view.read(cx).shortcuts.is_none());
+        assert_eq!(Binding::Commands.hint(cx), "Ctrl+Shift+G");
+        shortcuts::init(cx, Some(path));
+        assert_eq!(Binding::Find.hint(cx), "Ctrl+Shift+P");
+        w.press("ctrl-shift-p", cx);
+        w.render_frame(cx);
+        assert!(w.find("terminal-query").visible());
+        w.press("escape", cx);
+        w.press("ctrl-shift-g", cx);
+        w.input("hotkeys", cx);
+        w.press("enter", cx);
+        w.render_frame(cx);
+        w.click("reset-keys", cx);
+        w.press("escape", cx);
+        assert_eq!(Binding::Commands.hint(cx), "Ctrl+Shift+G");
+        assert!(view.read(cx).focus.is_focused(w));
+        assert!(
+            view.read(cx)
+                .current()
+                .unwrap()
+                .session
+                .write(vec![0; 2 * 1024 * 1024])
+                .is_ok()
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn failed_shortcut_save_keeps_existing_bindings(cx: &mut TestAppContext) {
+    use crate::workspace::{Binding, shortcuts};
+    let (_runtime, view, handle) = workspace(cx);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("file");
+    std::fs::write(&path, "unchanged").unwrap();
+    cx.update_window(handle, |_, w, cx| {
+        shortcuts::init(cx, Some(path.join("shortcuts.json")));
+        w.render_frame(cx);
+        w.press("ctrl-shift-k", cx);
+        w.click(("shortcut", Binding::Commands as usize), cx);
+        w.press("ctrl-shift-g", cx);
+        w.click("save-keys", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(view.read(cx).shortcuts.is_some());
+        assert_eq!(Binding::Commands.hint(cx), "Ctrl+Shift+P");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "unchanged");
+        w.press("escape", cx);
+        assert!(view.read(cx).shortcuts.is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn palette_keeps_input_local_and_switches_by_tab_id(cx: &mut TestAppContext) {
     let (_runtime, view, handle) = workspace(cx);
     cx.simulate_window_resize(handle, size(px(580.), px(430.)));

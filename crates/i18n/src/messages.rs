@@ -65,7 +65,15 @@ labels! {
     palette: "Color palette", "Цветовая палитра";
     equipment: "Devices", "Оборудование";
     local: "Local", "Локальный";
-    new_connection: "New connection (Ctrl+Shift+T)", "Новое подключение (Ctrl+Shift+T)";
+    shortcuts: "Keyboard shortcuts", "Горячие клавиши";
+    shortcut_close: "Close tab", "Закрыть вкладку";
+    shortcut_left: "Move tab left", "Переместить вкладку влево";
+    shortcut_right: "Move tab right", "Переместить вкладку вправо";
+    shortcut_reset: "Restore defaults", "По умолчанию";
+    shortcut_help: "Select a shortcut and press Ctrl+Shift with a letter, digit, Enter, Page Up or Page Down. Esc cancels.", "Выберите сочетание и нажмите Ctrl+Shift с буквой, цифрой, Enter, Page Up или Page Down. Esc отменяет ввод.";
+    shortcut_listen: "Press shortcut", "Нажмите клавиши";
+    shortcut_invalid: "Unavailable shortcut. Try another Ctrl+Shift combination.", "Сочетание недоступно. Попробуйте другое с Ctrl+Shift.";
+    shortcuts_changed: "The shortcuts changed in another window. Reopen this page.", "Сочетания изменились в другом окне. Откройте настройки заново.";
     host_hint: "example.org or IP address", "example.org или IP";
     user_hint: "Username", "Имя пользователя";
     key_hint: "Private key path", "Путь к приватному ключу";
@@ -128,7 +136,7 @@ labels! {
     copy_action: "Copy", "Копировать";
     paste_action: "Paste", "Вставить";
     select_all: "Select all", "Выделить всё";
-    open_find: "Find in terminal (Ctrl+Shift+F)", "Поиск в терминале (Ctrl+Shift+F)";
+    open_find: "Find in terminal", "Поиск в терминале";
     find_hint: "Find text, match case", "Найти текст с учётом регистра";
     find_next: "Next match (Enter)", "Следующее совпадение (Enter)";
     find_previous: "Previous match (Shift+Enter)", "Предыдущее совпадение (Shift+Enter)";
@@ -279,7 +287,6 @@ labels! {
     checked: "Checked", "Проверен";
     up_to_date: "Rusterm is up to date", "Установлена последняя версия";
     copy_paste: "Ctrl+Shift+C / V   Copy / Paste", "Ctrl+Shift+C / V   Копировать / Вставить";
-    new_tab_shortcut: "Ctrl+Shift+T   New connection", "Ctrl+Shift+T   Новое подключение";
     check_updates: "Check for updates", "Проверить обновления";
     checking_updates: "Checking for updates…", "Проверка обновлений…";
     tomorrow: "Tomorrow", "Завтра";
@@ -328,6 +335,8 @@ labels! {
 messages! {
     read_profiles(error: impl Display): "Could not open the profile database. {error}", "Не удалось открыть базу подключений. {error}";
     save_profile(error: impl Display): "Could not save the profile. {error}", "Не удалось сохранить профиль. {error}";
+    shortcut_used(action: &str): "Already in use by {action}", "Уже назначено для действия «{action}»";
+    shortcut_save(error: impl Display): "Could not save shortcuts. {error}", "Не удалось сохранить сочетания. {error}";
     save_palette(error: impl Display): "Could not save the palette. {error}", "Не удалось сохранить палитру. {error}";
     paste_to(target: &str): "Paste into {target}?", "Вставить в {target}?";
     save_language(error: impl Display): "Could not save the language. {error}", "Не удалось сохранить язык. {error}";

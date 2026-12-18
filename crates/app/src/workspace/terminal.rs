@@ -294,7 +294,7 @@ impl Workspace {
             return;
         }
         let chord = m.control && m.shift;
-        if chord && key.key == "f" {
+        if binding(key, cx) == Some(Binding::Find) {
             self.open_find(w, cx);
         } else if key.key == "escape" && find_open {
             self.close_find(w, cx);
@@ -479,6 +479,7 @@ impl Workspace {
         if tab.files.layout != files::Layout::Files {
             top = top.child(self.pane_controls(tab, cx)).child(
                 icon("terminal-find", IconName::Search, tr::open_find())
+                    .tooltip(format!("{} ({})", tr::open_find(), Binding::Find.hint(cx)))
                     .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
             );
         }
