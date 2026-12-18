@@ -1,6 +1,6 @@
 use super::*;
 use rusterm_terminal::Mouse;
-use rusterm_terminal::{Key, Size as GridSize};
+use rusterm_terminal::{Key, Size as GridSize, Style};
 
 #[cfg(test)]
 mod tests;
@@ -15,54 +15,122 @@ fn rect(window: &mut Window, origin: Point<Pixels>, width: f32, height: f32, col
     ));
 }
 
-fn paint(screen: &Screen, origin: Point<Pixels>, focused: bool, window: &mut Window, cx: &mut App) {
-    let background = screen.colors().background;
-    for run in screen.runs(focused) {
-        let start = origin + point(px(run.col as f32 * CELL), px(run.row as f32 * LINE));
-        let style = run.style;
-        let width = run.width as f32 * CELL;
-        if style.bg != background {
-            rect(window, start, width, LINE, style.bg);
+// GPUI stores decoration runs inline. Bound the number of shaped lines per tab
+// even when each cell in a large viewport has a different color.
+const MAX_LINES: usize = 512 * 1024 / size_of::<ShapedLine>();
+
+#[derive(Default)]
+pub(super) struct FrameCache {
+    rows: Vec<Vec<Span>>,
+    retained: usize,
+    scale: f32,
+}
+
+struct Span {
+    col: usize,
+    width: usize,
+    style: Style,
+    text: Glyphs,
+}
+
+enum Glyphs {
+    Blank,
+    Cached(Box<ShapedLine>),
+    Uncached(SharedString),
+}
+
+fn shape(value: SharedString, style: Style, window: &Window) -> ShapedLine {
+    let mut face = font(if cfg!(windows) {
+        "Consolas"
+    } else {
+        "monospace"
+    });
+    if style.bold {
+        face.weight = FontWeight::BOLD;
+    }
+    if style.italic {
+        face.style = FontStyle::Italic;
+    }
+    let text = TextRun {
+        font: face,
+        len: value.len(),
+        color: rgb(style.fg).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let force = value.is_ascii().then(|| px(CELL));
+    window
+        .text_system()
+        .shape_line(value, px(16.), &[text], force)
+}
+
+impl FrameCache {
+    fn update(&mut self, screen: &mut Screen, focused: bool, window: &Window) {
+        let height = usize::from(screen.size().rows);
+        let reset = self.rows.len() != height || window.scale_factor() != self.scale;
+        if reset {
+            self.scale = window.scale_factor();
+            self.rows.clear();
+            self.rows.resize_with(height, Vec::new);
+            self.retained = 0;
         }
-        if style.underline {
-            rect(
-                window,
-                start + point(px(0.), px(LINE - 2.)),
-                width,
-                1.,
-                style.fg,
-            );
-        }
-        if style.strike {
-            rect(window, start + point(px(0.), px(10.)), width, 1., style.fg);
-        }
-        if run.text.trim().is_empty() {
-            continue;
-        }
-        let mut face = font(if cfg!(windows) {
-            "Consolas"
-        } else {
-            "monospace"
+        screen.update_rows(focused, reset, |index, runs| {
+            let row = &mut self.rows[index];
+            self.retained -= row
+                .iter()
+                .filter(|s| matches!(s.text, Glyphs::Cached(_)))
+                .count();
+            row.clear();
+            row.extend(runs.into_iter().map(|run| {
+                let text = if run.text.trim().is_empty() {
+                    Glyphs::Blank
+                } else if self.retained < MAX_LINES {
+                    self.retained += 1;
+                    Glyphs::Cached(Box::new(shape(run.text.into(), run.style, window)))
+                } else {
+                    Glyphs::Uncached(run.text.into())
+                };
+                Span {
+                    col: run.col,
+                    width: run.width,
+                    style: run.style,
+                    text,
+                }
+            }));
         });
-        if style.bold {
-            face.weight = FontWeight::BOLD;
+    }
+
+    fn paint(&self, background: u32, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        for (index, row) in self.rows.iter().enumerate() {
+            for run in row {
+                let start = origin + point(px(run.col as f32 * CELL), px(index as f32 * LINE));
+                let style = run.style;
+                let width = run.width as f32 * CELL;
+                if style.bg != background {
+                    rect(window, start, width, LINE, style.bg);
+                }
+                if style.underline {
+                    rect(
+                        window,
+                        start + point(px(0.), px(LINE - 2.)),
+                        width,
+                        1.,
+                        style.fg,
+                    );
+                }
+                if style.strike {
+                    rect(window, start + point(px(0.), px(10.)), width, 1., style.fg);
+                }
+
+                let line = match &run.text {
+                    Glyphs::Blank => continue,
+                    Glyphs::Cached(line) => &**line,
+                    Glyphs::Uncached(value) => &shape(value.clone(), style, window),
+                };
+                let _ = line.paint(start, px(LINE), TextAlign::Left, None, window, cx);
+            }
         }
-        if style.italic {
-            face.style = FontStyle::Italic;
-        }
-        let text = TextRun {
-            font: face,
-            len: run.text.len(),
-            color: rgb(style.fg).into(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let force = run.text.is_ascii().then(|| px(CELL));
-        let line = window
-            .text_system()
-            .shape_line(run.text.into(), px(16.), &[text], force);
-        let _ = line.paint(start, px(LINE), TextAlign::Left, None, window, cx);
     }
 }
 
@@ -174,7 +242,9 @@ impl Workspace {
                         tab.session.resize(size);
                         cx.notify();
                     }
-                    paint(&tab.screen, bounds.origin, focused, w, cx);
+                    tab.terminal.update(&mut tab.screen, focused, w);
+                    tab.terminal
+                        .paint(tab.screen.colors().background, bounds.origin, w, cx);
                 });
             },
         )

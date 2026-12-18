@@ -33,6 +33,97 @@ fn workspace(
 }
 
 #[gpui_kit::test]
+fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            for _ in 0..100 {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+                tab.screen.feed(b"background log");
+            }
+        });
+        w.render_frame(cx);
+        assert!(w.find(("tab", 99usize)).visible());
+        assert!(w.find_all(("tab", 51usize)).is_empty());
+        let mounted = (0..100usize)
+            .filter(|i| !w.find_all(("tab", *i)).is_empty())
+            .count();
+        assert!(mounted < 12, "mounted {mounted} tab buttons");
+        let tabs = &view.read(cx).tabs;
+        assert!(tabs[..99].iter().all(|tab| tab.terminal.rows.is_empty()));
+        assert!(tabs[99].terminal.retained > 0);
+        w.press("ctrl-tab", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(0));
+        assert!(w.find(("tab", 0usize)).visible());
+        assert!(w.find_all(("tab", 99usize)).is_empty());
+        w.press("ctrl-shift-tab", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(99));
+        assert!(w.find(("close", 99usize)).visible());
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(580.), px(530.)));
+    cx.simulate_window_scale_factor_change(handle, 1.25);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let close = w.find(("close", 99usize));
+        assert!(close.visible() && close.bounds().right() <= w.find("language").bounds().left());
+        assert_eq!(view.read(cx).tabs[99].terminal.scale, 1.25);
+        view.update(cx, |v, _| {
+            v.tabs[99].state = rusterm_session::SessionState::Disconnecting;
+        });
+        w.click(("close", 99usize), cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(98));
+        assert!(w.find(("tab", 98usize)).visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn colored_output_limits_cached_layouts_without_dropping_text(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = rusterm_session::SessionState::Ready;
+        });
+        w.render_frame(cx);
+        view.update(cx, |v, cx| {
+            let screen = &mut v.current_mut().unwrap().screen;
+            let row = "\x1b[31ma\x1b[32mb".repeat(50);
+            for line in 1..=20 {
+                screen.feed(format!("\x1b[{line};1H{row}").as_bytes());
+            }
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let cache = &view.read(cx).current().unwrap().terminal;
+        assert_eq!(cache.retained, super::MAX_LINES);
+        assert_eq!(
+            cache
+                .rows
+                .iter()
+                .flatten()
+                .filter(|s| !matches!(s.text, super::Glyphs::Blank))
+                .count(),
+            2000
+        );
+        view.update(cx, |v, cx| {
+            v.current_mut().unwrap().screen.feed(b"\x1b[2J\x1b[H");
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).current().unwrap().terminal.retained, 0);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 #[ignore = "measures GPUI test frames with 30 populated terminal tabs"]
 fn measure_terminal_frames(cx: &mut TestAppContext) {
     let (_runtime, view, handle) = workspace(cx);
