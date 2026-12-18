@@ -16,6 +16,8 @@ The mouse Back and Forward buttons act on the pane under the pointer. To return 
 
 ## Manage files and folders
 
+Right-click a file or folder in either pane, or focus the row and press `Shift+F10`. Choose To server or To computer to copy just that item to the opposite folder. A folder copy asks for confirmation. Download to folder lets you choose another local destination. Copy path puts the full path of the item on the clipboard. Rename, Move and Delete open the same forms as File actions.
+
 Use the plus button in either pane to create a folder or an empty file. Open File actions next to a name to rename it, move it to an existing folder on the same side, or delete it. Move takes the full path of a destination folder. Local moves stay on one Windows volume.
 
 Check the pane, folder and name before confirming. Delete is permanent and only removes a single file or an empty folder. Press Esc to cancel. A move, rename or creation stops if the target name is already in use.
