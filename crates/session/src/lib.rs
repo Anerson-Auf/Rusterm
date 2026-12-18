@@ -6,8 +6,8 @@ pub use events::SessionEvents;
 mod input;
 mod local;
 mod state;
-pub use input::InputError;
 use input::InputReader;
+pub use input::{InputError, InputStats};
 use rusterm_terminal::Size;
 pub use state::{DisconnectReason, Failure, SessionError, SessionState};
 use std::{
@@ -48,23 +48,32 @@ pub enum Target {
 
 pub enum FileAction {
     List,
-    CreateDirectory(String),
-    Upload(PathBuf),
+    Refresh,
+    Change(rusterm_sftp_engine::Change),
+    Upload(rusterm_sftp_engine::UploadSource),
     Download(String, PathBuf),
+    CopyFolder(rusterm_sftp_engine::FolderCopy),
 }
 
 pub struct Job {
     pub directory: String,
     pub action: FileAction,
     pub cancel: CancellationToken,
+    pub pause: Option<Pause>,
+    pub conflict: rusterm_sftp_engine::Conflict,
 }
+
+pub use rusterm_transfer::{Pause, Progress};
 
 pub enum Event {
     Verify(String, oneshot::Sender<()>),
     State(SessionState),
     Output(Bytes),
+    FilePage(Listing),
     Files(Listing),
-    Progress(u64, u64),
+    Progress(Progress),
+    TransferCancelled,
+    TransferOutcome(rusterm_sftp_engine::CopyOutcome),
     FileError(String),
 }
 
@@ -119,6 +128,7 @@ impl SessionManager {
         let id = SessionId(NEXT.fetch_add(1, Ordering::Relaxed));
         let stop = self.shutdown.child_token();
         let (input, rx) = input::channel(stop.clone(), size);
+        let queue = input.queue.clone();
         let (files, jobs) = bounded(1);
         let (tx, finish, events) = SessionEvents::channel();
         let cancel = stop.clone();
@@ -141,6 +151,7 @@ impl SessionManager {
                 ).await,
             };
             cancel.cancel();
+            queue.close();
             let state=if saturated.load(Ordering::Acquire) {
                 SessionState::Failed(SessionError{kind:Failure::InputOverflow,detail:"Input limit: 2 MiB".into()})
             }else{
@@ -154,7 +165,18 @@ impl SessionManager {
                 SessionState::Disconnected(reason)=>format!("{reason:?}"),
                 _=>unreachable!(),
             };
-            tracing::info!(target:"rusterm",session=id.0,elapsed_ms=started.elapsed().as_millis() as u64,reason,"session_finished");
+            let stats = queue.stats();
+            tracing::info!(target: "rusterm",
+                session = id.0,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                reason,
+                input_peak_bytes = stats.peak_bytes,
+                input_discarded_bytes = stats.discarded_bytes,
+                input_batches = stats.batches,
+                input_wait_p95_us = stats.wait_p95_us,
+                pending_events = tx.len(),
+                "session_finished"
+            );
             finish(state);
         });
         (
@@ -183,15 +205,19 @@ impl Session {
         let result = self.input.write(data);
         if matches!(result, Err(InputError::Full)) {
             self.overflow.store(true, Ordering::Release);
-            self.stop.cancel();
+            self.disconnect();
         }
         result
     }
     pub fn resize(&self, size: Size) {
         self.input.resize(size);
     }
+    pub fn input_stats(&self) -> InputStats {
+        self.input.queue.stats()
+    }
     pub fn disconnect(&self) {
         self.stop.cancel();
+        self.input.queue.close();
     }
 }
 

@@ -22,6 +22,7 @@ pub enum SessionState {
 
 pub struct SshSession {
     pub(crate) handle: Handle<SshHandler>,
+    host_fingerprint: String,
     state_sender: watch::Sender<SessionState>,
     state: watch::Receiver<SessionState>,
 }
@@ -51,7 +52,7 @@ impl SshSession {
                 ssh_config,
                 (cfg.host, cfg.port),
                 SshHandler {
-                    expected: cfg.fingerprint,
+                    expected: cfg.fingerprint.clone(),
                     rejected: rejected.clone(),
                     state_sender: sender.clone(),
                 },
@@ -90,9 +91,14 @@ impl SshSession {
         }
         Ok(Self {
             handle,
+            host_fingerprint: cfg.fingerprint.ok_or(SshError::Disconnected)?,
             state_sender: sender,
             state: receiver,
         })
+    }
+
+    pub fn host_fingerprint(&self) -> &str {
+        &self.host_fingerprint
     }
 
     pub async fn wait_disconnected(&self) -> Result<(), SshError> {

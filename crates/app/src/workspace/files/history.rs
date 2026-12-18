@@ -52,13 +52,49 @@ pub(super) struct History<T> {
 }
 
 impl<T: Eq + Clone> History<T> {
-    pub fn target(&self, direction: Navigation) -> Option<&T> {
+    fn visit(&self, direction: Navigation) -> Option<&Visit<T>> {
         match direction {
             Navigation::Back => self.back.back(),
             Navigation::Forward => self.forward.last(),
             Navigation::Open => None,
         }
-        .map(|visit| &visit.path)
+    }
+
+    pub fn target(&self, direction: Navigation) -> Option<&T> {
+        self.visit(direction).map(|visit| &visit.path)
+    }
+
+    pub fn preview_scroll(
+        &self,
+        path: &T,
+        direction: Navigation,
+        entries: &[Entry],
+    ) -> UniformListScrollHandle {
+        let visit = self.visit(direction);
+        let scroll = UniformListScrollHandle::default();
+        if let Some(anchor) = visit
+            .filter(|v| &v.path == path)
+            .and_then(|v| v.anchor.as_ref())
+        {
+            scroll
+                .0
+                .borrow()
+                .base_handle
+                .set_offset(point(px(0.), px(-anchor.offset(entries))));
+        }
+        scroll
+    }
+
+    pub fn adopt_preview(&self, scroll: &UniformListScrollHandle, old: &[Entry], new: &[Entry]) {
+        let offset = -f32::from(scroll.0.borrow().base_handle.offset().y);
+        let top = Anchor::capture(old, offset)
+            .filter(|_| !new.is_empty())
+            .map_or(0., |anchor| anchor.offset(new));
+        self.scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(point(px(0.), px(-top)));
     }
 
     // Only the successful listing knows which directory the server actually opened.
@@ -137,6 +173,8 @@ mod tests {
             names
                 .iter()
                 .map(|name| Entry {
+                    hidden: false,
+                    stamp: None,
                     name: name.to_string(),
                     directory: false,
                     size: 0,

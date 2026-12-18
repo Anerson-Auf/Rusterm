@@ -6,6 +6,7 @@ members = [
     "crates/app",
     "crates/i18n",
     "crates/terminal-core",
+    "crates/transfer-engine",
     "crates/session",
 ]
 
@@ -17,6 +18,7 @@ license = "MIT"
 [workspace.dependencies]
 rusterm-i18n = { path = "crates/i18n" }
 rusterm-terminal = { path = "crates/terminal-core" }
+rusterm-transfer = { path = "crates/transfer-engine" }
 rusterm-session = { path = "crates/session" }
 rusterm-ssh-engine = { path = "crates/ssh-engine" }
 rusterm-sftp-engine = { path = "crates/sftp-engine" }

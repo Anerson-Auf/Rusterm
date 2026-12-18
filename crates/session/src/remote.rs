@@ -1,9 +1,12 @@
 use super::*;
 use anyhow::{Context, Result};
 use rusterm_i18n as tr;
-use rusterm_sftp_engine::Files;
+use rusterm_sftp_engine::{DirectoryReader, Files, Listing};
 use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshError, SshSession};
-use std::time::Duration;
+use rusterm_transfer::{Meter, Permit, TransferManager};
+use std::{sync::LazyLock, time::Duration};
+
+static TRANSFERS: LazyLock<TransferManager> = LazyLock::new(TransferManager::default);
 
 pub(super) struct Login {
     profile: Profile,
@@ -167,6 +170,49 @@ pub(super) async fn run(
     Ok(reason)
 }
 
+struct Monitor<'a> {
+    permit: Option<Permit<'static>>,
+    meter: Meter,
+    key: &'a str,
+    tx: &'a Sender<Event>,
+    cancel: &'a CancellationToken,
+    pause: Option<&'a Pause>,
+}
+
+impl rusterm_sftp_engine::Monitor for Monitor<'_> {
+    fn report(&mut self, done: u64, total: u64) {
+        let _ = self
+            .tx
+            .try_send(Event::Progress(self.meter.update(done, total)));
+    }
+
+    fn pause_requested(&self) -> bool {
+        self.pause.is_some_and(Pause::requested)
+    }
+
+    async fn wait(&mut self, done: u64, total: u64) -> Result<()> {
+        let Some(pause) = self.pause else {
+            return Ok(());
+        };
+        self.permit = None;
+        self.tx
+            .send(Event::Progress(Progress::Paused { done, total }))
+            .await
+            .map_err(|_| anyhow::anyhow!(tr::tab_closed()))?;
+        pause.until_resumed().await;
+        self.permit = Some(
+            TRANSFERS
+                .acquire(self.key, self.cancel, || {
+                    let _ = self.tx.try_send(Event::Progress(Progress::Waiting));
+                })
+                .await
+                .context(tr::transfer_cancelled())?,
+        );
+        self.meter = Meter::default();
+        Ok(())
+    }
+}
+
 async fn file_worker(
     session: &SshSession,
     jobs: Receiver<Job>,
@@ -174,36 +220,123 @@ async fn file_worker(
     stop: &CancellationToken,
 ) {
     let mut files = None;
+    let mut reader = None;
     loop {
         let job = tokio::select! {
             biased;
             _ = stop.cancelled()=>return,
             result=jobs.recv()=>match result {Ok(job)=>job,Err(_)=>return},
         };
+        let transferring = matches!(
+            job.action,
+            FileAction::Upload(_) | FileAction::Download(..) | FileAction::CopyFolder(_)
+        );
+        let permit = if transferring {
+            let slot = tokio::select! {
+                biased;
+                _=stop.cancelled()=>return,
+                slot=TRANSFERS.acquire(session.host_fingerprint(), &job.cancel, ||{
+                    let _=tx.try_send(Event::Progress(Progress::Waiting));
+                })=>slot
+            };
+            let Some(slot) = slot else {
+                if tx.send(Event::TransferCancelled).await.is_err() {
+                    return;
+                }
+                continue;
+            };
+            Some(slot)
+        } else {
+            None
+        };
         let started = Instant::now();
         let result = {
             let request = async {
+                // Use a single SFTP channel. Keep the low-level reader across folder hops
+                // and the pipelined file client across a batch of transfers.
+                if matches!(job.action, FileAction::List | FileAction::Refresh) {
+                    files = None;
+                    if reader.is_none() {
+                        reader = Some(tokio::select! {
+                            biased;
+                            _ = job.cancel.cancelled() => anyhow::bail!(tr::folder_stopped()),
+                            reader = DirectoryReader::connect(session) => reader?,
+                        });
+                    }
+                    let mut preview = matches!(job.action, FileAction::List);
+                    return reader
+                        .as_ref()
+                        .unwrap()
+                        .list(&job.directory, &job.cancel, |path, page| {
+                            if preview {
+                                preview = tx
+                                    .try_send(Event::FilePage(Listing {
+                                        path: path.to_owned(),
+                                        entries: page.to_vec(),
+                                        skipped: 0,
+                                    }))
+                                    .is_ok();
+                            }
+                        })
+                        .await;
+                }
+                reader = None;
+                let plan = if let FileAction::CopyFolder(copy) = &job.action {
+                    files = None;
+                    Some(copy.scan(session, &job.directory, &job.cancel).await?)
+                } else {
+                    None
+                };
                 if files.is_none() {
                     files = Some(Files::connect(session).await?);
                 }
                 let fs = files.as_ref().unwrap();
-                let progress = |n, total| {
-                    let _ = tx.try_send(Event::Progress(n, total));
+                let progress = Monitor {
+                    permit,
+                    meter: Meter::default(),
+                    key: session.host_fingerprint(),
+                    tx,
+                    cancel: &job.cancel,
+                    pause: job.pause.as_ref(),
                 };
                 let path = &job.directory;
-                match job.action {
-                    FileAction::List => {}
+                let outcome = match job.action {
+                    FileAction::List | FileAction::Refresh => unreachable!(),
                     FileAction::Upload(source) => {
-                        fs.upload(path, &source, &job.cancel, progress).await?
-                    }
-                    FileAction::Download(name, dest) => {
-                        fs.download(path, &name, &dest, &job.cancel, progress)
+                        fs.upload(path, &source, &job.cancel, job.conflict, progress)
                             .await?
                     }
-                    FileAction::CreateDirectory(name) => fs.mkdir(path, &name).await?,
-                }
+                    FileAction::Download(name, dest) => {
+                        fs.download(path, &name, &dest, &job.cancel, job.conflict, progress)
+                            .await?
+                    }
+                    FileAction::CopyFolder(_) => {
+                        fs.copy_folder(
+                            plan.context(tr::folder_changed())?,
+                            &job.cancel,
+                            job.conflict,
+                            progress,
+                        )
+                        .await?
+                    }
+                    FileAction::Change(action) => {
+                        fs.change(path, &action, &job.cancel).await?;
+                        if stop.is_cancelled() {
+                            anyhow::bail!(tr::session_closed());
+                        }
+                        return fs
+                            .list(path)
+                            .await
+                            .map_err(|error| anyhow::anyhow!("{} {error}", tr::changed_refresh()));
+                    }
+                };
                 if stop.is_cancelled() {
                     anyhow::bail!(tr::session_closed());
+                }
+                if outcome != rusterm_sftp_engine::CopyOutcome::Copied {
+                    tx.send(Event::TransferOutcome(outcome))
+                        .await
+                        .map_err(|_| anyhow::anyhow!(tr::tab_closed()))?;
                 }
                 fs.list(path).await
             };
@@ -222,7 +355,12 @@ async fn file_worker(
             Ok(list) => Event::Files(list),
             Err(error) => {
                 files = None;
-                Event::FileError(format!("{error:#}"))
+                reader = None;
+                if transferring && job.cancel.is_cancelled() {
+                    Event::TransferCancelled
+                } else {
+                    Event::FileError(format!("{error:#}"))
+                }
             }
         };
         if tx.send(event).await.is_err() {

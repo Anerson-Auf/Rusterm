@@ -6,15 +6,69 @@ The computer pane opens in Downloads or your home directory. Use the folder butt
 
 ## Open a folder by path
 
-Click the path in either pane to select it. Enter a full path such as `D:\Releases` on your computer or `/var/log` on the server. Press Enter to open it or Esc to cancel. The copy button copies the full path, even if the pane is narrow.
+Click a parent name in the path to jump to that folder. Click the current folder to select the full path and see every parent up to the root.
+
+Enter a full path such as `D:\Releases` on your computer or `/var/log` on the server. Press Enter to open it or Esc to cancel. The copy button copies the full path, even if the pane is narrow.
 
 The mouse Back and Forward buttons act on the pane under the pointer. To return to a folder after a jump, use Back. Up opens the parent instead.
 
+## Manage files and folders
+
+Use the plus button in either pane to create a folder or an empty file. Open File actions next to a name to rename it, move it to an existing folder on the same side, or delete it. Move takes the full path of a destination folder. Local moves stay on one Windows volume.
+
+Check the pane, folder and name before confirming. Delete is permanent and only removes a single file or an empty folder. Press Esc to cancel. A move, rename or creation stops if the target name is already in use.
+
+Rusterm checks the source type, file size and available timestamps again before a change. It rejects links and local reparse points. Changes to a file with the same size and timestamp, or a replacement between the check and the operation, may go undetected. Refresh after a disconnect before retrying.
+
+## Copy a folder
+
+Open File actions next to a folder, choose Copy folder and check the destination shown from the other pane. Confirm to start. Rusterm scans the tree first, including hidden files and empty folders. It skips symbolic links, Windows reparse points and special files. After the copy, the result shows the target name and counts of copied files and skipped entries.
+
+The name conflict setting applies to the whole folder. Keep both creates a new folder such as `logs.v1 (1)`. Rusterm never merges trees. Each file uses the same temporary copy and final name checks as a single transfer. Stop and errors leave created folders and completed files in place. Refresh before retrying.
+
+A scan allows up to 100,000 entries including the root and skipped items, 64 levels below the root and 16 MiB of stored names and relative paths. Checks cannot prevent another process changing a path between a check and a file operation.
+
 ## Copy files
 
-Drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. The queue handles one file at a time and stops on an error or cancellation. Files already copied stay at the destination.
+Drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. Each tab copies its queue in order and stops on an error or cancellation. Files already copied stay at the destination.
+
+Open Name conflicts in the SFTP toolbar to choose how this tab handles existing names. Stop ends the queue at the first collision. Skip leaves that name alone and moves to the next file. Keep both tries up to 100 numbered names such as `notes (1).txt` or `.env (1)`. The setting applies to uploads and downloads, including drops from Explorer. New tabs start with Stop.
+
+A name taken while a file is being copied stops the transfer even with Keep both selected. Rusterm never asks to replace the other file.
+
+Across tabs, Rusterm runs up to four transfers at once, with up to two sharing the same verified SSH host key. Aliases for the same key share the limit. A waiting tab can still use its shell. Stop cancels a wait before the transfer opens a file.
+
+During a transfer the progress bar shows the byte count. Speed and remaining time use recent samples from the current file, excluding time spent waiting for a slot. The estimate starts after at least a quarter second of data and excludes the final rename and folder refresh.
+
+Pause stops at a block boundary and frees a slot for another tab. The open file and its temporary copy stay with the SSH session. Resume waits for a slot, checks the source size and modification time and continues from the same offset. A changed or missing timestamp stops the copy. A replacement with the same size and timestamp can go undetected. Stop also works while paused. After a disconnect, restart the transfer.
+
+Uploads go to a temporary file. Rusterm checks the destination name with `LSTAT` before writing and again before renaming. An existing file or link, including a dangling link, counts as a conflict. A server that cannot check the name also stops the upload. The final [SFTP rename](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-6.5) relies on the server rejecting an occupied name. A lost connection can leave a `.rusterm-*.part` file on the server.
 
 Directories open for browsing. Directory trees and symbolic links are excluded from drag and drop.
+
+## Upload from Windows Explorer
+
+Drag files from Explorer onto the server pane or a folder inside it. Check the SSH account, destination folder and list of source paths. Choose To server to start the queue or press Esc to cancel. The computer pane can stay in a different folder.
+
+Drop up to 1,000 files at once. Folders, links, reparse points, UNC paths and duplicate file names in one drop stop the batch before confirmation. Rusterm checks each source again before opening it. A change to the size or last write time since the preview stops that upload.
+
+## Filter and sort files
+
+Open the search button in either pane. Type part of a name to filter that folder. Each pane has its own search. Use Name or Size to change the sort field, the arrow to reverse the order and the eye to hide or show hidden files. Folders stay above files. Rusterm treats names starting with a period and local files with the Windows hidden attribute as hidden.
+
+Changing the filter or order clears the selection in that pane. The original listing keeps its scroll position. Press Esc in the filter or close it to return to the original view. Opening a different folder also closes the filter.
+
+## Large remote folders
+
+New folders show a read-only preview as the server sends names. Scroll while the rest arrives. The complete listing puts folders first and sorts each group by name. Use the stop button beside Reading folder to cancel. A cancelled read keeps the last successful folder and its history.
+
+Interactive browsing stops if entry records and filenames exceed 64 MiB in one listing. Invalid names and symbolic links count toward this limit and stay out of the list.
+
+## Cached folders
+
+Returning to a recently opened remote folder shows the last listing while Rusterm checks the server. Scroll through the preview while it refreshes. Copy, drag and folder actions wait for a fresh listing. A failed refresh returns you to the previous folder without changing Back or Forward.
+
+Each SSH tab keeps up to eight previous listings in memory with an 8 MiB limit on their entry and name buffers. Uploads and changes on the server clear the cache. Nothing is written to disk.
 
 ## Folder history
 

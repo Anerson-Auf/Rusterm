@@ -1,0 +1,153 @@
+use super::local_name;
+use anyhow::{Context as _, Result, ensure};
+use rusterm_i18n as tr;
+use std::{
+    fs,
+    path::{Component, Path, PathBuf},
+    time::SystemTime,
+};
+
+#[cfg(windows)]
+pub fn absolute(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    path.is_absolute()
+        && matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+}
+
+#[cfg(not(windows))]
+pub fn absolute(path: &Path) -> bool {
+    path.is_absolute()
+}
+
+pub(super) fn check_links(m: &fs::Metadata) -> Result<()> {
+    ensure!(!m.is_symlink(), tr::item_changed());
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        ensure!(m.file_attributes() & REPARSE_POINT == 0, tr::item_changed());
+    }
+    Ok(())
+}
+
+pub fn metadata(path: &Path) -> Result<fs::Metadata> {
+    let m = fs::symlink_metadata(path)?;
+    check_links(&m)?;
+    Ok(m)
+}
+
+pub fn folder(path: &Path) -> Result<()> {
+    let raw = path.to_str().context(tr::invalid_local_name())?;
+    ensure!(!raw.chars().any(char::is_control), tr::path_controls());
+    ensure!(absolute(path), tr::local_root());
+    let mut prefix = PathBuf::new();
+    for component in path.components() {
+        prefix.push(component);
+        match component {
+            Component::Prefix(_) | Component::RootDir => continue,
+            Component::Normal(name) => {
+                local_name(name.to_str().context(tr::invalid_local_name())?)?
+            }
+            _ => anyhow::bail!(tr::invalid_local_name()),
+        }
+        ensure!(metadata(&prefix)?.is_dir(), tr::folder_changed());
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+pub struct UploadSource {
+    path: PathBuf,
+    expected: Option<(u64, SystemTime)>,
+}
+
+impl UploadSource {
+    pub fn chosen(path: PathBuf) -> Self {
+        Self {
+            path,
+            expected: None,
+        }
+    }
+
+    pub fn inspect(path: PathBuf) -> Result<Self> {
+        let mut source = Self::chosen(path);
+        let meta = source.inspect_path()?;
+        source.expected = Some((meta.len(), meta.modified()?));
+        Ok(source)
+    }
+
+    pub(super) fn from_scan(path: PathBuf, size: u64, stamp: SystemTime) -> Self {
+        Self {
+            path,
+            expected: Some((size, stamp)),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn name(&self) -> Result<&str> {
+        self.path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .context(tr::invalid_file())
+    }
+
+    fn inspect_path(&self) -> Result<fs::Metadata> {
+        let parent = self.path.parent().context(tr::invalid_file())?;
+        folder(parent)?;
+        local_name(self.name()?)?;
+        let meta = metadata(&self.path)?;
+        ensure!(meta.is_file(), tr::regular_file());
+        Ok(meta)
+    }
+
+    fn open(&self) -> Result<fs::File> {
+        let before = self.inspect_path()?;
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let file = options.open(&self.path)?;
+        let meta = file.metadata()?;
+        check_links(&meta)?;
+        let snapshot = (meta.len(), meta.modified()?);
+        ensure!(
+            meta.is_file()
+                && snapshot == (before.len(), before.modified()?)
+                && self.expected.is_none_or(|s| s == snapshot),
+            tr::item_changed()
+        );
+        Ok(file)
+    }
+
+    pub(super) async fn open_file(&self) -> Result<tokio::fs::File> {
+        let source = self.clone();
+        let file = tokio::task::spawn_blocking(move || source.open()).await??;
+        Ok(tokio::fs::File::from_std(file))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_changed_files_and_non_files_before_upload() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("input");
+        fs::write(&file, b"first")?;
+        let source = UploadSource::inspect(file.clone())?;
+        assert_eq!(source.open()?.metadata()?.len(), 5);
+        fs::write(&file, b"changed")?;
+        assert!(source.open().is_err());
+        assert!(UploadSource::inspect(dir.path().into()).is_err());
+        assert!(UploadSource::inspect(dir.path().join("..").join("input")).is_err());
+        assert!(UploadSource::inspect(PathBuf::from("input")).is_err());
+        Ok(())
+    }
+}

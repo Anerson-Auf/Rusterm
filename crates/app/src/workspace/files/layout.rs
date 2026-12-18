@@ -30,7 +30,11 @@ impl Workspace {
             return;
         };
         tab.files.layout = layout;
-        tab.files.create = false;
+        tab.files.draft = None;
+        tab.files.drop_review = None;
+        if tab.files.checking_drop.take().is_some() {
+            tab.files.status = None;
+        }
         tab.files.location = None;
         if layout != Layout::Terminal {
             if tab.files.list.is_none() {
@@ -105,16 +109,30 @@ impl Workspace {
             .min_w_0()
             .flex_1()
             .bg(rgb(colors(cx).palette.panel))
-            .when(paired, |d| d.child(self.transfer_buttons(files, cx)));
+            .child(self.transfer_buttons(files, paired, cx))
+            .when(files.choosing_conflict && !files.busy(), |d| {
+                d.child(self.conflict_buttons(files, cx))
+            });
         let mut panes = row().flex_1().items_stretch().min_h_0().gap_0();
-        if paired {
-            panes = panes.child(self.local_panel(tab, cx));
+        let width = if paired { space / 2. } else { space };
+        if let Some(review) = &files.drop_review {
+            panes = panes.child(self.drop_panel(tab, review, cx));
+        } else if let Some(draft) = &files.draft {
+            panes = panes.child(self.change_panel(files, draft, cx));
+        } else {
+            if paired {
+                panes = panes.child(self.local_panel(tab, width, cx));
+            }
+            panes = panes.child(self.file_panel(tab, width, cx));
         }
-        panes = panes.child(self.file_panel(tab, cx));
         group = group.child(panes);
         if files.pending.is_some() {
             let name = files.queue.current.as_deref().unwrap_or(if files.transfer {
                 tr::transfer()
+            } else if !files.reading {
+                tr::changing_item()
+            } else if files.preview.as_ref().is_some_and(|p| p.cached) {
+                tr::cached_folder()
             } else {
                 tr::reading_folder()
             });
@@ -131,8 +149,47 @@ impl Workspace {
                     .px_2()
                     .py_1()
                     .child(muted(cx).min_w_0().flex_1().truncate().child(label))
-                    .when_some(files.progress, |d, (n, total)| {
-                        d.child(muted(cx).child(format!("{} / {}", pretty(n), pretty(total))))
+                    .when_some(files.progress, |d, progress| {
+                        let label = match progress {
+                            Progress::Waiting => tr::waiting_for_slot().to_owned(),
+                            Progress::Paused { done, total } => {
+                                tr::paused_at(pretty(done), pretty(total))
+                            }
+                            Progress::Running { done, total, .. } => {
+                                format!("{} / {}", pretty(done), pretty(total))
+                            }
+                        };
+                        d.child(muted(cx).min_w_0().truncate().child(label))
+                    })
+                    .when(files.reading, |d| {
+                        d.child(
+                            icon("stop-reading-folder", IconName::Close, tr::stop_folder())
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    if let Some(tab) = this.current() {
+                                        tab.files.cancel();
+                                    }
+                                })),
+                        )
+                    })
+                    .when_some(files.pause.as_ref().filter(|_| {
+                        matches!(files.progress,
+                            Some(Progress::Running { done, total, .. } | Progress::Paused { done, total })
+                                if done < total
+                        ) && files.pending.as_ref().is_some_and(|token| !token.is_cancelled())
+                    }), |d, pause| {
+                        let pause = pause.clone();
+                        let requested = pause.requested();
+                        let (symbol, hint) = if requested {
+                            (IconName::Play, tr::resume_transfer())
+                        } else {
+                            (IconName::Pause, tr::pause_transfer())
+                        };
+                        d.child(icon("pause-transfer", symbol, hint).on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                pause.set(!requested);
+                                cx.notify();
+                            }),
+                        ))
                     })
                     .when(files.transfer, |d| {
                         d.child(icon("stop", IconName::Close, tr::stop_queue()).on_click(
@@ -144,7 +201,33 @@ impl Workspace {
                         ))
                     }),
             );
-            if let Some((n, total)) = files.progress {
+            if let Some(
+                progress @ (Progress::Running { done: n, total, .. }
+                | Progress::Paused { done: n, total }),
+            ) = files.progress
+            {
+                if let Progress::Running {
+                    bytes_per_second: Some(rate),
+                    ..
+                } = progress
+                    && n < total
+                {
+                    let speed = tr::transfer_rate(pretty(rate));
+                    group = group.child(
+                        row()
+                            .px_2()
+                            .pb_1()
+                            .justify_between()
+                            .child(muted(cx).child(speed))
+                            .when_some(progress.eta(), |d, eta| {
+                                let s = eta.as_secs();
+                                let time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+                                d.child(muted(cx).child(tr::time_remaining(time)))
+                            })
+                            .id("transfer-speed")
+                            .test_support(),
+                    );
+                }
                 group = group.child(
                     div()
                         .h(px(3.))

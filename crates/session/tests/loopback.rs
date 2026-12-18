@@ -12,8 +12,15 @@ use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshErr
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 
+#[path = "loopback/folders.rs"]
+mod folders;
+use std::sync::Mutex;
+
 #[derive(Default)]
-struct Server(HashMap<ChannelId, Channel<Msg>>);
+struct Server(
+    HashMap<ChannelId, Option<Channel<Msg>>>,
+    Arc<Mutex<folders::Disk>>,
+);
 
 impl server::Handler for Server {
     type Error = russh::Error;
@@ -35,7 +42,7 @@ impl server::Handler for Server {
         reply: server::ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
-        self.0.insert(channel.id(), channel);
+        self.0.insert(channel.id(), Some(channel));
         reply.accept().await;
         Ok(())
     }
@@ -59,6 +66,9 @@ impl server::Handler for Server {
         id: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        // Echo uses Handler::data. Keeping the duplicate reader would stall
+        // russh once its bounded channel fills.
+        self.0.insert(id, None);
         session.channel_success(id)
     }
     async fn window_change_request(
@@ -81,8 +91,11 @@ impl server::Handler for Server {
         assert_eq!(name, "sftp");
         session.channel_success(id)?;
         russh_sftp::server::run(
-            self.0.remove(&id).unwrap().into_stream(),
-            Directory::default(),
+            self.0.remove(&id).flatten().unwrap().into_stream(),
+            Directory {
+                disk: self.1.clone(),
+                listed: false,
+            },
         )
         .await;
         Ok(())
@@ -107,7 +120,7 @@ impl server::Handler for Server {
         if bytes == b"drop" {
             return session.disconnect(Disconnect::ByApplication, "test", "en");
         }
-        if self.0.contains_key(&id) {
+        if let Some(None) = self.0.get(&id) {
             session.data(id, bytes.to_vec())?;
         }
         Ok(())
@@ -117,15 +130,15 @@ impl server::Handler for Server {
 #[derive(Default)]
 struct Directory {
     listed: bool,
-    files: HashMap<Vec<u8>, Vec<u8>>,
+    disk: Arc<Mutex<folders::Disk>>,
 }
 
 impl Directory {
     fn attrs(&self, id: u32, name: &[u8]) -> Result<Attrs, StatusCode> {
-        let file = self.files.get(name).ok_or(StatusCode::NoSuchFile)?;
-        let mut attrs = FileAttributes::empty();
-        attrs.size = Some(file.len() as u64);
-        Ok(Attrs { id, attrs })
+        Ok(Attrs {
+            id,
+            attrs: self.disk.lock().unwrap().attrs(name)?,
+        })
     }
 }
 fn ok(id: u32) -> Status {
@@ -142,30 +155,52 @@ impl russh_sftp::server::Handler for Directory {
     fn unimplemented(&self) -> StatusCode {
         StatusCode::OpUnsupported
     }
-    async fn realpath(&mut self, id: u32, _: SftpString) -> Result<Name, StatusCode> {
+    async fn realpath(&mut self, id: u32, path: SftpString) -> Result<Name, StatusCode> {
         Ok(Name {
             id,
-            files: vec![File::dummy("/")],
+            files: vec![File::dummy(if path == "." { "/".into() } else { path })],
         })
     }
-    async fn opendir(&mut self, id: u32, _: SftpString) -> Result<Handle, StatusCode> {
+    async fn opendir(&mut self, id: u32, path: SftpString) -> Result<Handle, StatusCode> {
         self.listed = false;
         Ok(Handle {
             id,
-            handle: "dir".into(),
+            handle: path.into_bytes().into(),
         })
     }
-    async fn readdir(&mut self, id: u32, _: SftpHandle) -> Result<Name, StatusCode> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
         if self.listed {
             return Err(StatusCode::Eof);
         }
         self.listed = true;
+        if handle.as_bytes() != b"/" {
+            return self.disk.lock().unwrap().listing(id, handle.as_bytes());
+        }
         Ok(Name {
             id,
             files: vec![File::dummy("home"), File::dummy("../escape")],
         })
     }
     async fn close(&mut self, id: u32, _: SftpHandle) -> Result<Status, StatusCode> {
+        Ok(ok(id))
+    }
+    async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
+        if path == "/" {
+            let mut attrs = FileAttributes::empty();
+            attrs.set_dir(true);
+            return Ok(Attrs { id, attrs });
+        }
+        self.attrs(id, path.as_bytes())
+    }
+    async fn mkdir(
+        &mut self,
+        id: u32,
+        path: SftpString,
+        _: FileAttributes,
+    ) -> Result<Status, StatusCode> {
+        if !self.disk.lock().unwrap().dirs.insert(path.into_bytes()) {
+            return Err(StatusCode::Failure);
+        }
         Ok(ok(id))
     }
     async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
@@ -184,7 +219,11 @@ impl russh_sftp::server::Handler for Directory {
         if flags.contains(OpenFlags::CREATE) {
             assert!(flags.contains(OpenFlags::EXCLUDE));
             assert!(path.to_str().unwrap().ends_with(".part"));
-            self.files.insert(path.as_bytes().to_vec(), Vec::new());
+            self.disk
+                .lock()
+                .unwrap()
+                .files
+                .insert(path.as_bytes().to_vec(), Vec::new());
         }
         Ok(Handle {
             id,
@@ -198,7 +237,8 @@ impl russh_sftp::server::Handler for Directory {
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, StatusCode> {
-        let file = self
+        let mut disk = self.disk.lock().unwrap();
+        let file = disk
             .files
             .get_mut(handle.as_bytes())
             .ok_or(StatusCode::NoSuchFile)?;
@@ -213,7 +253,8 @@ impl russh_sftp::server::Handler for Directory {
         offset: u64,
         len: u32,
     ) -> Result<Data, StatusCode> {
-        let file = self
+        let disk = self.disk.lock().unwrap();
+        let file = disk
             .files
             .get(handle.as_bytes())
             .ok_or(StatusCode::NoSuchFile)?;
@@ -232,15 +273,19 @@ impl russh_sftp::server::Handler for Directory {
         old: SftpString,
         new: SftpString,
     ) -> Result<Status, StatusCode> {
-        let file = self
+        let mut disk = self.disk.lock().unwrap();
+        let file = disk
             .files
             .remove(old.as_bytes())
             .ok_or(StatusCode::NoSuchFile)?;
-        assert!(self.files.insert(new.into_bytes(), file).is_none());
+        assert!(disk.files.insert(new.into_bytes(), file).is_none());
         Ok(ok(id))
     }
     async fn remove(&mut self, id: u32, path: SftpString) -> Result<Status, StatusCode> {
-        self.files
+        self.disk
+            .lock()
+            .unwrap()
+            .files
             .remove(path.as_bytes())
             .ok_or(StatusCode::NoSuchFile)?;
         Ok(ok(id))
@@ -595,27 +640,122 @@ async fn exercise_transfers(files: &Files) -> anyhow::Result<()> {
     let data: Vec<u8> = (0..180000).map(|i| (i % 251) as u8).collect();
     std::fs::write(&path, &data)?;
     let cancel = CancellationToken::new();
-    files.upload("/", &path, &cancel, |_, _| {}).await?;
-    assert!(files.upload("/", &path, &cancel, |_, _| {}).await.is_err());
+    let path = rusterm_sftp_engine::UploadSource::inspect(path)?;
+    files
+        .upload("/", &path, &cancel, Default::default(), |_, _| {})
+        .await?;
+    assert!(
+        files
+            .upload("/", &path, &cancel, Default::default(), |_, _| {})
+            .await
+            .is_err()
+    );
     let cancelled = CancellationToken::new();
     cancelled.cancel();
     assert!(
         files
-            .download("/", filename, destination.path(), &cancelled, |_, _| {})
+            .download(
+                "/",
+                filename,
+                destination.path(),
+                &cancelled,
+                Default::default(),
+                |_, _| {}
+            )
             .await
             .is_err()
     );
     assert_eq!(std::fs::read_dir(destination.path())?.count(), 0);
     files
-        .download("/", filename, destination.path(), &cancel, |_, _| {})
+        .download(
+            "/",
+            filename,
+            destination.path(),
+            &cancel,
+            Default::default(),
+            |_, _| {},
+        )
         .await?;
     assert_eq!(std::fs::read(&output)?, data);
     assert!(
         files
-            .download("/", filename, destination.path(), &cancel, |_, _| {})
+            .download(
+                "/",
+                filename,
+                destination.path(),
+                &cancel,
+                Default::default(),
+                |_, _| {}
+            )
             .await
             .is_err()
     );
+    use rusterm_sftp_engine::{Conflict, CopyOutcome};
+    let other = source.path().join("another");
+    std::fs::create_dir(&other)?;
+    let alternate = other.join(filename);
+    std::fs::write(&alternate, b"second version")?;
+    let new = rusterm_sftp_engine::UploadSource::inspect(alternate)?;
+    assert_eq!(
+        files
+            .upload("/", &new, &cancel, Conflict::Skip, |_, _| {})
+            .await?,
+        CopyOutcome::Skipped
+    );
+    for index in 1..=2 {
+        let expected = format!("payload ({index}).bin");
+        assert_eq!(
+            files
+                .upload("/", &new, &cancel, Conflict::KeepBoth, |_, _| {})
+                .await?,
+            CopyOutcome::Renamed(expected.clone())
+        );
+        files
+            .download(
+                "/",
+                &expected,
+                destination.path(),
+                &cancel,
+                Conflict::Stop,
+                |_, _| {},
+            )
+            .await?;
+        assert_eq!(
+            std::fs::read(destination.path().join(&expected))?,
+            b"second version"
+        );
+    }
+    assert_eq!(
+        files
+            .download(
+                "/",
+                filename,
+                destination.path(),
+                &cancel,
+                Conflict::Skip,
+                |_, _| {}
+            )
+            .await?,
+        CopyOutcome::Skipped
+    );
+    assert_eq!(
+        files
+            .download(
+                "/",
+                filename,
+                destination.path(),
+                &cancel,
+                Conflict::KeepBoth,
+                |_, _| {}
+            )
+            .await?,
+        CopyOutcome::Renamed("payload (3).bin".into())
+    );
+    assert_eq!(
+        std::fs::read(destination.path().join("payload (3).bin"))?,
+        data
+    );
+    assert_eq!(std::fs::read(&output)?, data);
     Ok(())
 }
 
@@ -658,6 +798,8 @@ async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
     tab.write(b"test".to_vec()).unwrap();
     tab.files
         .send(Job {
+            conflict: Default::default(),
+            pause: None,
             directory: ".".into(),
             action: FileAction::List,
             cancel: CancellationToken::new(),
@@ -666,14 +808,19 @@ async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
         .unwrap();
     let mut echoed = false;
     let mut listed = false;
-    for _ in 0..2 {
+    let mut preview = false;
+    for _ in 0..3 {
         match events.recv().await? {
             Event::Output(data) => echoed = data.as_ref() == b"test",
-            Event::Files(list) => listed = list.entries.len() == 1,
+            Event::FilePage(page) => {
+                assert!(!listed);
+                preview = page.entries.len() == 1 && page.entries[0].name == "home";
+            }
+            Event::Files(list) => listed = list.entries.len() == 1 && list.skipped == 1,
             _ => anyhow::bail!("Unexpected event"),
         }
     }
-    assert!(listed && echoed);
+    assert!(preview && listed && echoed);
     drop(tab);
     assert!(matches!(
         events.recv().await?,
@@ -711,12 +858,21 @@ async fn exercise_cancel(port: u16) -> anyhow::Result<()> {
     let Event::Verify(_, answer) = events.recv().await? else {
         anyhow::bail!("missing trust prompt")
     };
+    waiting.write(vec![1; 2 * 1024 * 1024]).unwrap();
+    let pending = waiting.input_stats().pending_bytes;
+    assert_eq!(pending, 2 * 1024 * 1024);
     waiting.disconnect();
+    let stats = waiting.input_stats();
+    assert_eq!(stats.pending_bytes, 0);
+    assert_eq!(stats.discarded_bytes, pending);
+    assert_eq!(stats.batches, 0);
+    assert_eq!(stats.wait_p95_us, None);
     assert!(matches!(
         events.recv().await?,
         Event::State(SessionState::Disconnected(DisconnectReason::User))
     ));
     assert!(answer.send(()).is_err());
+    assert_eq!(waiting.input_stats(), stats);
     manager.shutdown().await;
     assert_eq!(manager.active(), 0);
     Ok(())
@@ -724,10 +880,16 @@ async fn exercise_cancel(port: u16) -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn reconnect_keeps_thirty_sessions_isolated() -> anyhow::Result<()> {
-    timeout(Duration::from_secs(45), exercise_reconnect()).await?
+    timeout(Duration::from_secs(45), exercise_reconnect(0)).await?
 }
 
-async fn exercise_reconnect() -> anyhow::Result<()> {
+#[tokio::test]
+#[ignore = "measures 256 input batches on each of 30 SSH sessions"]
+async fn measure_input_wait_under_load() -> anyhow::Result<()> {
+    timeout(Duration::from_secs(120), exercise_reconnect(256)).await?
+}
+
+async fn exercise_reconnect(extra_batches: usize) -> anyhow::Result<()> {
     use rusterm_session::{
         DisconnectReason, Event, InputError, SessionManager, SessionState, Target,
     };
@@ -777,6 +939,9 @@ async fn exercise_reconnect() -> anyhow::Result<()> {
             assert_eq!(bytes.as_ref(), [round * COUNT as u8 + i as u8], "tab {i}");
         }
         if round == 0 {
+            if extra_batches > 0 {
+                measure_input(&tabs, extra_batches).await?;
+            }
             let (lost, events) = &tabs[LOST];
             lost.write(b"drop".to_vec()).unwrap();
             assert!(matches!(
@@ -796,6 +961,39 @@ async fn exercise_reconnect() -> anyhow::Result<()> {
     for (_, _, server) in servers {
         server.abort();
     }
+    Ok(())
+}
+
+async fn measure_input(
+    tabs: &[(rusterm_session::Session, rusterm_session::SessionEvents)],
+    batches: usize,
+) -> anyhow::Result<()> {
+    for round in 0..batches {
+        let marker = |i: usize| [(round + i) as u8];
+        for (i, (tab, _)) in tabs.iter().enumerate() {
+            tab.write(marker(i).to_vec()).unwrap();
+        }
+        for (i, (_, events)) in tabs.iter().enumerate() {
+            let rusterm_session::Event::Output(bytes) = events.recv().await? else {
+                anyhow::bail!("missing echo on tab {i} in round {round}");
+            };
+            assert_eq!(bytes.as_ref(), marker(i), "tab {i} in round {round}");
+        }
+    }
+    let mut waits = Vec::new();
+    for (tab, _) in tabs {
+        let stats = tab.input_stats();
+        assert_eq!(stats.batches, batches as u64 + 1);
+        assert_eq!(stats.pending_bytes, 0);
+        assert_eq!(stats.discarded_bytes, 0);
+        waits.push(stats.wait_p95_us.unwrap());
+    }
+    waits.sort_unstable();
+    eprintln!(
+        "Input wait p95 per session in us, min {}, max {}",
+        waits[0],
+        waits.last().unwrap()
+    );
     Ok(())
 }
 

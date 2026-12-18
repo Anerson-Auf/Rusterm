@@ -365,12 +365,21 @@ impl Workspace {
                             );
                             return true;
                         }
-                        Event::Files(list) => reload_local |= tab.finish_file(list),
+                        Event::FilePage(page) => tab.files.page(page),
+                        Event::Files(list) => {
+                            reload_local |= tab.finish_file(list);
+                            tab.refresh_remote_filter(cx);
+                        }
+                        Event::TransferCancelled => {
+                            reload_local |= tab.files.was_downloading();
+                            tab.files.cancelled();
+                        }
+                        Event::TransferOutcome(outcome) => tab.files.record_outcome(outcome),
                         Event::FileError(error) => {
                             reload_local |= tab.files.was_downloading();
                             tab.files.failed(error);
                         }
-                        Event::Progress(n, total) => tab.files.progress = Some((n, total)),
+                        Event::Progress(progress) => tab.files.progress = Some(progress),
                     }
 
                     if reload_local {
@@ -549,6 +558,11 @@ impl Workspace {
             cx.notify();
         } else if k.key == "escape" && self.paste.is_some() {
             self.finish_paste(false, w, cx);
+        } else if k.key == "escape" && (self.finish_drop(false, w, cx) || self.cancel_change(w, cx))
+        {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
         } else if action == Some(Binding::New) {
             self.switch(None, w, cx);
         } else if action == Some(Binding::Close)
