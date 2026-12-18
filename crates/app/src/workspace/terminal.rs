@@ -190,12 +190,7 @@ impl Workspace {
             }
         } else if (chord && key.key == "v") || (m.shift && key.key == "insert") {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                if text.len() > 1024 * 1024 {
-                    tab.error = Some(tr::paste_limit().into());
-                } else {
-                    tab.screen.bottom();
-                    tab.send(tab.screen.paste(&text));
-                }
+                self.paste_text(text, w, cx);
             }
         } else if m.shift && matches!(key.key.as_str(), "pageup" | "pagedown") {
             let delta = if key.key == "pageup" { 1 } else { -1 };
