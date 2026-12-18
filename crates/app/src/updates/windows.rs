@@ -1,4 +1,6 @@
-use super::{ApplyUpdate, CURRENT, LIMIT, Version, newer, verify};
+use super::{ApplyUpdate, CURRENT, LIMIT, SIGNING_POLICY, Version, newer, verify};
+#[cfg(test)]
+mod rollback;
 use rusterm_i18n as tr;
 use std::{
     env, fs,
@@ -218,12 +220,12 @@ fn swap_and_confirm(
     result
 }
 
-fn apply(install: &Path, dir: &Path, version: &Version, id: Uuid) -> io::Result<()> {
+fn apply(install: &Path, dir: &Path, version: &Version, id: Uuid, policy: &str) -> io::Result<()> {
     let app = install.join(APP);
     let key = read_limited(locked(&install.join("update-key.der"))?, 4096)?;
     let sig = read_limited(locked(&dir.join(SIGNATURE))?, 1024)?;
     let data = read_limited(locked(&dir.join(PAYLOAD))?, LIMIT)?;
-    verify(version, &key, &data, &sig).map_err(io::Error::other)?;
+    verify(policy, version, &key, &data, &sig).map_err(io::Error::other)?;
     let expected = file_hash(&data[..])?;
     drop(data);
     swap_and_confirm(&app, dir, || {
@@ -257,7 +259,7 @@ pub fn run_update_helper() -> io::Result<()> {
         return Err(invalid());
     }
     wait_for_exit(pid)?;
-    if let Err(error) = apply(install, &dir, &version, id) {
+    if let Err(error) = apply(install, &dir, &version, id, SIGNING_POLICY) {
         if dir.join(BACKUP).try_exists()? {
             return Err(error);
         }

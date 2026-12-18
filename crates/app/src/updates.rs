@@ -28,6 +28,7 @@ const LATEST: &str = "https://api.github.com/repos/Anerson-Auf/Rusterm/releases/
 const DOWNLOAD: &str = "https://github.com/Anerson-Auf/Rusterm/releases/download";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const LIMIT: usize = 256 * 1024 * 1024;
+const SIGNING_POLICY: &str = include_str!("updates/update-key.hex");
 
 pub fn directory() -> Result<PathBuf, String> {
     std::env::current_exe()
@@ -164,9 +165,8 @@ pub async fn check(manual: bool) -> Result<Option<String>, String> {
     }
     Ok(Some(v.to_string()))
 }
-fn verify(v: &Version, key: &[u8], data: &[u8], sig: &[u8]) -> Result<(), String> {
-    let key =
-        key::select(include_str!("updates/update-key.hex"), key).ok_or_else(tr::signature_error)?;
+fn verify(policy: &str, v: &Version, key: &[u8], data: &[u8], sig: &[u8]) -> Result<(), String> {
+    let key = key::select(policy, key).ok_or_else(tr::signature_error)?;
     verify_with(v, &key, data, sig)
 }
 
@@ -207,7 +207,7 @@ pub async fn prepare(
         .send(UpdateProgress::Verifying)
         .map_err(|_| tr::update_cancelled())?;
     tokio::task::spawn_blocking(move || {
-        verify(&v, &key, &data, &sig)?;
+        verify(SIGNING_POLICY, &v, &key, &data, &sig)?;
         #[cfg(windows)]
         return windows::stage(dir, v, &data, &sig).map_err(|e| tr::prepare_update(e));
         #[cfg(not(windows))]
@@ -229,6 +229,15 @@ mod tests {
     }
     #[test]
     fn refuses_unsigned_executable() {
-        assert!(verify(&Version::new(1, 2, 3), b"bad key", b"exe", &[]).is_err());
+        assert!(
+            verify(
+                SIGNING_POLICY,
+                &Version::new(1, 2, 3),
+                b"bad key",
+                b"exe",
+                &[]
+            )
+            .is_err()
+        );
     }
 }

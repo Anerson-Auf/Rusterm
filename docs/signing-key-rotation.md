@@ -25,3 +25,5 @@ A binary with an embedded key accepts only that key, even if the original `updat
 Rusterm checks the latest release directly. A machine that skipped the transition cannot authenticate a later update with its old key. Install the verified transition release first or use an independently verified current installer.
 
 Run `cargo test --locked -p app --bin app updates:: -- --include-ignored --test-threads=1` on Windows with PowerShell 7.4 or newer to exercise both sides of the transition using disposable keys.
+
+The same command builds a windowless test program with `rustc` in a temporary installation. The updater must reject a modified executable, a damaged signature, an unexpected signing key and a mismatched release number before launch. The signed program records the update ID and exits before signalling readiness. The test checks the ID, the original executable bytes and removal of the temporary backup.
