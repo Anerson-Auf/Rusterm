@@ -60,7 +60,7 @@ impl Library {
     pub fn showing_form(&self, w: &Window) -> bool {
         self.review.is_none()
             && self.editor.is_none()
-            && (!self.compact || w.viewport_size().width >= px(820.))
+            && (!self.compact || wide_form(w))
     }
 
     pub(super) fn selected_id(&self) -> Option<i64> {
@@ -531,11 +531,20 @@ impl Workspace {
             .into_any_element()
     }
 
+    pub(in crate::workspace) fn open_library(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.switch(None, w, cx);
+        self.focus_servers(w, cx);
+    }
+
     pub(super) fn focus_servers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(review) = &self.form.library.review {
+            review.focus.focus(w, cx);
+            return;
+        }
         if self.form.library.editor.is_some() {
             return;
         }
-        self.form.library.compact = w.viewport_size().width < px(820.);
+        self.form.library.compact = !wide_form(w);
         self.form
             .library
             .search

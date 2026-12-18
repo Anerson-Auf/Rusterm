@@ -1,3 +1,4 @@
+mod key;
 #[cfg(windows)]
 pub(crate) mod windows;
 
@@ -164,6 +165,12 @@ pub async fn check(manual: bool) -> Result<Option<String>, String> {
     Ok(Some(v.to_string()))
 }
 fn verify(v: &Version, key: &[u8], data: &[u8], sig: &[u8]) -> Result<(), String> {
+    let key =
+        key::select(include_str!("updates/update-key.hex"), key).ok_or_else(tr::signature_error)?;
+    verify_with(v, &key, data, sig)
+}
+
+fn verify_with(v: &Version, key: &[u8], data: &[u8], sig: &[u8]) -> Result<(), String> {
     let hash = digest::digest(&digest::SHA256, data);
     let hex: String = hash
         .as_ref()
@@ -180,9 +187,18 @@ pub async fn prepare(
     progress: watch::Sender<UpdateProgress>,
 ) -> Result<ApplyUpdate, String> {
     let dir = directory()?;
-    let key = tokio::fs::read(dir.join("update-key.der"))
+    use tokio::io::AsyncReadExt;
+    let mut key = Vec::new();
+    tokio::fs::File::open(dir.join("update-key.der"))
+        .await
+        .map_err(|e| e.to_string())?
+        .take(4097)
+        .read_to_end(&mut key)
         .await
         .map_err(|e| e.to_string())?;
+    if key.len() > 4096 {
+        return Err(tr::signature_error().into());
+    }
     let v = newer(&format!("v{version}"))?.ok_or_else(tr::release_metadata)?;
     let url = format!("{DOWNLOAD}/v{v}/{}", asset(&v));
     let sig = download(&format!("{url}.sig"), 1024, None).await?;

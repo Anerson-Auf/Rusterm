@@ -58,6 +58,8 @@ fn import_review_and_export_stay_local_until_confirmed(cx: &mut TestAppContext) 
             w.click("select-servers", cx);
             w.render_frame(cx);
             w.click(("import-server", 1usize), cx);
+            w.click("servers", cx);
+            w.render_frame(cx);
             for _ in 0..15 {
                 w.press("down", cx);
             }
@@ -242,6 +244,35 @@ fn thousands_of_servers_share_a_virtual_list_and_keyboard_selection(cx: &mut Tes
         w.click(("saved-server", 1usize), cx);
         w.render_frame(cx);
         assert_eq!(w.find("host").value(), Some("host-0"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn servers_button_focuses_the_library_beside_the_navigation_rail(cx: &mut TestAppContext) {
+    let mut profiles = Profiles::default();
+    profiles.saved = (0..5).map(sample).collect();
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.simulate_window_resize(handle, size(px(822.), px(610.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("show-servers").visible());
+        w.click("local", cx);
+        w.render_frame(cx);
+        w.click("servers", cx);
+        w.render_frame(cx);
+        assert!(w.find("server-search").visible());
+        w.input("host-3", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find(("saved-server", 4usize)).visible());
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("host").value(), Some("host-3"));
+        assert_eq!(view.read(cx).tabs.len(), 1);
     })
     .unwrap();
 }
