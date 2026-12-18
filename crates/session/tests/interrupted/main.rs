@@ -19,6 +19,10 @@ enum Interruption {
     TabClosed,
     LocalConflict,
     RemoteConflict,
+    UploadPause,
+    UploadChanged,
+    DownloadChanged,
+    CancelPaused,
 }
 
 async fn wait_for_partial(path: &Path) -> anyhow::Result<()> {
@@ -54,7 +58,11 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
     let mut previous = None;
     let upload = matches!(
         mode,
-        Interruption::UploadLost | Interruption::RemoteConflict
+        Interruption::UploadLost
+            | Interruption::RemoteConflict
+            | Interruption::UploadPause
+            | Interruption::UploadChanged
+            | Interruption::CancelPaused
     );
     if upload {
         fs::write(&target, bytes(0, SIZE))?;
@@ -85,15 +93,18 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
                 _ => anyhow::bail!("session did not reach Ready"),
             }
         }
+        let pause = rusterm_session::Pause::default();
+        let cancel = CancellationToken::new();
         tab.files
             .send(Job {
+                pause: Some(pause.clone()),
                 directory: "/".into(),
                 action: if upload {
                     FileAction::Upload(rusterm_sftp_engine::UploadSource::inspect(target.clone())?)
                 } else {
                     FileAction::Download(NAME.into(), dir.path().into())
                 },
-                cancel: CancellationToken::new(),
+                cancel: cancel.clone(),
             })
             .await
             .unwrap();
@@ -138,6 +149,58 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
             Interruption::TabClosed => {
                 drop(tab);
                 DisconnectReason::User
+            }
+            Interruption::UploadPause
+            | Interruption::UploadChanged
+            | Interruption::DownloadChanged
+            | Interruption::CancelPaused => {
+                use rusterm_session::Progress;
+                use std::sync::atomic::Ordering;
+                pause.set(true);
+                resume.notify_one();
+                loop {
+                    match events.recv().await? {
+                        Event::Progress(Progress::Paused { done, total }) => {
+                            assert!(done > 0 && done < total && total == SIZE as u64);
+                            break;
+                        }
+                        Event::Progress(Progress::Running { .. }) => {}
+                        _ => anyhow::bail!("expected a pause"),
+                    }
+                }
+                assert!(endpoint.upload.published.get().is_none());
+                match mode {
+                    Interruption::UploadChanged => fs::write(&target, b"new contents")?,
+                    Interruption::DownloadChanged => {
+                        endpoint.upload.changed.store(true, Ordering::Release)
+                    }
+                    Interruption::CancelPaused => cancel.cancel(),
+                    _ => {}
+                }
+                if !cancel.is_cancelled() {
+                    pause.set(false);
+                }
+                let event = next_event(&events).await?;
+                if mode == Interruption::UploadPause {
+                    assert!(matches!(event, Event::Files(_)));
+                    assert!(endpoint.upload.published.get().unwrap() == &bytes(0, SIZE));
+                } else {
+                    if cancel.is_cancelled() {
+                        assert!(matches!(event, Event::TransferCancelled));
+                    } else {
+                        assert!(
+                            matches!(event, Event::FileError(error) if error == rusterm_i18n::item_changed())
+                        );
+                    }
+                    assert!(endpoint.upload.published.get().is_none());
+                    if upload {
+                        assert!(endpoint.upload.cleaned.load(Ordering::Acquire));
+                    } else {
+                        assert_eq!(fs::read_dir(dir.path())?.count(), 0);
+                    }
+                }
+                tab.disconnect();
+                break;
             }
             Interruption::RemoteConflict => {
                 use std::sync::atomic::Ordering;
@@ -222,6 +285,7 @@ async fn exercise_directory() -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     tab.files
         .send(Job {
+            pause: None,
             directory: "/large".into(),
             action: FileAction::List,
             cancel: CancellationToken::new(),
@@ -264,6 +328,7 @@ async fn exercise_directory() -> anyhow::Result<()> {
     }
     tab.files
         .send(Job {
+            pause: None,
             directory: "/large".into(),
             action: FileAction::Refresh,
             cancel: CancellationToken::new(),
@@ -274,6 +339,30 @@ async fn exercise_directory() -> anyhow::Result<()> {
     manager.shutdown().await;
     server.abort();
     Ok(())
+}
+
+#[tokio::test]
+async fn paused_upload_finishes_or_cleans_up_on_cancel() -> anyhow::Result<()> {
+    timeout(Duration::from_secs(20), exercise(Interruption::UploadPause)).await??;
+    timeout(
+        Duration::from_secs(20),
+        exercise(Interruption::CancelPaused),
+    )
+    .await?
+}
+
+#[tokio::test]
+async fn changing_either_source_during_pause_prevents_publication() -> anyhow::Result<()> {
+    timeout(
+        Duration::from_secs(20),
+        exercise(Interruption::UploadChanged),
+    )
+    .await??;
+    timeout(
+        Duration::from_secs(20),
+        exercise(Interruption::DownloadChanged),
+    )
+    .await?
 }
 
 #[tokio::test]

@@ -149,11 +149,14 @@ impl Workspace {
                     .when_some(files.progress, |d, progress| {
                         let label = match progress {
                             Progress::Waiting => tr::waiting_for_slot().to_owned(),
+                            Progress::Paused { done, total } => {
+                                tr::paused_at(pretty(done), pretty(total))
+                            }
                             Progress::Running { done, total, .. } => {
                                 format!("{} / {}", pretty(done), pretty(total))
                             }
                         };
-                        d.child(muted(cx).child(label))
+                        d.child(muted(cx).min_w_0().truncate().child(label))
                     })
                     .when(files.reading, |d| {
                         d.child(
@@ -164,6 +167,26 @@ impl Workspace {
                                     }
                                 })),
                         )
+                    })
+                    .when_some(files.pause.as_ref().filter(|_| {
+                        matches!(files.progress,
+                            Some(Progress::Running { done, total, .. } | Progress::Paused { done, total })
+                                if done < total
+                        ) && files.pending.as_ref().is_some_and(|token| !token.is_cancelled())
+                    }), |d, pause| {
+                        let pause = pause.clone();
+                        let requested = pause.requested();
+                        let (symbol, hint) = if requested {
+                            (IconName::Play, tr::resume_transfer())
+                        } else {
+                            (IconName::Pause, tr::pause_transfer())
+                        };
+                        d.child(icon("pause-transfer", symbol, hint).on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                pause.set(!requested);
+                                cx.notify();
+                            }),
+                        ))
                     })
                     .when(files.transfer, |d| {
                         d.child(icon("stop", IconName::Close, tr::stop_queue()).on_click(
@@ -176,14 +199,16 @@ impl Workspace {
                     }),
             );
             if let Some(
-                progress @ Progress::Running {
-                    done: n,
-                    total,
-                    bytes_per_second,
-                },
+                progress @ (Progress::Running { done: n, total, .. }
+                | Progress::Paused { done: n, total }),
             ) = files.progress
             {
-                if let Some(rate) = bytes_per_second.filter(|_| n < total) {
+                if let Progress::Running {
+                    bytes_per_second: Some(rate),
+                    ..
+                } = progress
+                    && n < total
+                {
                     let speed = tr::transfer_rate(pretty(rate));
                     group = group.child(
                         row()

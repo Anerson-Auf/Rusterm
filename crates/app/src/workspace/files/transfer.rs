@@ -146,6 +146,7 @@ impl Tab {
         if nested {
             // The worker lists the target folder after a drop, not the folder being viewed.
             files.pending = None;
+            files.pause = None;
             files.progress = None;
             files.status = Some(Notice::Complete);
         } else {

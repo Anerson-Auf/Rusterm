@@ -18,6 +18,7 @@ struct Client {
     dir: tempfile::TempDir,
     resume: Arc<Notify>,
     cancel: CancellationToken,
+    pause: rusterm_session::Pause,
 }
 
 impl Client {
@@ -45,9 +46,11 @@ impl Client {
             }
         }
         let cancel = CancellationToken::new();
+        let pause = rusterm_session::Pause::default();
         let dir = tempfile::tempdir()?;
         tab.files
             .send(Job {
+                pause: Some(pause.clone()),
                 directory: "/".into(),
                 action: FileAction::Download("payload.bin".into(), dir.path().to_owned()),
                 cancel: cancel.clone(),
@@ -60,6 +63,7 @@ impl Client {
             dir,
             resume,
             cancel,
+            pause,
         })
     }
 
@@ -122,9 +126,29 @@ async fn limits_are_shared_by_sessions_and_cancelled_waiters_leave_no_files() ->
             Event::TransferCancelled
         ));
         assert_eq!(std::fs::read_dir(global.dir.path())?.count(), 0);
-        one.finish().await?;
+        one.pause.set(true);
+        one.resume.notify_one();
+        loop {
+            match one.events.recv().await? {
+                Event::Progress(Progress::Paused { done, total }) => {
+                    assert!(done > 0 && done < total);
+                    break;
+                }
+                Event::Progress(Progress::Running { .. }) => {}
+                _ => anyhow::bail!("expected a paused download"),
+            }
+        }
+        assert!(!one.dir.path().join("payload.bin").exists());
+        one.tab.write(b"shell".to_vec()).unwrap();
+        assert!(matches!(one.events.recv().await?,Event::Output(data) if data.as_ref()==b"shell"));
         same_server.running().await?;
-        for client in [&two, &three, &four, &same_server] {
+        one.pause.set(false);
+        assert!(matches!(
+            one.events.recv().await?,
+            Event::Progress(Progress::Waiting)
+        ));
+        same_server.finish().await?;
+        for client in [&one, &two, &three, &four] {
             client.finish().await?;
         }
         manager.shutdown().await;

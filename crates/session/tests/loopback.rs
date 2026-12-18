@@ -501,6 +501,7 @@ async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
     tab.write(b"test".to_vec()).unwrap();
     tab.files
         .send(Job {
+            pause: None,
             directory: ".".into(),
             action: FileAction::List,
             cancel: CancellationToken::new(),

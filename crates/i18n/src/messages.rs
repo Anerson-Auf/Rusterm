@@ -173,6 +173,8 @@ labels! {
     no_files_match: "No matching files", "Совпадений нет";
     cached_folder: "Cached folder, checking for changes", "Папка из кэша, проверяю изменения";
     reading_folder: "Reading folder", "Чтение папки";
+    pause_transfer: "Pause transfer", "Приостановить передачу";
+    resume_transfer: "Resume transfer", "Продолжить передачу";
     stop_queue: "Stop queue", "Остановить очередь";
     queue_stopped: "Queue stopped", "Очередь остановлена";
     download_to: "Download to folder", "Скачать в папку";
@@ -316,6 +318,7 @@ messages! {
     mib(count: f64): "{count:.1} MiB", "{count:.1} МиБ";
     skipped_remote(count: usize): "Skipped {count} links or special files", "Пропущено ссылок и особых файлов, {count}";
     skipped_local(count: usize): "Skipped items, {count}", "Пропущено объектов, {count}";
+    paused_at(done: String, total: String): "Paused {done} / {total}", "Пауза {done} / {total}";
     transfer_rate(rate: String): "{rate}/s", "{rate}/с";
     time_remaining(time: String): "{time} left", "Осталось {time}";
     queued(name: &str, left: usize): "{name}, {left} queued", "{name}, в очереди {left}";

@@ -25,6 +25,23 @@ pub use local::UploadSource;
 
 pub struct Files(SftpSession);
 
+pub trait Monitor {
+    fn report(&mut self, done: u64, total: u64);
+
+    fn pause_requested(&self) -> bool {
+        false
+    }
+    fn wait(&mut self, _done: u64, _total: u64) -> impl Future<Output = Result<()>> + Send {
+        std::future::ready(Ok(()))
+    }
+}
+
+impl<F: FnMut(u64, u64)> Monitor for F {
+    fn report(&mut self, done: u64, total: u64) {
+        self(done, total)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub name: String,
@@ -142,17 +159,37 @@ impl Files {
         name: &str,
         destination: &Path,
         cancel: &CancellationToken,
-        progress: impl FnMut(u64, u64),
+        progress: impl Monitor,
     ) -> Result<()> {
         let remote = join(directory, name)?;
         safe_local_name(name)?;
         let target = destination.join(name);
         ensure!(!target.try_exists()?, tr::file_exists());
-        let mut input = self.0.open(remote).await?;
-        let size = input.metadata().await?.len();
+        ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
+        let mut input = self.0.open(remote.as_str()).await?;
+        let initial = input.metadata().await?;
+        let size = initial.len();
         let (file, temp) = tempfile::NamedTempFile::new_in(destination)?.into_parts();
         let mut output = File::from_std(file);
-        transfer(&mut input, &mut output, size, cancel, progress).await?;
+        let matches = |attrs: &FileAttributes| {
+            initial.size.is_some()
+                && initial.mtime.is_some()
+                && attrs.size == initial.size
+                && attrs.mtime == initial.mtime
+        };
+        let resumed = transfer(&mut input, &mut output, size, cancel, progress, || async {
+            let named = self.0.symlink_metadata(remote.as_str()).await?;
+            ensure!(
+                named.file_type().is_file() && matches(&named),
+                tr::item_changed()
+            );
+            ensure!(!target.try_exists()?, tr::file_exists());
+            Ok(())
+        })
+        .await?;
+        if resumed {
+            ensure!(matches(&input.metadata().await?), tr::item_changed());
+        }
         output.sync_all().await?;
         drop(output);
         ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
@@ -175,7 +212,7 @@ impl Files {
         directory: &str,
         local: &UploadSource,
         cancel: &CancellationToken,
-        progress: impl FnMut(u64, u64),
+        progress: impl Monitor,
     ) -> Result<()> {
         ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
         let target = join(directory, local.name()?)?;
@@ -195,7 +232,24 @@ impl Files {
             )
             .await?;
         let result = async {
-            transfer(&mut input, &mut output, metadata.len(), cancel, progress).await?;
+            transfer(
+                &mut input,
+                &mut output,
+                metadata.len(),
+                cancel,
+                progress,
+                || async {
+                    let named = local.open_file().await?.metadata().await?;
+                    ensure!(
+                        named.len() == metadata.len()
+                            && named.modified()? == metadata.modified()?,
+                        tr::item_changed()
+                    );
+                    self.require_free_name(&target).await?;
+                    Ok(())
+                },
+            )
+            .await?;
             output.shutdown().await?;
             let current = input.metadata().await?;
             ensure!(
@@ -218,36 +272,46 @@ impl Files {
     }
 }
 
-async fn transfer(
+async fn transfer<F: Future<Output = Result<()>>>(
     mut input: impl AsyncRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
     total: u64,
     cancel: &CancellationToken,
-    mut progress: impl FnMut(u64, u64),
-) -> Result<()> {
+    mut progress: impl Monitor,
+    mut recheck: impl FnMut() -> F,
+) -> Result<bool> {
+    let mut resumed = false;
     let mut buffer = vec![0; 65536];
     let mut count = 0;
     let mut last = Instant::now();
-    progress(0, total);
+    progress.report(0, total);
     tokio::select! {
         biased;
         _ = cancel.cancelled() => bail!(tr::transfer_cancelled()),
         result = async {
             loop {
+                while count < total && progress.pause_requested() {
+                    output.flush().await?;
+                    progress.wait(count, total).await?;
+                    recheck().await?;
+                    resumed = true;
+                    last = Instant::now();
+                    progress.report(count, total);
+                }
                 let n = input.read(&mut buffer).await?;
                 if n == 0 { break; }
                 count += n as u64;
                 ensure!(count <= total, tr::source_grew());
                 output.write_all(&buffer[..n]).await?;
                 if last.elapsed() >= Duration::from_millis(100) {
-                    progress(count, total);
+                    progress.report(count, total);
                     last = Instant::now();
                 }
             }
             ensure!(count == total, tr::incomplete_transfer());
             output.flush().await?;
-            progress(count, total);
-            Ok(())
+            progress.report(count, total);
+            Ok(resumed)
         } => result,
     }
 }
@@ -266,24 +330,74 @@ mod tests {
         assert_eq!(join("/", "данные.txt").unwrap(), "/данные.txt");
     }
     #[tokio::test]
+    async fn pause_after_the_final_block_does_not_wait_for_resume() {
+        struct LatePause(std::cell::Cell<u8>);
+
+        impl Monitor for LatePause {
+            fn report(&mut self, _: u64, _: u64) {}
+            fn pause_requested(&self) -> bool {
+                self.0.replace(1) != 0
+            }
+            async fn wait(&mut self, _: u64, _: u64) -> Result<()> {
+                panic!("no data left to transfer");
+            }
+        }
+
+        let mut dst = Vec::new();
+        let resumed = transfer(
+            &b"done"[..],
+            &mut dst,
+            4,
+            &CancellationToken::new(),
+            LatePause(std::cell::Cell::new(0)),
+            || async { Ok(()) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(dst, b"done");
+        assert!(!resumed);
+    }
+
+    #[tokio::test]
     async fn binary_transfer_and_incomplete_source() {
         let bytes = vec![0xff; 130000];
         let mut dst = Vec::new();
         let cancel = CancellationToken::new();
-        transfer(&bytes[..], &mut dst, bytes.len() as u64, &cancel, |_, _| {})
-            .await
-            .unwrap();
+        transfer(
+            &bytes[..],
+            &mut dst,
+            bytes.len() as u64,
+            &cancel,
+            |_, _| {},
+            || async { Ok(()) },
+        )
+        .await
+        .unwrap();
         assert_eq!(bytes, dst);
         assert!(
-            transfer(&[][..], &mut dst, 1, &cancel, |_, _| {})
-                .await
-                .is_err()
+            transfer(
+                &[][..],
+                &mut dst,
+                1,
+                &cancel,
+                |_, _| {},
+                || async { Ok(()) }
+            )
+            .await
+            .is_err()
         );
         cancel.cancel();
         assert!(
-            transfer(&bytes[..], &mut dst, 130000, &cancel, |_, _| {})
-                .await
-                .is_err()
+            transfer(
+                &bytes[..],
+                &mut dst,
+                130000,
+                &cancel,
+                |_, _| {},
+                || async { Ok(()) }
+            )
+            .await
+            .is_err()
         );
         assert_eq!(bytes, dst);
     }
