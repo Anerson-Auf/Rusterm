@@ -82,7 +82,7 @@ impl Completion {
             let hit = needle.is_empty()
                 || name.starts_with(&needle)
                 || (insensitive && name.to_lowercase().starts_with(&needle));
-            if hit && name != prefix {
+            if hit {
                 self.matches.push(i);
                 if self.matches.len() == 64 {
                     break;
@@ -356,6 +356,8 @@ mod tests {
         assert_eq!(hints.selected, Some(1));
         hints.choose(true);
         assert_eq!(hints.selected, Some(0));
+        hints.filter(Side::Remote, "рабочая");
+        assert_eq!(hints.path(0).as_deref(), Some("/srv/рабочая/"));
         assert_eq!(parts(Side::Remote, "/var/л"), Some(("/var/", "л")));
         assert!(parts(Side::Remote, "./var").is_none());
     }
