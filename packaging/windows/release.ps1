@@ -28,6 +28,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..").Path
 $repo = 'Anerson-Auf/Rusterm'
+. "$PSScriptRoot\build-inputs.ps1"
 $manifest = Join-Path $root 'Cargo.toml'
 $source = [IO.File]::ReadAllText($manifest)
 $section = [regex]::Match($source, '(?ms)^\[workspace\.package\][^\n]*\n(?<body>.*?)(?=^\[|\z)')
@@ -51,11 +52,19 @@ function Build-RustermRelease {
     }
     $target = 'x86_64-pc-windows-msvc'
     $output = Join-Path $root 'target'
-    $start = [Diagnostics.ProcessStartInfo]::new((Get-Command cargo.exe -CommandType Application | Select-Object -First 1).Source)
+    $cargo = (Get-Command cargo.exe -CommandType Application | Select-Object -First 1).Source
+    # Resolve a pending version change before taking the snapshot used by --locked.
+    Push-Location -LiteralPath $root
+    try {
+        & $cargo metadata --format-version 1 --filter-platform $target > $null
+        if ($LASTEXITCODE) { throw 'Cargo could not resolve the release lockfile.' }
+    } finally { Pop-Location }
+    $start = [Diagnostics.ProcessStartInfo]::new($cargo)
+    $start.Environment['RUSTERM_BUILD_INPUTS'] = Get-RustermBuildId $root
     $start.WorkingDirectory = $root
     $start.UseShellExecute = $false
     $start.Environment['CARGO_BUILD_JOBS'] = '6'
-    foreach ($arg in 'build','--release','-p','app','--target',$target,'--target-dir',$output) {
+    foreach ($arg in 'build','--locked','--release','-p','app','--target',$target,'--target-dir',$output) {
         $start.ArgumentList.Add($arg)
     }
     Write-Output 'Building app for Windows x64, up to 6 jobs, 30 minute timeout.'
@@ -77,7 +86,7 @@ function Build-RustermRelease {
 }
 
 function Assert-ReleaseTarget([string]$Commit, [version]$ReleaseVersion) {
-    $changes = Invoke-ReleaseGit status --porcelain --untracked-files=all -- Cargo.toml Cargo.lock crates packaging/windows
+    $changes = Invoke-ReleaseGit status --porcelain --untracked-files=all -- @RustermBuildPaths packaging/windows
     if ($changes) { throw "Commit and push the release inputs first:$([Environment]::NewLine)$($changes -join [Environment]::NewLine)" }
     $origin = Invoke-ReleaseGit remote get-url origin
     if ($origin -notmatch '^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)Anerson-Auf/Rusterm(\.git)?$') {
@@ -190,6 +199,7 @@ foreach ($file in $files) {
     if ((Get-Item -LiteralPath $file).Length -eq 0) { throw "Empty package asset: $file" }
 }
 
+& "$PSScriptRoot\package.ps1" -CheckOnly -Binary $update
 if ((Assert-ReleaseTarget $commit $current) -ne $tagExists) {
     throw 'The remote tag changed during packaging. Verify it and retry.'
 }

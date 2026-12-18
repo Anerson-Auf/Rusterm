@@ -3,8 +3,11 @@ pub(crate) mod appearance;
 use appearance::colors;
 mod connect;
 mod equipment;
+mod file_layout;
 mod files;
+pub(crate) use file_layout::FileLayout;
 pub(crate) mod language;
+mod navigation;
 mod panes;
 mod paste;
 mod store;
@@ -58,6 +61,9 @@ fn field(
 struct Tab {
     id: usize,
     profile: Option<Profile>,
+    server_id: Option<i64>,
+    options: rusterm_session::ServerOptions,
+    save_password: Option<rusterm_session::PasswordSave>,
     session: Session,
     screen: terminal::Worker,
     terminal: terminal::FrameCache,
@@ -90,6 +96,7 @@ impl Tab {
 }
 
 pub struct Workspace {
+    pub(crate) file_layout: FileLayout,
     runtime: Handle,
     manager: SessionManager,
     retry: Option<usize>,
@@ -105,6 +112,7 @@ pub struct Workspace {
     storage_error: Option<String>,
     tabs: Vec<Tab>,
     strip: tabs::Strip,
+    search: Option<navigation::Search>,
     active: Option<usize>,
     next_id: usize,
     focus: FocusHandle,
@@ -121,13 +129,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (profiles, storage_error) = match profiles {
+        let (mut profiles, storage_error) = match profiles {
             Ok(p) => (p, None),
             Err(error) => (Profiles::default(), Some(error.to_string())),
         };
         let this = Self {
+            file_layout: FileLayout::default(),
             manager: SessionManager::new(runtime.clone()),
-            store: store::Store::new(&runtime, profiles.clone(), cx),
+            store: store::Store::new(profiles.writer.take(), window, cx),
             retry: None,
             paste: None,
             find: None,
@@ -136,11 +145,12 @@ impl Workspace {
             language,
             editor: None,
             runtime,
+            form: connect::Form::new(&profiles, window, cx),
             profiles,
             storage_error,
-            form: connect::Form::new(window, cx),
             tabs: vec![],
             strip: tabs::Strip::new(),
+            search: None,
             active: None,
             next_id: 0,
             focus: cx.focus_handle(),
@@ -206,6 +216,10 @@ impl Workspace {
     }
 
     fn switch(&mut self, id: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.current_mut() {
+            tab.files.close_location();
+        }
+        self.search = None;
         self.retry = None;
         self.paste = None;
         self.find = None;
@@ -225,24 +239,45 @@ impl Workspace {
     }
 
     fn start(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_login(target, None, window, cx);
+    }
+
+    fn start_login(
+        &mut self,
+        target: Target,
+        save_password: Option<rusterm_session::PasswordSave>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.shutting_down {
             return;
         }
         let profile = match &target {
             Target::Local => None,
+            Target::Saved(login) => Some(login.profile().clone()),
             Target::Ssh { profile, .. } => Some(profile.clone()),
         };
+        let (server_id, options) = profile
+            .as_ref()
+            .and_then(|p| self.server_for(p))
+            .map(|s| (Some(s.id), s.server.options.clone()))
+            .unwrap_or_default();
         let reuse = self.retry.take().and_then(|id| {
             self.tabs
                 .iter_mut()
                 .find(|t| t.id == id && t.state.closed() && t.profile == profile)
         });
         let size = reuse.as_ref().map(|t| t.screen.size()).unwrap_or_default();
-        let (session, events) = self.manager.start(target, size);
+        let (session, events) = self
+            .manager
+            .start_with_keepalive(target, size, options.keepalive);
         let attempt = session.id;
         let id;
         if let Some(tab) = reuse {
             id = tab.id;
+            tab.server_id = server_id;
+            tab.options = options;
+            tab.save_password = save_password;
             tab.session = session;
             tab.state = SessionState::Connecting;
             tab.trust = None;
@@ -255,6 +290,9 @@ impl Workspace {
             self.tabs.push(Tab {
                 id,
                 profile,
+                server_id,
+                options,
+                save_password,
                 session,
                 terminal: terminal::FrameCache::default(),
                 screen: {
@@ -310,6 +348,7 @@ impl Workspace {
                                     this.store.save(tab, None);
                                 }
                             } else if state.closed() {
+                                tab.save_password = None;
                                 tab.trust = None;
                                 tab.error = state.message().map(String::from);
                                 tab.files.layout = files::Layout::Terminal;
@@ -382,6 +421,7 @@ impl Workspace {
                         kind: rusterm_session::Failure::Worker,
                         detail: "Event stream closed".into(),
                     });
+                    tab.save_password = None;
                     tab.error = tab.state.message().map(String::from);
                     tab.trust = None;
                     tab.files.layout = files::Layout::Terminal;
@@ -452,41 +492,23 @@ impl Workspace {
             .bg(rgb(colors(cx).palette.panel))
             .border_b_1()
             .border_color(rgb(colors(cx).border))
-            .px_3()
+            .gap_1()
+            .pl_0()
+            .pr_2()
             .child(tabs)
-            .child(self.language_button(cx))
-            .child(
-                icon("colors", IconName::Palette, tr::appearance())
-                    .on_click(cx.listener(|this, _, w, cx| this.open_colors(w, cx))),
-            )
-            .child(
-                Button::new("equipment")
-                    .ghost()
-                    .small()
-                    .label(tr::equipment())
-                    .aria_selected(self.equipment.visible)
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        this.switch(None, w, cx);
-                        this.equipment.visible = true;
-                        this.focus.focus(w, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("local")
-                    .ghost()
-                    .small()
-                    .label(tr::local())
-                    .on_click(cx.listener(|this, _, w, cx| this.start(Target::Local, w, cx))),
-            )
             .child(
                 Button::new("new")
-                    .primary()
+                    .ghost()
                     .small()
                     .icon(IconName::Plus)
-                    .label("SSH")
+                    .accessibility_label(tr::new_connection())
                     .tooltip(tr::new_connection())
                     .on_click(cx.listener(|this, _, w, cx| this.switch(None, w, cx))),
+            )
+            .when_some(
+                self.current()
+                    .filter(|t| t.profile.is_some() && t.state.ready()),
+                |r, t| r.child(self.file_modes(t, w, cx)),
             )
     }
 
@@ -495,7 +517,13 @@ impl Workspace {
             return;
         }
         let k = &event.keystroke;
-        if self.language.open && k.key == "escape" {
+        if self.search.is_some() {
+            self.search_keys(event, w, cx);
+            return;
+        }
+        if k.modifiers.control && !k.modifiers.shift && k.key == "k" && self.paste.is_none() {
+            self.open_search(false, w, cx);
+        } else if self.language.open && k.key == "escape" {
             self.language.open = false;
             cx.notify();
         } else if k.key == "escape" && self.paste.is_some() {
@@ -525,19 +553,7 @@ impl Workspace {
         } else if k.modifiers.control && k.key == "tab" && self.choosing_pane() {
             self.pick_adjacent(k.modifiers.shift, w, cx);
         } else if k.modifiers.control && k.key == "tab" && !self.tabs.is_empty() {
-            let n = self.tabs.len();
-            let i = self
-                .tabs
-                .iter()
-                .position(|t| Some(t.id) == self.active)
-                .map_or(0, |i| {
-                    if k.modifiers.shift {
-                        (i + n - 1) % n
-                    } else {
-                        (i + 1) % n
-                    }
-                });
-            self.switch(Some(self.tabs[i].id), w, cx);
+            self.cycle(k.modifiers.shift, w, cx);
         } else if k.key == "escape"
             && let Some(tab) = self.current()
             && !tab.state.closed()
@@ -611,23 +627,30 @@ impl Render for Workspace {
             .text_color(rgb(colors(cx).palette.text))
             .text_size(px(14.))
             .capture_key_down(cx.listener(Self::shortcuts))
+            .relative()
+            .child(self.title(window, cx))
             .child(
-                gpui_kit::component::TitleBar::new().child(
-                    row()
-                        .px_2()
-                        .text_size(px(12.))
-                        .child(
-                            Icon::new(IconName::SquareTerminal)
-                                .text_color(rgb(colors(cx).palette.accent)),
-                        )
-                        .child("Rusterm"),
-                ),
+                row()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .gap_0()
+                    .when(self.editor.is_none() && self.paste.is_none(), |r| {
+                        r.child(self.rail(cx))
+                    })
+                    .child(
+                        column()
+                            .flex_1()
+                            .when(self.editor.is_none(), |d| d.child(self.header(window, cx)))
+                            .when(self.editor.is_none() && self.language.open, |d| {
+                                d.child(self.language_options(cx))
+                            })
+                            .child(content),
+                    ),
             )
-            .when(self.editor.is_none(), |d| d.child(self.header(window, cx)))
-            .when(self.editor.is_none() && self.language.open, |d| {
-                d.child(self.language_options(cx))
-            })
-            .child(content)
             .when(self.editor.is_none(), |d| d.child(self.footer(cx)))
+            .when_some(self.search.as_ref(), |d, search| {
+                d.child(self.search_overlay(search, window, cx))
+            })
     }
 }

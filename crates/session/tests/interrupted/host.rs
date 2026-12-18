@@ -1,0 +1,300 @@
+use super::SIZE;
+use russh::{
+    Channel, ChannelId, Pty,
+    keys::{Algorithm, HashAlg, PrivateKey},
+    server::{self, Msg, Session},
+};
+use russh_sftp::protocol::{
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status,
+    StatusCode,
+};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
+use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
+
+#[derive(Default)]
+pub(super) struct Upload {
+    pub partial: Notify,
+    pub occupied: AtomicBool,
+    pub cleaned: AtomicBool,
+    pub published: OnceLock<Vec<u8>>,
+}
+
+pub(super) struct Endpoint {
+    listener: Arc<TcpListener>,
+    config: Arc<server::Config>,
+    pub port: u16,
+    pub pin: String,
+    pub upload: Arc<Upload>,
+}
+
+impl Endpoint {
+    pub async fn bind() -> anyhow::Result<Self> {
+        let listener = Arc::new(TcpListener::bind("127.0.0.1:0").await?);
+        let port = listener.local_addr()?.port();
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let pin = key.public_key().fingerprint(HashAlg::Sha256).to_string();
+        let config = Arc::new(server::Config {
+            keys: vec![key],
+            ..Default::default()
+        });
+        Ok(Self {
+            listener,
+            config,
+            port,
+            pin,
+            upload: Arc::default(),
+        })
+    }
+
+    pub fn accept(&self, resume: Option<Arc<Notify>>) -> JoinHandle<anyhow::Result<()>> {
+        let listener = self.listener.clone();
+        let config = self.config.clone();
+        let host = Host {
+            channel: None,
+            resume,
+            upload: self.upload.clone(),
+        };
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await?;
+            // This task owns the socket. Aborting it closes TCP without an SSH disconnect.
+            let (_handle, session) = server::start_stream(config, socket, host).await?;
+            Ok(session.await?)
+        })
+    }
+}
+
+struct Host {
+    channel: Option<Channel<Msg>>,
+    resume: Option<Arc<Notify>>,
+    upload: Arc<Upload>,
+}
+
+impl server::Handler for Host {
+    type Error = russh::Error;
+
+    async fn auth_password(&mut self, _: &str, _: &str) -> Result<server::Auth, Self::Error> {
+        Ok(server::Auth::Accept)
+    }
+
+    async fn channel_open_session(
+        &mut self,
+        channel: Channel<Msg>,
+        reply: server::ChannelOpenHandle,
+        _: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.channel = Some(channel);
+        reply.accept().await;
+        Ok(())
+    }
+
+    async fn pty_request(
+        &mut self,
+        id: ChannelId,
+        _: &str,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: &[(Pty, u32)],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_success(id)
+    }
+
+    async fn shell_request(
+        &mut self,
+        id: ChannelId,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let mut shell = self.channel.take().unwrap();
+        tokio::spawn(async move {
+            while let Some(message) = shell.wait().await {
+                if let russh::ChannelMsg::Data { data } = message {
+                    if shell.data_bytes(data).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        session.channel_success(id)
+    }
+
+    async fn subsystem_request(
+        &mut self,
+        id: ChannelId,
+        name: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        assert_eq!(name, "sftp");
+        session.channel_success(id)?;
+        russh_sftp::server::run(
+            self.channel.take().unwrap().into_stream(),
+            Payload {
+                resume: self.resume.take(),
+                upload: self.upload.clone(),
+                staged: Vec::new(),
+            },
+        )
+        .await;
+        Ok(())
+    }
+}
+
+struct Payload {
+    resume: Option<Arc<Notify>>,
+    upload: Arc<Upload>,
+    staged: Vec<u8>,
+}
+
+pub(super) fn bytes(offset: usize, len: usize) -> Vec<u8> {
+    (offset..offset + len).map(|i| (i % 251) as u8).collect()
+}
+
+impl russh_sftp::server::Handler for Payload {
+    type Error = StatusCode;
+
+    fn unimplemented(&self) -> StatusCode {
+        StatusCode::OpUnsupported
+    }
+
+    async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
+        assert_eq!(path.to_str().unwrap(), "/payload.bin");
+        if self.upload.occupied.load(Ordering::Acquire) {
+            return Ok(Attrs {
+                id,
+                attrs: FileAttributes::empty(),
+            });
+        }
+        Err(StatusCode::NoSuchFile)
+    }
+
+    async fn remove(&mut self, id: u32, path: SftpString) -> Result<Status, StatusCode> {
+        let path = path.to_str().unwrap();
+        assert!(path.starts_with("/.rusterm-") && path.ends_with(".part"));
+        self.staged.clear();
+        self.upload.cleaned.store(true, Ordering::Release);
+        Ok(ok(id))
+    }
+
+    async fn stat(&mut self, _: u32, _: SftpString) -> Result<Attrs, StatusCode> {
+        Err(StatusCode::NoSuchFile)
+    }
+
+    async fn open(
+        &mut self,
+        id: u32,
+        path: SftpString,
+        flags: OpenFlags,
+        _: FileAttributes,
+    ) -> Result<Handle, StatusCode> {
+        let name = path.to_str().unwrap();
+        if flags.contains(OpenFlags::WRITE) {
+            assert!(flags.contains(OpenFlags::CREATE | OpenFlags::EXCLUDE));
+            assert!(name.starts_with("/.rusterm-") && name.ends_with(".part"));
+        } else {
+            assert_eq!(name, "/payload.bin");
+        }
+        Ok(Handle {
+            id,
+            handle: path.into_bytes().into(),
+        })
+    }
+
+    async fn write(
+        &mut self,
+        id: u32,
+        _: SftpHandle,
+        offset: u64,
+        data: Vec<u8>,
+    ) -> Result<Status, StatusCode> {
+        assert_eq!(offset as usize, self.staged.len());
+        self.staged.extend_from_slice(&data);
+        if self.staged.len() >= 128 * 1024
+            && let Some(resume) = self.resume.take()
+        {
+            assert!(self.staged.len() < SIZE);
+            self.upload.partial.notify_one();
+            resume.notified().await;
+        }
+        Ok(ok(id))
+    }
+
+    async fn rename(
+        &mut self,
+        id: u32,
+        old: SftpString,
+        new: SftpString,
+    ) -> Result<Status, StatusCode> {
+        assert!(old.to_str().unwrap().ends_with(".part"));
+        assert_eq!(new.to_str().unwrap(), "/payload.bin");
+        assert!(
+            self.upload
+                .published
+                .set(std::mem::take(&mut self.staged))
+                .is_ok()
+        );
+        Ok(ok(id))
+    }
+
+    async fn fstat(&mut self, id: u32, _: SftpHandle) -> Result<Attrs, StatusCode> {
+        let mut attrs = FileAttributes::empty();
+        attrs.size = Some(SIZE as u64);
+        Ok(Attrs { id, attrs })
+    }
+
+    async fn read(
+        &mut self,
+        id: u32,
+        _: SftpHandle,
+        offset: u64,
+        len: u32,
+    ) -> Result<Data, StatusCode> {
+        if offset >= SIZE as u64 {
+            return Err(StatusCode::Eof);
+        }
+        if offset >= 128 * 1024
+            && let Some(resume) = self.resume.take()
+        {
+            resume.notified().await;
+        }
+        let start = offset as usize;
+        Ok(Data {
+            id,
+            data: bytes(start, (len as usize).min(SIZE - start)),
+        })
+    }
+
+    async fn close(&mut self, id: u32, _: SftpHandle) -> Result<Status, StatusCode> {
+        Ok(ok(id))
+    }
+
+    async fn realpath(&mut self, id: u32, _: SftpString) -> Result<Name, StatusCode> {
+        Ok(Name {
+            id,
+            files: vec![File::dummy("/")],
+        })
+    }
+
+    async fn opendir(&mut self, id: u32, _: SftpString) -> Result<Handle, StatusCode> {
+        Ok(Handle {
+            id,
+            handle: "dir".into(),
+        })
+    }
+
+    async fn readdir(&mut self, _: u32, _: SftpHandle) -> Result<Name, StatusCode> {
+        Err(StatusCode::Eof)
+    }
+}
+
+fn ok(id: u32) -> Status {
+    Status {
+        id,
+        status_code: StatusCode::Ok,
+        error_message: String::new(),
+        language_tag: String::new(),
+    }
+}
