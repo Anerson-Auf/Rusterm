@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Rusterm</title>
+  <defs>
+    <linearGradient id="frame" x2="0" y2="1">
+      <stop stop-color="#494b4e"/>
+      <stop offset="1" stop-color="#2a2b2e"/>
+    </linearGradient>
+    <linearGradient id="panel" x2="0" y2="1">
+      <stop stop-color="#26282c"/>
+      <stop offset="1" stop-color="#131417"/>
+    </linearGradient>
+    <linearGradient id="prompt" x2="0.8" y2="1">
+      <stop stop-color="#ffdc97"/>
+      <stop offset="1" stop-color="#f09a53"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="56" fill="url(#frame)"/>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#panel)"/>
+  <path fill="#f7f3e8" d="M48 48h93c36 0 60 21 60 54 0 24-13 42-35 50l43 52h-45l-55-69v-11h31c16 0 25-8 25-22s-9-22-25-22H48z"/>
+  <path fill="url(#prompt)" d="M43 118l18-18 50 50-50 50-18-18 32-32zM100 182h36v22h-36z"/>
+</svg>

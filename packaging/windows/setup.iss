@@ -10,6 +10,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 DisableDirPage=auto
+SetupIconFile=..\..\crates\app\assets\rusterm.ico
 UninstallDisplayIcon={app}\Rusterm.exe
 OutputDir=..\..\target\installer
 OutputBaseFilename=Rusterm-{#Version}-windows-x64-setup
