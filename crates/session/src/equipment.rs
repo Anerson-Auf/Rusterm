@@ -1,6 +1,7 @@
 use crate::{Profile, Profiles};
 use anyhow::{Context, Result, ensure};
 use calamine::{Data, Reader, Xls, Xlsx};
+use rusterm_i18n as tr;
 use rusterm_ssh_engine::{
     AuthMethod, Config, KeepAliveConfig, SshError, SshSession, output::BufferedSink,
 };
@@ -64,7 +65,7 @@ impl Inventory {
         loop {
             let (part, rest) = tail
                 .split_once('"')
-                .with_context(|| format!("Строка {row}, не закрыты кавычки имени"))?;
+                .with_context(|| tr::unclosed_name(row))?;
             name.push_str(part);
             if let Some(escaped) = rest.strip_prefix('"') {
                 name.push('"');
@@ -73,7 +74,7 @@ impl Inventory {
                 let rest = rest.trim_start_matches(' ');
                 ensure!(
                     rest.is_empty() || rest.starts_with(delimiter),
-                    "Строка {row}, лишний текст после кавычек"
+                    tr::trailing_text(row)
                 );
                 return self.push(row, &line[..i], &name);
             }
@@ -97,19 +98,14 @@ impl Inventory {
         {
             return Ok(());
         }
-        let ip = ip
-            .parse::<IpAddr>()
-            .with_context(|| format!("Строка {row} — неверный IP"))?;
+        let ip = ip.parse::<IpAddr>().with_context(|| tr::invalid_ip(row))?;
         let name = name.trim();
         ensure!(
             !name.is_empty() && name.chars().count() <= 200 && !name.chars().any(char::is_control),
-            "Строка {row} — укажи имя до 200 символов"
+            tr::invalid_device_name(row)
         );
-        ensure!(
-            self.ips.insert(ip),
-            "Строка {row} — IP {ip} уже есть в списке"
-        );
-        ensure!(self.devices.len() < 5000, "В списке больше 5000 адресов");
+        ensure!(self.ips.insert(ip), tr::duplicate_ip(row, ip));
+        ensure!(self.devices.len() < 5000, tr::too_many_devices());
         self.devices.push(Device {
             ip,
             name: name.into(),
@@ -124,7 +120,7 @@ pub fn import(path: &Path) -> Result<Vec<Device>> {
     std::fs::File::open(path)?
         .take(MAX + 1)
         .read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= MAX as usize, "Выбери файл до 4 МиБ");
+    ensure!(bytes.len() <= MAX as usize, tr::inventory_size());
     let mut inventory = Inventory::default();
     let ext = path
         .extension()
@@ -133,22 +129,21 @@ pub fn import(path: &Path) -> Result<Vec<Device>> {
         .to_lowercase();
     match ext.as_str() {
         "xlsx" => {
-            let archive =
-                zip::ZipArchive::new(Cursor::new(&bytes)).context("Не удалось открыть XLSX")?;
+            let archive = zip::ZipArchive::new(Cursor::new(&bytes)).context(tr::open_xlsx())?;
             ensure!(
                 archive.len() <= 1024
                     && archive
                         .decompressed_size()
                         .is_some_and(|n| n <= 32 * 1024 * 1024),
-                "Книга слишком большая. Сохрани список как TXT."
+                tr::workbook_size()
             );
             drop(archive);
-            let mut book = Xlsx::new(Cursor::new(bytes)).context("Не удалось открыть XLSX")?;
+            let mut book = Xlsx::new(Cursor::new(bytes)).context(tr::open_xlsx())?;
             let name = book
                 .sheet_names()
                 .into_iter()
                 .next()
-                .context("Нет листов")?;
+                .context(tr::no_sheets())?;
             let mut cells = book.worksheet_cells_reader(&name)?;
             let mut current = 0;
             let mut fields = [String::new(), String::new()];
@@ -167,8 +162,8 @@ pub fn import(path: &Path) -> Result<Vec<Device>> {
             inventory.push(current as usize + 1, &fields[0], &fields[1])?;
         }
         "xls" => {
-            let mut book = Xls::new(Cursor::new(bytes)).context("Не удалось открыть XLS")?;
-            let sheet = book.worksheet_range_at(0).context("Нет листов")??;
+            let mut book = Xls::new(Cursor::new(bytes)).context(tr::open_xls())?;
+            let sheet = book.worksheet_range_at(0).context(tr::no_sheets())??;
             let offset = sheet.start().unwrap_or_default().0 as usize;
             for (i, row) in sheet.rows().enumerate() {
                 let cell = |i: usize| row.get(i).map(ToString::to_string).unwrap_or_default();
@@ -186,14 +181,14 @@ pub fn import(path: &Path) -> Result<Vec<Device>> {
                     }
                 });
             let (text, _, errors) = encoding.decode(&bytes);
-            ensure!(!errors, "Сохрани список в UTF-8");
+            ensure!(!errors, tr::use_utf8());
             for (i, line) in text.lines().enumerate() {
                 inventory.push_line(i + 1, line)?;
             }
         }
-        _ => anyhow::bail!("Выбери XLSX, XLS, TXT, CSV или TSV"),
+        _ => anyhow::bail!(tr::inventory_type()),
     }
-    ensure!(!inventory.devices.is_empty(), "В файле нет оборудования");
+    ensure!(!inventory.devices.is_empty(), tr::empty_inventory());
     Ok(inventory.devices)
 }
 
@@ -213,15 +208,15 @@ pub enum Status {
 impl Status {
     pub fn label(self) -> String {
         match self {
-            Self::Pending => "Не проверен",
-            Self::Connecting => "Подключение…",
-            Self::Offline => "Недоступен",
-            Self::Untrusted => "Нужен вход по SSH",
-            Self::ChangedKey => "Ключ изменился",
-            Self::AuthFailed => "Ошибка входа",
-            Self::Executing(i) => return format!("Команда {i}…"),
-            Self::Uncertain(i) => return format!("Проверь команду {i}"),
-            Self::Checked => "Проверен",
+            Self::Pending => tr::pending(),
+            Self::Connecting => tr::device_connecting(),
+            Self::Offline => tr::offline(),
+            Self::Untrusted => tr::untrusted(),
+            Self::ChangedKey => tr::key_changed(),
+            Self::AuthFailed => tr::auth_failed(),
+            Self::Executing(i) => return tr::command_number(i),
+            Self::Uncertain(i) => return tr::check_command(i),
+            Self::Checked => tr::checked(),
         }
         .into()
     }

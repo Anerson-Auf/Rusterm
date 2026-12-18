@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use rusterm_i18n as tr;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -41,19 +42,19 @@ impl Palette {
     fn validate(self) -> Result<Self> {
         ensure!(
             self.values().iter().all(|n| *n <= 0xffffff),
-            "Нужен цвет RGB"
+            tr::invalid_rgb()
         );
         ensure!(
             self.text != self.background
                 && self.text != self.panel
                 && self.foreground != self.terminal,
-            "Текст совпадает с фоном"
+            tr::text_on_background()
         );
         ensure!(
             self.accent != self.panel
                 && self.accent != self.background
                 && self.accent != self.terminal,
-            "Акцент совпадает с фоном"
+            tr::accent_on_background()
         );
         Ok(self)
     }
@@ -65,8 +66,7 @@ impl Palette {
             let raw = raw.strip_prefix('#').unwrap_or(raw);
             ensure!(
                 raw.len() == 6 && raw.bytes().all(|b| b.is_ascii_hexdigit()),
-                "Укажи шесть цифр HEX в поле {}",
-                i + 1
+                tr::hex_digits(i + 1)
             );
             values[i] = u32::from_str_radix(raw, 16)?;
         }
@@ -75,7 +75,7 @@ impl Palette {
 
     fn path() -> Result<PathBuf> {
         Ok(dirs::config_local_dir()
-            .context("Нет каталога настроек")?
+            .context(tr::config_missing())?
             .join("Rusterm")
             .join("palette.json"))
     }
@@ -90,7 +90,7 @@ impl Palette {
         std::fs::File::open(path)?
             .take(LIMIT + 1)
             .read_to_end(&mut data)?;
-        ensure!(data.len() as u64 <= LIMIT, "Файл палитры слишком большой");
+        ensure!(data.len() as u64 <= LIMIT, tr::palette_too_large());
         serde_json::from_slice::<Self>(&data)?.validate()
     }
 
@@ -100,7 +100,7 @@ impl Palette {
 
     fn write(self, path: &Path) -> Result<()> {
         self.validate()?;
-        let dir = path.parent().context("Нет каталога настроек")?;
+        let dir = path.parent().context(tr::config_missing())?;
         std::fs::create_dir_all(dir)?;
         let file = tempfile::NamedTempFile::new_in(dir)?;
         serde_json::to_writer_pretty(file.as_file(), &self)?;

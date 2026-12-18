@@ -35,7 +35,7 @@ impl Workspace {
                 this.update = match result {
                     Ok(Ok(Some(v))) => Update::Offer(v),
                     _ if !manual => Update::Idle,
-                    Ok(Ok(None)) => Update::Message("Установлена последняя версия".into()),
+                    Ok(Ok(None)) => Update::Message(tr::up_to_date().into()),
                     Ok(Err(e)) => Update::Message(e),
                     Err(e) => Update::Message(e.to_string()),
                 };
@@ -90,9 +90,9 @@ impl Workspace {
         match &self.update {
             Update::Idle => {
                 let hint = if self.active.is_some() {
-                    "Ctrl+Shift+C / V   Копировать / Вставить"
+                    tr::copy_paste()
                 } else {
-                    "Ctrl+Shift+T   Новое подключение"
+                    tr::new_tab_shortcut()
                 };
                 footer = footer.child(div().flex_1().min_w_0().truncate().child(hint));
                 if self.installed {
@@ -100,12 +100,12 @@ impl Workspace {
                         Button::new("updates")
                             .ghost()
                             .xsmall()
-                            .label("Проверить обновления")
+                            .label(tr::check_updates())
                             .on_click(cx.listener(|this, _, _, cx| this.check_update(true, cx))),
                     );
                 }
             }
-            Update::Checking => footer = footer.child("Проверка обновлений…"),
+            Update::Checking => footer = footer.child(tr::checking_updates()),
             Update::Offer(v) => {
                 let version = v.clone();
                 let later = v.clone();
@@ -115,7 +115,7 @@ impl Workspace {
                         Button::new("later")
                             .ghost()
                             .xsmall()
-                            .label("Завтра")
+                            .label(tr::tomorrow())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.runtime.spawn(updates::postpone(later.clone()));
                                 this.update = Update::Idle;
@@ -126,7 +126,7 @@ impl Workspace {
                         Button::new("update")
                             .primary()
                             .xsmall()
-                            .label(format!("Скачать v{v}"))
+                            .label(tr::download_version(v))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.download(version.clone(), cx)
                             })),
@@ -134,17 +134,16 @@ impl Workspace {
             }
             Update::Download(progress) => {
                 footer = footer.child(match progress {
-                    UpdateProgress::Connecting => "Подключение к GitHub…".into(),
-                    UpdateProgress::Verifying => "Проверка подписи…".into(),
+                    UpdateProgress::Connecting => tr::contact_github().into(),
+                    UpdateProgress::Verifying => tr::verifying_update().into(),
                     UpdateProgress::Downloading {
                         bytes,
                         total,
                         bytes_per_second,
-                    } => format!(
-                        "{} / {} МиБ, {} КиБ/с",
+                    } => tr::update_progress(
                         bytes / 1048576,
                         total.map_or_else(|| "…".into(), |n| (n / 1048576).to_string()),
-                        bytes_per_second / 1024
+                        bytes_per_second / 1024,
                     ),
                 })
             }
@@ -156,16 +155,16 @@ impl Workspace {
                             .min_w_0()
                             .truncate()
                             .child(if self.has_sessions() {
-                                "Закрой сеансы для обновления"
+                                tr::close_for_update()
                             } else {
-                                "Обновление проверено"
+                                tr::verified()
                             }),
                     )
                     .child(
                         Button::new("apply")
                             .primary()
                             .xsmall()
-                            .label("Установить и перезапустить")
+                            .label(tr::install_restart())
                             .disabled(self.has_sessions())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if !this.has_sessions()
@@ -187,7 +186,7 @@ impl Workspace {
                 footer = footer
                     .child(div().flex_1().min_w_0().truncate().child(text.clone()))
                     .child(
-                        icon("dismiss-updates", IconName::Close, "Закрыть сообщение").on_click(
+                        icon("dismiss-updates", IconName::Close, tr::dismiss_message()).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.update = Update::Idle;
                                 cx.notify();

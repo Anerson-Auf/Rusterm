@@ -6,15 +6,20 @@ pub(super) struct Local {
     pub path: Option<PathBuf>,
     pub entries: Vec<Entry>,
     pub loading: bool,
-    pub message: Option<String>,
+    message: Option<LocalNotice>,
     pub history: History<PathBuf>,
+}
+
+enum LocalNotice {
+    Skipped(usize),
+    Error(String),
 }
 
 pub(super) fn read(path: Option<PathBuf>) -> anyhow::Result<(PathBuf, Vec<Entry>, usize)> {
     let path = path
         .or_else(|| dirs::download_dir().filter(|p| p.is_dir()))
         .or_else(dirs::home_dir)
-        .ok_or_else(|| anyhow::anyhow!("Выбери папку на компьютере"))?;
+        .ok_or_else(|| anyhow::anyhow!(tr::select_folder()))?;
     let mut skipped = 0;
     let mut entries = Vec::new();
     for item in std::fs::read_dir(&path)? {
@@ -108,11 +113,10 @@ impl Workspace {
                         }
                         local.path = Some(path);
                         local.entries = entries;
-                        local.message =
-                            (skipped > 0).then(|| format!("Пропущено объектов, {skipped}"));
+                        local.message = (skipped > 0).then_some(LocalNotice::Skipped(skipped));
                         tab.files.selected_local.clear();
                     }
-                    Err(e) => local.message = Some(format!("Папка недоступна. {e}")),
+                    Err(e) => local.message = Some(LocalNotice::Error(e.to_string())),
                 }
                 cx.notify();
             });
@@ -159,26 +163,25 @@ impl Workspace {
             .text_size(px(13.))
             .child(
                 row()
-                    .child(div().min_w_0().flex_1().truncate().child("Компьютер"))
+                    .child(div().min_w_0().flex_1().truncate().child(tr::computer()))
                     .child(
-                        icon(
-                            "pick-local",
-                            IconName::FolderOpen,
-                            "Выбрать папку на компьютере",
-                        )
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.pick_local(cx))),
+                        icon("pick-local", IconName::FolderOpen, tr::pick_local())
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_local(cx))),
                     ),
             )
             .child(self.location_row(&tab.files, Side::Local, cx));
         pane = Self::navigation_buttons(pane, Side::Local, cx);
         if local.loading {
-            pane = pane.child(muted(cx).child("Чтение папки…"));
+            pane = pane.child(muted(cx).child(tr::loading_folder()));
         } else if local.entries.is_empty() && local.message.is_none() {
-            pane = pane.child(muted(cx).child("Папка пуста"));
+            pane = pane.child(muted(cx).child(tr::empty_folder()));
         }
         if let Some(message) = &local.message {
-            pane = pane.child(muted(cx).child(message.clone()));
+            pane = pane.child(muted(cx).child(match message {
+                LocalNotice::Skipped(count) => tr::skipped_local(*count),
+                LocalNotice::Error(error) => tr::folder_error(error),
+            }));
         }
         let view = cx.entity();
         let list_id = ("local-files", tab.id);

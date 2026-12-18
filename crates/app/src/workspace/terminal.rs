@@ -120,7 +120,7 @@ impl Workspace {
         } else if (chord && key.key == "v") || (m.shift && key.key == "insert") {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                 if text.len() > 1024 * 1024 {
-                    tab.error = Some("Для вставки выбери текст до 1 МиБ".into());
+                    tab.error = Some(tr::paste_limit().into());
                 } else {
                     tab.screen.bottom();
                     tab.send(tab.screen.paste(&text));
@@ -250,11 +250,11 @@ impl Workspace {
                     Button::new("details")
                         .small()
                         .ghost()
-                        .label("Детали")
+                        .label(tr::details())
                         .on_click(move |_, w, cx| {
                             let _answer = w.prompt(
                                 PromptLevel::Info,
-                                "Ошибка сеанса",
+                                tr::session_error(),
                                 Some(&detail),
                                 &["OK"],
                                 cx,
@@ -263,20 +263,17 @@ impl Workspace {
                 );
             }
             let profile = tab.profile.clone();
-            top = top.child(
-                Button::new("retry")
-                    .small()
-                    .label("Открыть снова")
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        if let Some(p) = &profile {
-                            this.load_profile(p, w, cx);
-                            this.retry = Some(id);
-                        } else {
-                            this.retry = Some(id);
-                            this.start(Target::Local, w, cx);
-                        }
-                    })),
-            );
+            top = top.child(Button::new("retry").small().label(tr::reopen()).on_click(
+                cx.listener(move |this, _, w, cx| {
+                    if let Some(p) = &profile {
+                        this.load_profile(p, w, cx);
+                        this.retry = Some(id);
+                    } else {
+                        this.retry = Some(id);
+                        this.start(Target::Local, w, cx);
+                    }
+                }),
+            ));
         } else if tab.profile.is_some() {
             top = top.child(self.file_modes(tab, w, cx));
         }
@@ -309,14 +306,16 @@ impl Workspace {
                                 .text_size(px(13.))
                                 .child(e),
                         )
-                        .child(icon("dismiss", IconName::Close, "Скрыть ошибку").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                if let Some(t) = this.current_mut() {
-                                    t.error = None;
-                                }
-                                cx.notify();
-                            }),
-                        )),
+                        .child(
+                            icon("dismiss", IconName::Close, tr::dismiss_error()).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(t) = this.current_mut() {
+                                        t.error = None;
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
                 )
             })
             .child(body)

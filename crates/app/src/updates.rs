@@ -14,6 +14,7 @@ pub enum UpdateProgress {
     Verifying,
 }
 use ring::{digest, signature};
+use rusterm_i18n as tr;
 use semver::Version;
 use serde_json::Value;
 use std::{
@@ -25,7 +26,6 @@ use tokio::sync::watch;
 const LATEST: &str = "https://api.github.com/repos/Anerson-Auf/Rusterm/releases/latest";
 const DOWNLOAD: &str = "https://github.com/Anerson-Auf/Rusterm/releases/download";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
-const INVALID: &str = "Invalid release metadata";
 const LIMIT: usize = 256 * 1024 * 1024;
 
 pub fn directory() -> Result<PathBuf, String> {
@@ -35,7 +35,7 @@ pub fn directory() -> Result<PathBuf, String> {
         .filter(|p| {
             cfg!(all(windows, target_arch = "x86_64")) && p.join("update-key.der").is_file()
         })
-        .ok_or_else(|| "Install Rusterm for Windows x64 to enable updates".into())
+        .ok_or_else(|| tr::install_for_updates().into())
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -45,7 +45,7 @@ fn now() -> u64 {
 }
 fn state() -> Result<PathBuf, String> {
     Ok(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Missing LocalAppData")?)
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(tr::local_app_data())?)
             .join("Rusterm")
             .join("Updates"),
     )
@@ -63,7 +63,8 @@ fn asset(v: &Version) -> String {
     format!("Rusterm-{v}-windows-x64-update.bin")
 }
 fn newer(tag: &str) -> Result<Option<Version>, String> {
-    let v = Version::parse(tag.strip_prefix('v').ok_or(INVALID)?).map_err(|_| INVALID)?;
+    let v = Version::parse(tag.strip_prefix('v').ok_or_else(tr::release_metadata)?)
+        .map_err(|_| tr::release_metadata())?;
     Ok((v.pre.is_empty()
         && v.build.is_empty()
         && v > Version::parse(CURRENT).expect("package version"))
@@ -83,23 +84,23 @@ async fn download(
         .get(url)
         .send()
         .await
-        .map_err(|_| "Could not connect to GitHub")?;
+        .map_err(|_| tr::github_error())?;
     if res.status() == 404 && url == LATEST {
         return Ok(Vec::new());
     }
     if !res.status().is_success() {
-        return Err(format!("GitHub returned {}", res.status()));
+        return Err(tr::github_status(res.status()));
     }
     let total = res.content_length();
     if total.is_some_and(|size| size > max as u64) {
-        return Err("Release asset too large".into());
+        return Err(tr::asset_size().into());
     }
     let started = Instant::now();
     let mut last_report = None;
     let mut data = Vec::with_capacity(total.unwrap_or_default() as usize);
-    while let Some(bytes) = res.chunk().await.map_err(|_| "Download interrupted")? {
+    while let Some(bytes) = res.chunk().await.map_err(|_| tr::download_interrupted())? {
         if data.len() + bytes.len() > max {
-            return Err("Release asset too large".into());
+            return Err(tr::asset_size().into());
         }
         data.extend_from_slice(&bytes);
         if let Some(tx) = progress {
@@ -113,12 +114,12 @@ async fn download(
                     total,
                     bytes_per_second: (data.len() as f64 / elapsed.as_secs_f64().max(0.1)) as u64,
                 })
-                .map_err(|_| "Update cancelled")?;
+                .map_err(|_| tr::update_cancelled())?;
             }
         }
     }
     if total.is_some_and(|n| n != data.len() as u64) {
-        return Err("Incomplete download. Please retry.".into());
+        return Err(tr::incomplete_download().into());
     }
     Ok(data)
 }
@@ -128,21 +129,28 @@ pub async fn check(manual: bool) -> Result<Option<String>, String> {
     if bytes.is_empty() {
         return Ok(None);
     }
-    let metadata: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+    let metadata: Value = serde_json::from_slice(&bytes).map_err(|_| tr::release_metadata())?;
     if metadata["draft"] != false || metadata["prerelease"] != false {
         return Ok(None);
     }
-    let Some(v) = newer(metadata["tag_name"].as_str().ok_or(INVALID)?)? else {
+    let Some(v) = newer(
+        metadata["tag_name"]
+            .as_str()
+            .ok_or_else(tr::release_metadata)?,
+    )?
+    else {
         return Ok(None);
     };
-    let assets = metadata["assets"].as_array().ok_or(INVALID)?;
+    let assets = metadata["assets"]
+        .as_array()
+        .ok_or_else(tr::release_metadata)?;
     let name = asset(&v);
     for expected in [name.clone(), format!("{name}.sig")] {
         if !assets
             .iter()
             .any(|a| a["name"].as_str() == Some(expected.as_str()) && a["state"] == "uploaded")
         {
-            return Err("The release does not have a signed Windows update yet".into());
+            return Err(tr::no_signed_update().into());
         }
     }
     if !manual
@@ -165,7 +173,7 @@ fn verify(v: &Version, key: &[u8], data: &[u8], sig: &[u8]) -> Result<(), String
     let payload = format!("Rusterm/windows-x64/app/{v}/{hex}");
     signature::UnparsedPublicKey::new(&signature::RSA_PKCS1_2048_8192_SHA256, key)
         .verify(payload.as_bytes(), sig)
-        .map_err(|_| "Update signature check failed. Update stopped.".into())
+        .map_err(|_| tr::signature_error().into())
 }
 pub async fn prepare(
     version: String,
@@ -175,23 +183,22 @@ pub async fn prepare(
     let key = tokio::fs::read(dir.join("update-key.der"))
         .await
         .map_err(|e| e.to_string())?;
-    let v = newer(&format!("v{version}"))?.ok_or(INVALID)?;
+    let v = newer(&format!("v{version}"))?.ok_or_else(tr::release_metadata)?;
     let url = format!("{DOWNLOAD}/v{v}/{}", asset(&v));
     let sig = download(&format!("{url}.sig"), 1024, None).await?;
     let data = download(&url, LIMIT, Some(&progress)).await?;
     progress
         .send(UpdateProgress::Verifying)
-        .map_err(|_| "Update cancelled")?;
+        .map_err(|_| tr::update_cancelled())?;
     tokio::task::spawn_blocking(move || {
         verify(&v, &key, &data, &sig)?;
         #[cfg(windows)]
-        return windows::stage(dir, v, &data, &sig)
-            .map_err(|e| format!("Cannot prepare update. {e}"));
+        return windows::stage(dir, v, &data, &sig).map_err(|e| tr::prepare_update(e));
         #[cfg(not(windows))]
-        Err::<ApplyUpdate, String>("Windows x64 is required".into())
+        Err::<ApplyUpdate, String>(tr::windows_required().into())
     })
     .await
-    .map_err(|_| "Update verification interrupted")?
+    .map_err(|_| tr::verification_interrupted())?
 }
 
 #[cfg(test)]

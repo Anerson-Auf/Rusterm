@@ -3,13 +3,27 @@ use gpui_kit::component::input::{Textarea, TextareaState};
 use rusterm_session::equipment::{self, Check, Device, Status};
 use tokio_util::sync::CancellationToken;
 
+enum Message {
+    Label(fn() -> &'static str),
+    ImportError(String),
+}
+
+impl Message {
+    fn text(&self) -> SharedString {
+        match self {
+            Self::Label(label) => label().into(),
+            Self::ImportError(error) => tr::import_error(error).into(),
+        }
+    }
+}
+
 pub(super) struct Equipment {
     pub visible: bool,
     user: Entity<InputState>,
     password: Entity<InputState>,
     commands: Entity<TextareaState>,
     pub(super) rows: Vec<(Device, Status)>,
-    message: String,
+    message: Message,
     importing: bool,
     confirming: bool,
     stop: Option<CancellationToken>,
@@ -19,23 +33,34 @@ impl Equipment {
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         Self {
             visible: false,
-            user: field(w, cx, "Логин SSH"),
+            user: field(w, cx, tr::ssh_user()),
             password: cx.new(|cx| {
                 InputState::new(w, cx)
                     .masked(true)
-                    .placeholder("Пароль на время проверки")
+                    .placeholder(tr::check_password())
             }),
             commands: cx.new(|cx| {
                 TextareaState::new(w, cx)
                     .auto_grow(2, 4)
-                    .placeholder("Команды SSH exec, по одной на строку")
+                    .placeholder(tr::commands_hint())
             }),
             rows: Vec::new(),
-            message: "XLSX, XLS, TXT, CSV, TSV. В первом столбце IP, во втором название.".into(),
+            message: Message::Label(tr::import_hint),
             importing: false,
             confirming: false,
             stop: None,
         }
+    }
+
+    pub(super) fn refresh_language(&self, w: &mut Window, cx: &mut Context<Workspace>) {
+        self.user
+            .update(cx, |field, cx| field.set_placeholder(tr::ssh_user(), w, cx));
+        self.password.update(cx, |field, cx| {
+            field.set_placeholder(tr::check_password(), w, cx)
+        });
+        self.commands.update(cx, |field, cx| {
+            field.set_placeholder(tr::commands_hint(), w, cx)
+        });
     }
 
     pub fn running(&self) -> bool {
@@ -64,18 +89,17 @@ impl Equipment {
                 Status::AuthFailed | Status::ChangedKey | Status::Uncertain(_)
             );
         }
-        self.message = if failed {
-            "Очередь прервана. Проверь результаты."
+        self.message = Message::Label(if failed {
+            tr::checks_failed
         } else if cancelled {
-            "Остановлено. Отправленная команда могла выполниться."
+            tr::checks_cancelled
         } else if blocked {
-            "Очередь остановлена. Проверь вход, ключ и результат команд."
+            tr::checks_blocked
         } else if self.rows.iter().any(|r| r.1 == Status::Untrusted) {
-            "Для новых адресов сначала войди через SSH."
+            tr::untrusted_devices
         } else {
-            "Все устройства проверены."
-        }
-        .into();
+            tr::all_checked
+        });
     }
 }
 
@@ -94,7 +118,7 @@ impl Workspace {
                     runtime
                         .spawn_blocking(move || equipment::import(&path))
                         .await
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Ошибка чтения файла"))),
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!(tr::read_error()))),
                 )
             } else {
                 None
@@ -105,10 +129,9 @@ impl Workspace {
                 match result {
                     Some(Ok(list)) => {
                         e.rows = list.into_iter().map(|d| (d, Status::Pending)).collect();
-                        e.message =
-                            "Для нового IP сначала войди по SSH и сверь ключ сервера.".into();
+                        e.message = Message::Label(tr::verify_device);
                     }
-                    Some(Err(error)) => e.message = format!("Список не заменён. {error}"),
+                    Some(Err(error)) => e.message = Message::ImportError(error.to_string()),
                     None => {}
                 }
                 cx.notify();
@@ -133,7 +156,7 @@ impl Workspace {
             .map(str::to_owned)
             .collect();
         if user.is_empty() || commands.is_empty() || e.password.read(cx).value().is_empty() {
-            e.message = "Введи логин, пароль и команды.".into();
+            e.message = Message::Label(tr::missing_credentials);
             cx.notify();
             return;
         }
@@ -151,21 +174,15 @@ impl Workspace {
         }
         cx.notify();
         if jobs.is_empty() {
-            e.message = "Нет адресов для запуска. Для новых устройств сначала войди по SSH.".into();
+            e.message = Message::Label(tr::no_eligible_devices);
             return;
         }
-        let detail = format!(
-            "Выбрано устройств {} из {}. Вход под именем {}. Команд на устройство {}.\nКаждая строка запускается отдельно. Недоступные адреса повторяются по кругу до остановки. Отменить выполненные команды нельзя.",
-            jobs.len(),
-            e.rows.len(),
-            user,
-            commands.len()
-        );
+        let detail = tr::run_summary(jobs.len(), e.rows.len(), &user, commands.len());
         let answer = w.prompt(
             PromptLevel::Warning,
-            "Выполнить команды на оборудовании?",
+            tr::confirm_commands(),
             Some(&detail),
-            &["Отмена", "Выполнить"],
+            &[tr::cancel(), tr::run()],
             cx,
         );
         e.confirming = true;
@@ -182,8 +199,7 @@ impl Workspace {
                 e.password.update(cx, |p, cx| p.set_value("", w, cx));
                 let stop = CancellationToken::new();
                 e.stop = Some(stop.clone());
-                e.message =
-                    "По одному устройству, пауза 2 с. Повтор недоступных через 30 с.".into();
+                e.message = Message::Label(tr::check_schedule);
                 let (updates, mut recv) = tokio::sync::mpsc::channel(16);
                 let task = this
                     .runtime
@@ -263,7 +279,7 @@ impl Workspace {
                                         .xsmall()
                                         .label("SSH")
                                         .disabled(e.busy())
-                                        .tooltip("Открыть профиль и сверить ключ")
+                                        .tooltip(tr::verify_profile())
                                         .on_click(cx.listener(move |this, _, w, cx| {
                                             this.load_profile(&profile, w, cx)
                                         })),
@@ -288,9 +304,9 @@ impl Workspace {
                         Button::new("import")
                             .small()
                             .label(if e.importing {
-                                "Чтение…"
+                                tr::reading()
                             } else {
-                                "Импорт списка"
+                                tr::import_list()
                             })
                             .disabled(e.busy())
                             .on_click(cx.listener(|this, _, _, cx| this.import_devices(cx))),
@@ -299,7 +315,7 @@ impl Workspace {
                         muted(cx)
                             .flex_1()
                             .truncate()
-                            .child(format!("Проверено {done} из {}", e.rows.len())),
+                            .child(tr::device_progress(done, e.rows.len())),
                     )
                     .when_else(
                         e.running(),
@@ -307,7 +323,7 @@ impl Workspace {
                             r.child(
                                 Button::new("stop-checks")
                                     .small()
-                                    .label("Остановить")
+                                    .label(tr::stop())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.equipment.stop();
                                         cx.notify();
@@ -319,7 +335,7 @@ impl Workspace {
                                 Button::new("run-checks")
                                     .primary()
                                     .small()
-                                    .label("Проверить")
+                                    .label(tr::check())
                                     .disabled(e.busy() || !e.rows.iter().any(|r| r.1.eligible()))
                                     .on_click(
                                         cx.listener(|this, _, w, cx| this.confirm_checks(w, cx)),
@@ -334,7 +350,7 @@ impl Workspace {
                         div().flex_1().min_w_0().child(
                             Input::new(&e.user)
                                 .id("equipment-user")
-                                .aria_label("Логин SSH")
+                                .aria_label(tr::ssh_user())
                                 .disabled(e.busy()),
                         ),
                     )
@@ -342,7 +358,7 @@ impl Workspace {
                         div().flex_1().min_w_0().child(
                             Input::new(&e.password)
                                 .id("equipment-password")
-                                .aria_label("Пароль SSH")
+                                .aria_label(tr::ssh_password())
                                 .disabled(e.busy()),
                         ),
                     ),
@@ -351,10 +367,10 @@ impl Workspace {
                 Textarea::new(&e.commands)
                     .h(px(76.))
                     .accessibility_id("equipment-commands")
-                    .aria_label("Команды SSH")
+                    .aria_label(tr::ssh_commands())
                     .disabled(e.busy()),
             )
-            .child(muted(cx).max_w_full().child(e.message.clone()))
+            .child(muted(cx).max_w_full().child(e.message.text()))
             .when(!e.rows.is_empty(), |r| r.child(list))
     }
 }

@@ -29,20 +29,40 @@ pub(super) struct Browser {
     navigation: Navigation,
     pub progress: Option<(u64, u64)>,
     pending: Option<CancellationToken>,
-    status: Option<String>,
+    status: Option<Notice>,
     transfer: bool,
     create: bool,
     location: Option<location::Location>,
     name: Entity<InputState>,
 }
 
+enum Notice {
+    Complete,
+    Stopped,
+    Copied,
+    Skipped(usize),
+    Error(String),
+}
+
+impl Notice {
+    fn text(&self) -> SharedString {
+        match self {
+            Self::Complete => tr::transfer_done().into(),
+            Self::Stopped => tr::queue_stopped().into(),
+            Self::Copied => tr::copied().into(),
+            Self::Skipped(count) => tr::skipped_remote(*count).into(),
+            Self::Error(error) => error.clone().into(),
+        }
+    }
+}
+
 fn pretty(n: u64) -> String {
     if n < 1024 {
-        format!("{n} Б")
+        tr::bytes(n)
     } else if n < 1048576 {
-        format!("{:.1} КиБ", n as f64 / 1024.)
+        tr::kib(n as f64 / 1024.)
     } else {
-        format!("{:.1} МиБ", n as f64 / 1048576.)
+        tr::mib(n as f64 / 1048576.)
     }
 }
 
@@ -65,9 +85,18 @@ impl Browser {
             transfer: false,
             create: false,
             location: None,
-            name: field(w, cx, "Имя папки"),
+            name: field(w, cx, tr::folder_name()),
         }
     }
+    pub(super) fn refresh_language(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {
+        if let Some(editor) = &mut self.location {
+            editor.refresh_language(w, cx);
+        }
+        self.name.update(cx, |field, cx| {
+            field.set_placeholder(tr::folder_name(), w, cx)
+        });
+    }
+
     pub(super) fn editing(&self) -> bool {
         self.create || self.location.is_some()
     }
@@ -94,12 +123,9 @@ impl Browser {
     }
     pub fn loaded(&mut self, list: Listing) {
         self.status = if self.transfer {
-            Some("Передача завершена".into())
+            Some(Notice::Complete)
         } else if list.skipped > 0 {
-            Some(format!(
-                "Пропущено ссылок и особых файлов, {}",
-                list.skipped
-            ))
+            Some(Notice::Skipped(list.skipped))
         } else {
             None
         };
@@ -123,7 +149,7 @@ impl Browser {
         self.queue = Queue::default();
         self.selected_local.clear();
         self.selected_remote.clear();
-        self.status = Some(error);
+        self.status = Some(Notice::Error(error));
         self.progress = None;
         self.pending = None;
     }
@@ -166,8 +192,7 @@ impl Tab {
             })
             .is_err()
         {
-            self.files
-                .failed("SFTP недоступен. Переподключись к серверу.".into());
+            self.files.failed(tr::sftp_unavailable().into());
         }
     }
 }
@@ -231,13 +256,13 @@ impl Workspace {
             .text_size(px(13.))
             .child(
                 row()
-                    .child(div().min_w_0().flex_1().truncate().child("Сервер"))
+                    .child(div().min_w_0().flex_1().truncate().child(tr::server()))
                     .child(
                         Button::new("upload")
                             .small()
                             .icon(IconName::ArrowUp)
-                            .tooltip("Загрузить файл")
-                            .accessibility_label("Загрузить файл")
+                            .tooltip(tr::upload_file())
+                            .accessibility_label(tr::upload_file())
                             .disabled(disabled)
                             .on_click(cx.listener(|this, _, _, cx| this.choose_transfer(None, cx))),
                     )
@@ -246,7 +271,7 @@ impl Workspace {
                             .small()
                             .ghost()
                             .icon(IconName::Plus)
-                            .label("Папка")
+                            .label(tr::folder())
                             .disabled(disabled)
                             .on_click(cx.listener(|this, _, w, cx| {
                                 if let Some(tab) = this.current_mut() {
@@ -282,19 +307,19 @@ impl Workspace {
                         div().flex_1().min_w_0().child(
                             Input::new(&browser.name)
                                 .id("folder-name")
-                                .aria_label("Имя папки")
+                                .aria_label(tr::folder_name())
                                 .small(),
                         ),
                     )
                     .child(
-                        icon("create", IconName::Check, "Создать папку")
+                        icon("create", IconName::Check, tr::create_folder())
                             .on_click(cx.listener(|this, _, w, cx| this.submit_directory(w, cx))),
                     ),
             );
         }
         if let Some(list) = &browser.list {
             if list.entries.is_empty() && !busy {
-                panel = panel.child(muted(cx).p_2().child("Папка пуста"));
+                panel = panel.child(muted(cx).p_2().child(tr::empty_folder()));
             }
             let view = cx.entity();
             let id = tab.id;

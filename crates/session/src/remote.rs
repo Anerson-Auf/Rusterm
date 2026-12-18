@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::{Context, Result};
+use rusterm_i18n as tr;
 use rusterm_sftp_engine::Files;
 use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshError, SshSession};
 use std::time::Duration;
@@ -40,11 +41,11 @@ async fn connect(
             let (reply, decision) = oneshot::channel();
             tx.send(Event::Verify(key.clone(), reply))
                 .await
-                .map_err(|_| anyhow::anyhow!("Вкладка закрыта"))?;
-            decision.await.context("Ключ не подтверждён")?;
+                .map_err(|_| anyhow::anyhow!(tr::tab_closed()))?;
+            decision.await.context(tr::key_rejected())?;
             tx.send(Event::State(SessionState::Connecting))
                 .await
-                .map_err(|_| anyhow::anyhow!("Вкладка закрыта"))?;
+                .map_err(|_| anyhow::anyhow!(tr::tab_closed()))?;
             Ok(SshSession::connect_with(config(Some(key)), authenticating).await?)
         }
         result => Ok(result?),
@@ -162,7 +163,7 @@ async fn file_worker(
                     FileAction::CreateDirectory(name) => fs.mkdir(path, &name).await?,
                 }
                 if stop.is_cancelled() {
-                    anyhow::bail!("Сеанс закрыт");
+                    anyhow::bail!(tr::session_closed());
                 }
                 fs.list(path).await
             };

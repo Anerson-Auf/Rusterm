@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use russh_sftp::{client::SftpSession, protocol::OpenFlags};
+use rusterm_i18n as tr;
 use rusterm_ssh_engine::SshSession;
 use std::{
     path::Path,
@@ -42,7 +43,7 @@ pub fn join(directory: &str, name: &str) -> Result<String> {
         !matches!(name, "" | "." | "..")
             && !name.contains(['/', '\\', '\0'])
             && !name.chars().any(char::is_control),
-        "Invalid file name"
+        tr::invalid_file()
     );
     Ok(format!("{}/{name}", directory.trim_end_matches('/')))
 }
@@ -66,7 +67,7 @@ fn safe_local_name(name: &str) -> Result<()> {
                 .any(|prefix| stem
                     .strip_prefix(prefix)
                     .is_some_and(|s| s.chars().count() == 1 && s.chars().all(char::is_numeric))),
-        "Invalid local file name"
+        tr::invalid_local_name()
     );
     Ok(())
 }
@@ -83,7 +84,7 @@ impl Files {
         let path = self.0.canonicalize(directory).await?.to_str()?.to_owned();
         ensure!(
             path.starts_with('/') && !path.chars().any(char::is_control),
-            "Invalid remote path"
+            tr::invalid_remote_path()
         );
         let mut entries = Vec::new();
         let mut skipped = 0;
@@ -128,7 +129,7 @@ impl Files {
         let remote = join(directory, name)?;
         safe_local_name(name)?;
         let target = destination.join(name);
-        ensure!(!target.try_exists()?, "File already exists");
+        ensure!(!target.try_exists()?, tr::file_exists());
         let mut input = self.0.open(remote).await?;
         let size = input.metadata().await?.len();
         let (file, temp) = tempfile::NamedTempFile::new_in(destination)?.into_parts();
@@ -136,9 +137,9 @@ impl Files {
         transfer(&mut input, &mut output, size, cancel, progress).await?;
         output.sync_all().await?;
         drop(output);
-        ensure!(!cancel.is_cancelled(), "Transfer cancelled");
+        ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
         temp.persist_noclobber(target)
-            .context("Cannot save download")?;
+            .context(tr::save_download())?;
         Ok(())
     }
 
@@ -152,14 +153,14 @@ impl Files {
         let name = local
             .file_name()
             .and_then(|s| s.to_str())
-            .context("Invalid file name")?;
+            .context(tr::invalid_file())?;
         let target = join(directory, name)?;
         let mut input = File::open(local).await?;
         let metadata = input.metadata().await?;
-        ensure!(metadata.is_file(), "Choose a regular file");
+        ensure!(metadata.is_file(), tr::regular_file());
         ensure!(
             !self.0.try_exists(target.as_str()).await?,
-            "File already exists"
+            tr::file_exists()
         );
         let temp = join(
             directory,
@@ -175,7 +176,7 @@ impl Files {
         let result = async {
             transfer(&mut input, &mut output, metadata.len(), cancel, progress).await?;
             output.shutdown().await?;
-            ensure!(!cancel.is_cancelled(), "Transfer cancelled");
+            ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
             self.0.rename(temp.as_str(), target).await?;
             Ok(())
         }
@@ -201,20 +202,20 @@ async fn transfer(
     progress(0, total);
     tokio::select! {
         biased;
-        _ = cancel.cancelled() => bail!("Transfer cancelled"),
+        _ = cancel.cancelled() => bail!(tr::transfer_cancelled()),
         result = async {
             loop {
                 let n = input.read(&mut buffer).await?;
                 if n == 0 { break; }
                 count += n as u64;
-                ensure!(count <= total, "Source file grew during transfer");
+                ensure!(count <= total, tr::source_grew());
                 output.write_all(&buffer[..n]).await?;
                 if last.elapsed() >= Duration::from_millis(100) {
                     progress(count, total);
                     last = Instant::now();
                 }
             }
-            ensure!(count == total, "Incomplete transfer");
+            ensure!(count == total, tr::incomplete_transfer());
             output.flush().await?;
             progress(count, total);
             Ok(())
