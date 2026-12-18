@@ -6,6 +6,7 @@ enum Request {
         id: SessionId,
         profile: Profile,
         fingerprint: Option<String>,
+        password: Option<rusterm_session::PasswordSave>,
     },
     Library(ServerChange),
 }
@@ -33,11 +34,12 @@ impl Store {
                                 id,
                                 profile,
                                 fingerprint,
+                                password,
                             } => {
                                 let trust = fingerprint.is_some();
                                 let result = match fingerprint {
                                     Some(pin) => writer.trust(&profile, &pin),
-                                    None => writer.remember(&profile),
+                                    None => writer.remember_login(&profile, password),
                                 };
                                 Update::Session(id, trust, result)
                             }
@@ -105,12 +107,21 @@ impl Store {
         if tab.saving {
             return;
         }
+        let password = if let Some(key) = &fingerprint {
+            if let Some(pending) = &mut tab.save_password {
+                pending.trust(key);
+            }
+            None
+        } else {
+            tab.save_password.take()
+        };
         if self
             .0
             .try_send(Request::Session {
                 id: tab.session.id,
                 profile,
                 fingerprint,
+                password,
             })
             .is_ok()
         {
@@ -148,6 +159,7 @@ mod tests {
                     id: SessionId(index as u64),
                     profile: profile.clone(),
                     fingerprint: fingerprint.map(String::from),
+                    password: None,
                 })
                 .await
                 .unwrap();

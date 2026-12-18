@@ -5,6 +5,8 @@ use gpui_kit::{base::TestSupportExt as _, component::input::InputEvent};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Ssh,
+    Library,
+    Recent(usize),
     Local,
     Equipment,
     Appearance,
@@ -21,6 +23,8 @@ impl Action {
     fn label(self) -> &'static str {
         match self {
             Self::Ssh => tr::new_server(),
+            Self::Library => tr::servers(),
+            Self::Recent(_) => tr::recent(),
             Self::Local => tr::local(),
             Self::Equipment => tr::equipment(),
             Self::Appearance => tr::appearance(),
@@ -40,6 +44,8 @@ impl Action {
         use IconName::*;
         match self {
             Self::Ssh => ("SSH", Plus, "Ctrl+Shift+T"),
+            Self::Library => ("hosts", HardDrive, ""),
+            Self::Recent(_) => ("", HardDrive, ""),
             Self::Local => ("PowerShell PTY", SquareTerminal, ""),
             Self::Equipment => ("devices", FolderClosed, ""),
             Self::Appearance => ("font theme color", Palette, ""),
@@ -58,6 +64,7 @@ pub(super) struct Palette {
     previous: Option<FocusHandle>,
     filtered: Option<SharedString>,
     rows: Vec<Action>,
+    recent: Vec<Profile>,
     cursor: usize,
     scroll: UniformListScrollHandle,
     _change: Subscription,
@@ -93,6 +100,7 @@ impl Workspace {
             previous,
             filtered: None,
             rows: Vec::new(),
+            recent: self.profiles.recent.clone(),
             cursor: 0,
             scroll: UniformListScrollHandle::default(),
             _change: change,
@@ -145,6 +153,7 @@ impl Workspace {
             };
             for action in [
                 Action::Ssh,
+                Action::Library,
                 Action::Local,
                 Action::Equipment,
                 Action::Appearance,
@@ -194,6 +203,11 @@ impl Workspace {
                     .into_iter()
                     .map(|(index, id)| Action::Server(index, id)),
             );
+            for (index, p) in palette.recent.iter().enumerate() {
+                if matches(&format!("{} {} {}", tr::recent(), p.label(), p.port)) {
+                    rows.push(Action::Recent(index));
+                }
+            }
         }
         let palette = self.commands.as_mut().unwrap();
         palette.filtered = Some(text);
@@ -217,10 +231,14 @@ impl Workspace {
             Action::Ssh => self.switch(None, w, cx),
             Action::Local => self.start(Target::Local, w, cx),
             Action::Appearance => self.open_colors(w, cx),
-            Action::Equipment => {
-                self.switch(None, w, cx);
-                self.equipment.visible = true;
-                self.focus.focus(w, cx);
+            Action::Equipment => self.show_equipment(w, cx),
+            Action::Library => self.open_library(w, cx),
+            Action::Recent(index) => {
+                if let Some(profile) = menu.recent.get(index)
+                    && self.profiles.recent.contains(profile)
+                {
+                    self.select_command_recent(index, profile, w, cx);
+                }
             }
             Action::Language => self.language.open = true,
             Action::Find => self.open_find(w, cx),
@@ -267,6 +285,9 @@ impl Workspace {
         let key = &event.keystroke;
         match key.key.as_str() {
             "escape" => self.choose_command(None, w, cx),
+            "k" if key.modifiers.control && !key.modifiers.shift => {
+                self.choose_command(None, w, cx)
+            }
             "p" if key.modifiers.control && key.modifiers.shift => self.choose_command(None, w, cx),
             "enter" => {
                 let Some(action) = menu.rows.get(menu.cursor).copied() else {
@@ -299,6 +320,18 @@ impl Workspace {
                     tab.label(),
                     format!("{}, {}", action.label(), tab.state.label()),
                     IconName::SquareTerminal,
+                )
+            }
+            Action::Recent(position) => {
+                let Some(profile) = self.commands.as_ref().and_then(|p| p.recent.get(position))
+                else {
+                    return div().h(px(42.)).into_any_element();
+                };
+                (
+                    ("command-recent", position).into(),
+                    profile.label(),
+                    format!("{}, {} {}", tr::recent(), tr::port(), profile.port),
+                    IconName::HardDrive,
                 )
             }
             Action::Server(position, id) => {
@@ -358,11 +391,16 @@ impl Workspace {
             .into_any_element()
     }
 
-    pub(super) fn command_page(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+    pub(super) fn command_overlay(
+        &self,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let view = cx.entity();
         let count = palette.rows.len();
         let theme = colors(cx);
         let panel = column()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.move_command(1, cx)))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.move_command(-1, cx)))
             .capture_action(cx.listener(|this, _: &MovePageDown, _, cx| this.move_command(6, cx)))
@@ -403,11 +441,22 @@ impl Workspace {
                     .child(muted(cx).flex_1().child(tr::command_keys()))
                     .child(muted(cx).child(count.to_string())),
             );
-        column()
-            .flex_1()
+        let overlay = column()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(rgba(0x00000066))
             .px_4()
-            .py_3()
+            .pt(px(54.))
+            .pb_3()
             .items_center()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, w, cx| {
+                    cx.stop_propagation();
+                    this.choose_command(None, w, cx);
+                }),
+            )
             .child(if count == 0 {
                 panel.child(muted(cx).p_3().child(tr::find_none()))
             } else {
@@ -430,6 +479,7 @@ impl Workspace {
                     .min_h_0()
                     .flex_1(),
                 )
-            })
+            });
+        deferred(overlay).with_priority(3)
     }
 }

@@ -27,7 +27,7 @@ Choose SSH, enter the host, port and username, then enter a password, pick a key
 
 Choose Split to keep the terminal beside the files. Choose Files to give both directories the full window. Use the download arrow next to a file to choose a local destination.
 
-Rusterm stores recent connections, key paths, agent fingerprints and trusted host keys in `%LOCALAPPDATA%\Rusterm\profiles.sqlite3`. Passwords and key passphrases stay out of the database.
+Rusterm stores recent connections, key paths, agent fingerprints and trusted host keys in `%LOCALAPPDATA%\Rusterm\profiles.sqlite3`. Passwords and key passphrases stay out of the database. On Windows you can [save a password](docs/servers.md#saved-passwords-on-windows) for a single server in Credential Manager.
 
 On first use Rusterm imports `profiles.json`, keeps the original and saves a [backup](docs/profile-storage.md).
 
@@ -35,6 +35,8 @@ On first use Rusterm imports `profiles.json`, keeps the original and saves a [ba
 
 | Action | Keys |
 | --- | --- |
+| Find a server, tab or action | `Ctrl+K` |
+| Complete a folder path | `↑` / `↓` then `Tab` |
 | Open the connection form | `Ctrl+Shift+T` |
 | Search servers in the connection form | `Ctrl+F` |
 | Next or previous tab | `Ctrl+Tab` or `Ctrl+Shift+Tab` |
