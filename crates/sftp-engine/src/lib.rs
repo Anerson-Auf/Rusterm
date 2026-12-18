@@ -24,6 +24,7 @@ pub struct Files(SftpSession);
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub name: String,
+    pub hidden: bool,
     pub directory: bool,
     pub size: u64,
 }
@@ -59,6 +60,7 @@ impl Listing {
             return;
         }
         self.entries.push(Entry {
+            hidden: name.starts_with('.'),
             name,
             directory: kind.is_dir(),
             size: attrs.len(),

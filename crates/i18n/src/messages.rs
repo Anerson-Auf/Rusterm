@@ -161,6 +161,16 @@ labels! {
     folder_stopped: "Stopped reading the folder.", "Чтение папки остановлено.";
     folder_too_large: "The folder listing exceeds 64 MiB.", "Размер списка файлов превышает 64 МиБ.";
     folder_empty_packet: "The server returned an empty directory packet.", "Сервер вернул пустой пакет вместо списка файлов.";
+    filter_files: "Filter files", "Фильтр файлов";
+    sort_name: "Name", "Имя";
+    sort_size: "Size", "Размер";
+    sort_by_name: "Sort by name", "Сортировать по имени";
+    sort_by_size: "Sort by size", "Сортировать по размеру";
+    sort_ascending: "Sort ascending", "По возрастанию";
+    sort_descending: "Sort descending", "По убыванию";
+    show_hidden: "Show hidden files", "Показать скрытые файлы";
+    hide_hidden: "Hide hidden files", "Не показывать скрытые файлы";
+    no_files_match: "No matching files", "Совпадений нет";
     cached_folder: "Cached folder, checking for changes", "Папка из кэша, проверяю изменения";
     reading_folder: "Reading folder", "Чтение папки";
     stop_queue: "Stop queue", "Остановить очередь";
