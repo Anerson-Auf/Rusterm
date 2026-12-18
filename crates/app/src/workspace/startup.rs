@@ -36,9 +36,14 @@ impl Workspace {
                 .map(|tab| match &tab.profile {
                     None => layout::Tab::Local,
                     Some(profile) => {
-                        let (view, width) = tab
-                            .restore_files
-                            .unwrap_or((tab.files.layout, tab.files.split));
+                        let (view, width) = tab.restore_files.unwrap_or_else(|| {
+                            (
+                                tab.files.layout,
+                                tab.files
+                                    .restored_split
+                                    .unwrap_or_else(|| self.file_layout.split()),
+                            )
+                        });
                         layout::Tab::ssh(
                             profile,
                             tab.server_id,

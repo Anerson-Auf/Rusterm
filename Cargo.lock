@@ -380,13 +380,14 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app"
-version = "0.2.4"
+version = "0.2.7"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
  "embed-resource",
  "gpui-kit",
  "rand 0.10.5",
+ "raw-window-handle",
  "reqwest 0.13.5",
  "ring",
  "russh",
@@ -7390,14 +7391,14 @@ dependencies = [
 
 [[package]]
 name = "rusterm-i18n"
-version = "0.2.4"
+version = "0.2.7"
 dependencies = [
  "sys-locale",
 ]
 
 [[package]]
 name = "rusterm-session"
-version = "0.2.4"
+version = "0.2.7"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7406,6 +7407,7 @@ dependencies = [
  "encoding_rs",
  "portable-pty",
  "rand 0.10.5",
+ "ring",
  "rusqlite",
  "russh",
  "russh-sftp",
@@ -7428,7 +7430,7 @@ dependencies = [
 
 [[package]]
 name = "rusterm-sftp-engine"
-version = "0.2.4"
+version = "0.2.7"
 dependencies = [
  "anyhow",
  "russh-sftp",
@@ -7442,7 +7444,7 @@ dependencies = [
 
 [[package]]
 name = "rusterm-ssh-engine"
-version = "0.2.4"
+version = "0.2.7"
 dependencies = [
  "aws-lc-rs",
  "eyre",
@@ -7457,7 +7459,7 @@ dependencies = [
 
 [[package]]
 name = "rusterm-terminal"
-version = "0.2.4"
+version = "0.2.7"
 dependencies = [
  "alacritty_terminal",
  "rusterm-i18n",
@@ -7465,7 +7467,7 @@ dependencies = [
 
 [[package]]
 name = "rusterm-transfer"
-version = "0.2.4"
+version = "0.2.7"
 dependencies = [
  "tokio",
  "tokio-util",

@@ -74,6 +74,15 @@ fn live_ssh_moves_between_windows_and_survives_closing_its_first_window(cx: &mut
     wait(cx, &runtime, &target, |v| {
         contains(v, "before") && v.current().unwrap().session.latency().is_some()
     });
+    cx.update_window(peer.window, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("status-count").visible());
+        assert_eq!(
+            w.find("status-count").label().as_deref(),
+            Some(rusterm_i18n::online_count(1, 1).as_str())
+        );
+    })
+    .unwrap();
     cx.simulate_window_resize(peer.window, size(px(580.), px(430.)));
     cx.update_window(peer.window, |_, w, cx| {
         w.render_frame(cx);
@@ -82,6 +91,7 @@ fn live_ssh_moves_between_windows_and_survives_closing_its_first_window(cx: &mut
         assert_eq!(v.strip.pinned, 1);
         assert!(w.find("status-connection").label().unwrap().contains("SSH"));
         assert!(w.find("status-rtt").visible());
+        assert!(w.find_all("status-count").is_empty());
         assert!(w.find("status-rtt").bounds().right() <= px(580.));
         assert!(w.find("status-grid").bounds().right() < w.find("status-rtt").bounds().left());
         assert_eq!(v.manager.active(), 1);
@@ -156,6 +166,7 @@ fn busy_window_declines_a_move_and_then_accepts_without_losing_the_tab(cx: &mut 
         .unwrap();
     let (source, handle) = first(cx, Profiles::default(), &runtime);
     cx.update_window(handle, |_, w, cx| {
+        source.read(cx).file_layout.set_split(0.7);
         w.render_frame(cx);
         w.press("ctrl-shift-p", cx);
         w.input("new window", cx);
@@ -166,6 +177,9 @@ fn busy_window_declines_a_move_and_then_accepts_without_losing_the_tab(cx: &mut 
     let peer = cx.update(|cx| source.read(cx).windows.others().pop().unwrap());
     let target = peer.view.upgrade().unwrap();
     cx.update_window(peer.window, |_, w, cx| {
+        assert_eq!(target.read(cx).file_layout.split(), 0.7);
+        target.read(cx).file_layout.set_collapsed(true);
+        assert!(source.read(cx).file_layout.collapsed());
         w.render_frame(cx);
         w.press("ctrl-shift-k", cx);
     })

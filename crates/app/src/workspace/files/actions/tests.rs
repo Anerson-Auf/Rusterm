@@ -108,6 +108,22 @@ fn actions_stay_with_the_confirmed_folder_and_delete_requires_an_explicit_click(
     })
     .unwrap();
     cx.run_until_parked();
+    let open_menu = |cx: &mut gpui_kit::TestAppContext, row: &str, keyboard: bool| {
+        cx.update_window(handle.into(), |_, w, cx| {
+            w.render_frame(cx);
+            let id = view.read(cx).current().unwrap().session.id.0;
+            let name = gpui_kit::SharedString::from(format!("{id}-{row}"));
+            if keyboard {
+                w.click(name, cx);
+                w.press("shift-f10", cx);
+            } else {
+                w.right_click(name, cx);
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    open_menu(cx, "local-данные", false);
     cx.update_window(handle.into(), |_, w, cx| {
         w.render_frame(cx);
         assert!(temp.path().join("данные").is_file());
@@ -116,6 +132,62 @@ fn actions_stay_with_the_confirmed_folder_and_delete_requires_an_explicit_click(
             1
         );
         assert!(jobs.is_empty());
+        assert!(w.find("popup-menu").visible());
+        w.within("popup-menu").click(3usize, cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("change-value").value(), Some("данные"));
+        w.press("escape", cx);
+    })
+    .unwrap();
+    for (index, confirm) in [(1usize, "confirm-folder-copy"), (7, "confirm-delete")] {
+        open_menu(cx, "remote-log", false);
+        cx.update_window(handle.into(), |_, w, cx| {
+            w.render_frame(cx);
+            w.within("popup-menu").click(index, cx);
+            w.render_frame(cx);
+            assert!(w.find(confirm).visible());
+            w.press("enter", cx);
+            assert!(jobs.is_empty());
+            w.press("escape", cx);
+        })
+        .unwrap();
+    }
+    open_menu(cx, "local-данные", false);
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        view.update(cx, |v, _| {
+            let files = &mut v.current_mut().unwrap().files;
+            std::sync::Arc::get_mut(files.list.as_mut().unwrap())
+                .unwrap()
+                .path = "/different".into();
+        });
+        w.within("popup-menu").click(0usize, cx);
+        assert!(jobs.is_empty());
+        view.update(cx, |v, cx| {
+            let files = &mut v.current_mut().unwrap().files;
+            std::sync::Arc::get_mut(files.list.as_mut().unwrap())
+                .unwrap()
+                .path = "/var".into();
+            cx.notify();
+        });
+    })
+    .unwrap();
+    open_menu(cx, "local-данные", true);
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        assert!(!w.find_all("popup-menu").is_empty(), "Shift+F10");
+        w.within("popup-menu").click(0usize, cx);
+        let upload = jobs.try_recv().unwrap();
+        assert_eq!(upload.directory, "/var");
+        let FileAction::Upload(source) = upload.action else {
+            panic!("expected upload")
+        };
+        assert_eq!(source.path(), temp.path().join("данные"));
+        view.update(cx, |v, cx| {
+            v.current_mut().unwrap().files.cancelled();
+            cx.notify();
+        });
+        w.render_frame(cx);
         let open = ("remote-actions", 0usize);
         w.click(open, cx);
         w.click("copy-folder", cx);
