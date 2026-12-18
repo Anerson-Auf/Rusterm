@@ -1,6 +1,6 @@
 # SSH and SFTP in the same tab
 
-Use the controls above the shell to switch between the terminal, a split workspace and a full file browser. Switching views keeps the session and both folders open. Drag the divider to adjust the split. In a narrow window the split shows the remote directory next to the terminal. Use the full file browser to see both directories.
+Use the controls above the shell to switch between the terminal, a split workspace and a full file browser. Switching views keeps the session and both folders open. Drag the divider to adjust the split. The split ratio and collapsed state of the transfer panel apply across tabs and are saved when you exit. In a narrow window the split shows the remote directory next to the terminal. Use the full file browser to see both directories.
 
 The computer pane opens in Downloads or your home directory. Use the folder button to choose another location or drive. The server pane starts in the SSH account's working directory.
 
@@ -9,6 +9,8 @@ The computer pane opens in Downloads or your home directory. Use the folder butt
 Click a parent name in the path to jump to that folder. Click the current folder to select the full path and see every parent up to the root.
 
 Enter a full path such as `D:\Releases` on your computer or `/var/log` on the server. Press Enter to open it or Esc to cancel. The copy button copies the full path, even if the pane is narrow.
+
+Type part of an absolute folder path to see matching directories. Use the arrow keys to select a suggestion. Tab or a click completes the folder and lets you continue typing. Enter opens the selected folder or the exact path you typed. Esc cancels the edit. Windows drive paths match regardless of case, while server paths are case-sensitive.
 
 The mouse Back and Forward buttons act on the pane under the pointer. To return to a folder after a jump, use Back. Up opens the parent instead.
 
@@ -27,6 +29,8 @@ Drag a file to the other pane or onto a folder in it. To copy multiple files, ho
 Across tabs, Rusterm runs up to four transfers at once, with up to two sharing the same verified SSH host key. Aliases for the same key share the limit. A waiting tab can still use its shell. Stop cancels a wait before the transfer opens a file.
 
 During a transfer the progress bar shows the byte count. Speed and remaining time use recent samples from the current file, excluding time spent waiting for a slot. The estimate starts after at least a quarter second of data and excludes the final rename and folder refresh.
+
+Each pane shows the number and combined size of selected files. The Transfers panel shows progress, speed over the last five seconds, estimated time remaining and pending files. Remove a waiting item with its close button or stop the whole queue from the panel header, even when collapsed. The sidebar shortcut opens the transfer panel. History keeps the last 100 results for this connection in memory.
 
 Pause stops at a block boundary and frees a slot for another tab. The open file and its temporary copy stay with the SSH session. Resume waits for a slot, checks the source size and modification time and continues from the same offset. A changed or missing timestamp stops the copy. A replacement with the same size and timestamp can go undetected. Stop also works while paused. After a disconnect, restart the transfer.
 
