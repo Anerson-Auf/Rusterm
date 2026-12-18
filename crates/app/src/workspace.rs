@@ -4,8 +4,11 @@ use appearance::colors;
 mod commands;
 mod connect;
 mod equipment;
+mod file_layout;
 mod files;
+pub(crate) use file_layout::FileLayout;
 pub(crate) mod language;
+mod navigation;
 mod panes;
 mod paste;
 pub(crate) mod shortcuts;
@@ -127,6 +130,7 @@ impl Tab {
 }
 
 pub struct Workspace {
+    pub(crate) file_layout: FileLayout,
     runtime: Handle,
     manager: SessionManager,
     retry: Option<usize>,
@@ -166,6 +170,7 @@ impl Workspace {
             Err(error) => (Profiles::default(), Some(error.to_string())),
         };
         let mut this = Self {
+            file_layout: FileLayout::default(),
             manager: SessionManager::new(runtime.clone()),
             store: store::Store::new(profiles.writer.take(), window, cx),
             retry: None,
@@ -250,6 +255,10 @@ impl Workspace {
     }
 
     fn switch(&mut self, id: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.current_mut() {
+            tab.files.close_location();
+        }
+        self.commands = None;
         self.retry = None;
         self.paste = None;
         self.find = None;
@@ -373,7 +382,7 @@ impl Workspace {
                             if tab.state.ready()
                                 && let Some((layout, width)) = tab.restore_files.take()
                             {
-                                tab.files.split = width;
+                                tab.files.restored_split = Some(width);
                                 this.apply_file_layout(attempt, layout, cx);
                             }
                         }
@@ -522,41 +531,23 @@ impl Workspace {
             .bg(rgb(colors(cx).palette.panel))
             .border_b_1()
             .border_color(rgb(colors(cx).border))
-            .px_3()
+            .gap_1()
+            .pl_0()
+            .pr_2()
             .child(tabs)
-            .child(self.language_button(cx))
-            .child(
-                icon("colors", IconName::Palette, tr::appearance())
-                    .on_click(cx.listener(|this, _, w, cx| this.open_colors(w, cx))),
-            )
-            .child(
-                Button::new("equipment")
-                    .ghost()
-                    .small()
-                    .label(tr::equipment())
-                    .aria_selected(self.equipment.visible)
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        this.switch(None, w, cx);
-                        this.equipment.visible = true;
-                        this.focus.focus(w, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("local")
-                    .ghost()
-                    .small()
-                    .label(tr::local())
-                    .on_click(cx.listener(|this, _, w, cx| this.start(Target::Local, w, cx))),
-            )
             .child(
                 Button::new("new")
-                    .primary()
+                    .ghost()
                     .small()
                     .icon(IconName::Plus)
-                    .label("SSH")
+                    .accessibility_label(tr::new_server())
                     .tooltip(format!("{} ({})", tr::new_server(), Binding::New.hint(cx)))
                     .on_click(cx.listener(|this, _, w, cx| this.switch(None, w, cx))),
+            )
+            .when_some(
+                self.current()
+                    .filter(|t| t.profile.is_some() && t.state.ready()),
+                |r, t| r.child(self.file_modes(t, w, cx)),
             )
     }
 
@@ -609,19 +600,7 @@ impl Workspace {
         } else if k.modifiers.control && k.key == "tab" && self.choosing_pane() {
             self.pick_adjacent(k.modifiers.shift, w, cx);
         } else if k.modifiers.control && k.key == "tab" && !self.tabs.is_empty() {
-            let n = self.tabs.len();
-            let i = self
-                .tabs
-                .iter()
-                .position(|t| Some(t.id) == self.active)
-                .map_or(0, |i| {
-                    if k.modifiers.shift {
-                        (i + n - 1) % n
-                    } else {
-                        (i + 1) % n
-                    }
-                });
-            self.switch(Some(self.tabs[i].id), w, cx);
+            self.cycle(k.modifiers.shift, w, cx);
         } else if k.key == "escape"
             && let Some(tab) = self.current()
             && !tab.state.closed()
@@ -651,8 +630,6 @@ impl Render for Workspace {
         self.filter_commands(cx);
         let content = if let Some(editor) = &self.shortcuts {
             self.shortcut_page(editor, cx).into_any_element()
-        } else if let Some(menu) = &self.commands {
-            self.command_page(menu, cx).into_any_element()
         } else if self.editor.is_some() {
             self.appearance_page(cx).into_any_element()
         } else if let Some(paste) = &self.paste {
@@ -700,39 +677,39 @@ impl Render for Workspace {
             .text_color(rgb(colors(cx).palette.text))
             .text_size(px(14.))
             .capture_key_down(cx.listener(Self::shortcuts))
+            .relative()
+            .child(self.title(window, cx))
             .child(
-                gpui_kit::component::TitleBar::new().child(
-                    row()
-                        .px_2()
-                        .text_size(px(12.))
-                        .child(
-                            Icon::new(IconName::SquareTerminal)
-                                .text_color(rgb(colors(cx).palette.accent)),
-                        )
-                        .child("Rusterm")
-                        .when(self.commands.is_none() && self.commands_allowed(), |r| {
-                            r.child(
-                                icon("commands", IconName::Search, tr::command_palette())
-                                    .label(Binding::Commands.hint(cx))
-                                    .on_click(
-                                        cx.listener(|this, _, w, cx| this.open_commands(w, cx)),
-                                    ),
+                row()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .gap_0()
+                    .when(
+                        self.editor.is_none() && self.paste.is_none() && self.shortcuts.is_none(),
+                        |r| r.child(self.rail(cx)),
+                    )
+                    .child(
+                        column()
+                            .flex_1()
+                            .when(self.editor.is_none() && self.shortcuts.is_none(), |d| {
+                                d.child(self.header(window, cx))
+                            })
+                            .when(self.editor.is_none() && self.language.open, |d| {
+                                d.child(self.language_options(cx))
+                            })
+                            .when(
+                                self.editor.is_none()
+                                    && self.commands.is_none()
+                                    && self.shortcuts.is_none(),
+                                |root| root.children(self.layout_notice(cx)),
                             )
-                        }),
-                ),
+                            .child(content),
+                    ),
             )
-            .when(
-                self.commands.is_none() && self.shortcuts.is_none() && self.editor.is_none(),
-                |d| d.child(self.header(window, cx)),
-            )
-            .when(self.editor.is_none() && self.language.open, |d| {
-                d.child(self.language_options(cx))
-            })
-            .when(
-                self.editor.is_none() && self.commands.is_none() && self.shortcuts.is_none(),
-                |root| root.children(self.layout_notice(cx)),
-            )
-            .child(content)
             .when(self.editor.is_none(), |d| d.child(self.footer(cx)))
+            .when_some(self.commands.as_ref(), |d, menu| {
+                d.child(self.command_overlay(menu, cx))
+            })
     }
 }

@@ -28,7 +28,7 @@ pub(super) struct Review {
     count: usize,
     cursor: usize,
     scroll: UniformListScrollHandle,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
 }
 
 impl Review {
