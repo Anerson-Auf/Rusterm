@@ -1,4 +1,5 @@
 mod cache;
+mod crumbs;
 mod filter;
 mod history;
 mod layout;
@@ -367,7 +368,12 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn file_panel(&self, tab: &Tab, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn file_panel(
+        &self,
+        tab: &Tab,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let browser = &tab.files;
         let busy = browser.busy();
         let disabled = busy || browser.list.is_none();
@@ -413,7 +419,7 @@ impl Workspace {
                             })),
                     ),
             )
-            .child(self.location_row(browser, Side::Remote, cx))
+            .child(self.location_row(browser, Side::Remote, width, cx))
             .when_some(self.filter_bar(browser, Side::Remote, cx), |panel, bar| {
                 panel.child(bar)
             });

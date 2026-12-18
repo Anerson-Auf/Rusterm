@@ -107,10 +107,11 @@ impl Workspace {
             .bg(rgb(colors(cx).palette.panel))
             .when(paired, |d| d.child(self.transfer_buttons(files, cx)));
         let mut panes = row().flex_1().items_stretch().min_h_0().gap_0();
+        let width = if paired { space / 2. } else { space };
         if paired {
-            panes = panes.child(self.local_panel(tab, cx));
+            panes = panes.child(self.local_panel(tab, width, cx));
         }
-        panes = panes.child(self.file_panel(tab, cx));
+        panes = panes.child(self.file_panel(tab, width, cx));
         group = group.child(panes);
         if files.pending.is_some() {
             let name = files.queue.current.as_deref().unwrap_or(if files.transfer {
