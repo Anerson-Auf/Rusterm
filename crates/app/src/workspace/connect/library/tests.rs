@@ -1,0 +1,307 @@
+use super::{Filter, Index, Item};
+use crate::workspace::{Profile, Profiles, Workspace};
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Entity, TestAppContext, base::Root, px, size, test::TestWindowExt,
+};
+use rusterm_session::SavedServer;
+use rusterm_session::{LoginKey, Server};
+
+fn sample(n: usize) -> SavedServer {
+    SavedServer {
+        id: n as i64 + 1,
+        server: Server {
+            name: format!("Database {n:05}"),
+            folder: if n % 2 == 0 { "Production/SQL" } else { "Lab" }.into(),
+            tags: vec!["реплика".into()],
+            favorite: n % 2 == 0,
+            color: Some(0xebbd82),
+            profile: Profile {
+                host: format!("host-{n}"),
+                user: "ops".into(),
+                port: 22,
+                key: None,
+            },
+        },
+    }
+}
+
+#[test]
+fn folders_and_fuzzy_search_across_saved_fields() {
+    let mut p = Profiles::default();
+    p.saved = (0..100).map(sample).collect();
+    let mut index = Index::new(&p);
+    assert_eq!(
+        index.rows,
+        [
+            Item::Folder("Lab".into(), 50),
+            Item::Folder("Production".into(), 50)
+        ]
+    );
+    index.folder = "Production".into();
+    index.filter(&p, "");
+    assert_eq!(index.rows, [Item::Folder("Production/SQL".into(), 50)]);
+    index.folder = "Production/SQL".into();
+    index.filter(&p, "");
+    assert_eq!(index.rows.len(), 50);
+    index.filter(&p, "db00071");
+    assert_eq!(index.rows, [Item::Saved(71, 72)]);
+    index.filter(&p, "РЕПЛИКА");
+    assert_eq!(index.rows.len(), 100);
+    index.filter = Filter::Favorites;
+    index.filter(&p, "host-71");
+    assert!(index.rows.is_empty());
+    index.filter(&p, "host-72");
+    assert_eq!(index.rows, [Item::Saved(72, 73)]);
+    index.filter(&p, "prsql host-72");
+    assert_eq!(index.rows, [Item::Saved(72, 73)]);
+}
+
+fn workspace(
+    cx: &mut TestAppContext,
+    profiles: Profiles,
+) -> (tokio::runtime::Runtime, Entity<Workspace>, AnyWindowHandle) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::workspace::appearance::apply(crate::workspace::appearance::default_palette(), cx);
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut view = None;
+    let handle = cx.open_window(size(px(1140.), px(744.)), |w, cx| {
+        let workspace = cx.new(|cx| {
+            Workspace::with_profiles(
+                runtime.handle().clone(),
+                Ok(profiles),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        view = Some(workspace.clone());
+        Root::new(workspace, w, cx)
+    });
+    (runtime, view.unwrap(), handle.into())
+}
+
+#[gpui_kit::test]
+fn thousands_of_servers_share_a_virtual_list_and_keyboard_selection(cx: &mut TestAppContext) {
+    let mut profiles = Profiles::default();
+    profiles.saved = (0..5000)
+        .map(|i| {
+            let mut item = sample(i);
+            item.server.folder.clear();
+            item
+        })
+        .collect();
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find(("saved-server", 1usize)).visible());
+        assert!(w.find_all(("saved-server", 4901usize)).is_empty());
+        let mounted = (1..=100usize)
+            .filter(|id| !w.find_all(("saved-server", *id)).is_empty())
+            .count();
+        assert!(mounted < 14, "mounted {mounted} rows");
+        w.click("server-stars", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).form.library.index.rows.len(), 2500);
+        w.click("server-search", cx);
+        for _ in 0..15 {
+            w.press("down", cx);
+        }
+        w.render_frame(cx);
+        assert!(w.find(("saved-server", 31usize)).visible());
+        assert!(w.find_all(("saved-server", 1usize)).is_empty());
+        let before = view
+            .read(cx)
+            .form
+            .library
+            .scroll
+            .0
+            .borrow()
+            .base_handle
+            .offset()
+            .y;
+        view.update(cx, |this, cx| {
+            let mut profiles = Profiles::default();
+            let mut added = sample(5000);
+            added.server.name = "AAA".into();
+            added.server.folder.clear();
+            profiles.saved = std::iter::once(added)
+                .chain(this.profiles.saved.iter().cloned())
+                .collect();
+            this.show_profiles(profiles, cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let list = &view.read(cx).form.library;
+        assert_eq!(list.cursor, 16);
+        assert_eq!(
+            list.scroll.0.borrow().base_handle.offset().y,
+            before - px(super::ROW_HEIGHT)
+        );
+        assert!(w.find(("saved-server", 31usize)).visible());
+        w.input("host-4998", cx);
+        assert_eq!(
+            view.read(cx).form.library.search.read(cx).value(),
+            "host-4998"
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).form.library.index.rows.len(), 1);
+        assert!(w.find(("saved-server", 4999usize)).visible());
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("host").value(), Some("host-4998"));
+        assert!(view.read(cx).tabs.is_empty());
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(580.), px(530.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find_all("server-search").is_empty());
+        w.click("show-servers", cx);
+        w.render_frame(cx);
+        assert!(w.find("server-search").visible());
+        assert!(w.find("server-recent").bounds().right() <= px(580.));
+        w.click("server-all", cx);
+        w.render_frame(cx);
+        assert!(w.find(("saved-server", 5001usize)).visible());
+        w.click(("saved-server", 1usize), cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("host").value(), Some("host-0"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn double_click_does_not_reuse_the_previous_password(cx: &mut TestAppContext) {
+    let mut profiles = Profiles::default();
+    let mut file = sample(0);
+    file.server.profile.key = Some(LoginKey::File("key".into()));
+    file.server.folder.clear();
+    let mut password = sample(1);
+    password.server.folder.clear();
+    profiles.saved = vec![file, password].into();
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("secret", cx);
+        w.input("old entry", cx);
+        w.double_click(("saved-server", 2usize), cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).tabs.is_empty());
+        assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+        assert_eq!(w.find("host").value(), Some("host-1"));
+        w.double_click(("saved-server", 1usize), cx);
+        assert_eq!(view.read(cx).tabs.len(), 1);
+        assert_eq!(
+            view.read(cx)
+                .current()
+                .unwrap()
+                .profile
+                .as_ref()
+                .unwrap()
+                .host,
+            "host-0"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn editor_writes_only_saved_fields_and_requires_delete_confirmation(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_runtime, view, handle) = workspace(cx, Profiles::open(tmp.path()).unwrap());
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("host", cx);
+        w.input("db.example", cx);
+        w.click("user", cx);
+        w.input("ops", cx);
+        w.click("secret", cx);
+        w.input("local-only", cx);
+        w.click("save-server", cx);
+        w.render_frame(cx);
+        assert!(w.find_all("secret").is_empty());
+        assert_eq!(w.find("server-name").value(), Some("ops@db.example"));
+        w.click("server-folder", cx);
+        w.input("Production/SQL", cx);
+        w.click("server-tags", cx);
+        w.input("nightly, reports", cx);
+        w.click("server-favorite", cx);
+        w.click(("server-color", 2usize), cx);
+        w.click("commit-server", cx);
+        assert!(view.read(cx).form.library.busy);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let reopened = Profiles::open(tmp.path()).unwrap();
+    assert_eq!(reopened.saved.len(), 1);
+    let s = &reopened.saved[0].server;
+    assert_eq!(
+        s.profile,
+        Profile {
+            host: "db.example".into(),
+            port: 22,
+            user: "ops".into(),
+            key: None
+        }
+    );
+    assert_eq!(s.color, Some(0x74c59a));
+    assert!(s.favorite);
+    assert_eq!(s.tags, ["nightly", "reports"]);
+    assert_eq!(s.folder, "Production/SQL");
+    assert!(reopened.recent.is_empty());
+    assert!(reopened.fingerprint(&s.profile).is_none());
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find(("saved-server", 1usize)).visible());
+        w.click("server-up", cx);
+        w.render_frame(cx);
+        w.click("group-Production/SQL", cx);
+        w.render_frame(cx);
+        w.click(("saved-server", 1usize), cx);
+        w.render_frame(cx);
+        w.click("save-server", cx);
+        w.render_frame(cx);
+        assert!(w.find("copy-server").bounds().right() <= w.find("commit-server").bounds().left());
+        w.click("copy-server", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).profiles.saved.len(), 2);
+        w.click("save-server", cx);
+        w.render_frame(cx);
+        w.click("remove-server", cx);
+        w.render_frame(cx);
+        w.click("cancel-removal", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).profiles.saved.len(), 2);
+        w.click("remove-server", cx);
+        w.render_frame(cx);
+        w.click("confirm-removal", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        let saved = &view.read(cx).profiles.saved;
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id, 1);
+        w.remove_window();
+    })
+    .unwrap();
+    drop(view);
+    cx.run_until_parked();
+    drop(reopened);
+    for entry in std::fs::read_dir(tmp.path()).unwrap() {
+        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+        assert!(!bytes.windows(10).any(|s| s == b"local-only"));
+    }
+}

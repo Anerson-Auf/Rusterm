@@ -1,0 +1,164 @@
+use super::{Profile, ProfileWriter, Profiles, snapshot};
+use anyhow::{Result, ensure};
+use rusqlite::{Connection, TransactionBehavior, params};
+use rusterm_i18n as tr;
+use std::{collections::BTreeMap, sync::Arc};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Server {
+    pub name: String,
+    pub folder: String,
+    pub tags: Vec<String>,
+    pub favorite: bool,
+    pub color: Option<u32>,
+    pub profile: Profile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedServer {
+    pub id: i64,
+    pub server: Server,
+}
+
+pub enum ServerChange {
+    Save(Option<i64>, Server),
+    Remove(i64),
+}
+
+impl Server {
+    fn normalize(&mut self) -> Result<()> {
+        self.profile.validate()?;
+        self.name = self.name.trim().to_owned();
+        if self.name.is_empty() {
+            self.name = self.profile.label();
+        }
+        let folders: Vec<_> = self
+            .folder
+            .split('/')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        ensure!(
+            folders.iter().all(|s| !matches!(*s, "." | ".."))
+                && !self
+                    .name
+                    .chars()
+                    .chain(self.folder.chars())
+                    .any(char::is_control)
+                && self.color.is_none_or(|rgb| rgb <= 0xffffff),
+            tr::invalid_server()
+        );
+        self.folder = folders.join("/");
+        for tag in &mut self.tags {
+            *tag = tag.trim().to_owned();
+            ensure!(
+                !tag.contains(',') && !tag.chars().any(char::is_control),
+                tr::invalid_server()
+            );
+        }
+        self.tags.retain(|tag| !tag.is_empty());
+        self.tags.sort_unstable();
+        self.tags.dedup();
+        Ok(())
+    }
+}
+
+pub(super) fn read(db: &Connection) -> Result<Arc<[SavedServer]>> {
+    let mut servers = BTreeMap::new();
+    let mut statement =
+        db.prepare("SELECT id, name, folder, profile, favorite, color FROM saved_servers")?;
+    let mut rows = statement.query(())?;
+    while let Some(row) = rows.next()? {
+        let id = row.get(0)?;
+        servers.insert(
+            id,
+            SavedServer {
+                id,
+                server: Server {
+                    name: row.get(1)?,
+                    folder: row.get(2)?,
+                    profile: serde_json::from_str(row.get_ref(3)?.as_str()?)?,
+                    favorite: row.get(4)?,
+                    color: row.get(5)?,
+                    tags: Vec::new(),
+                },
+            },
+        );
+    }
+    let mut statement = db.prepare("SELECT server_id, tag FROM profile_tags")?;
+    let mut rows = statement.query(())?;
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        let item = servers
+            .get_mut(&id)
+            .ok_or_else(|| anyhow::anyhow!(tr::database_invalid()))?;
+        item.server.tags.push(row.get(1)?);
+    }
+    let mut saved: Vec<_> = servers.into_values().collect();
+    for item in &mut saved {
+        item.server.normalize()?;
+    }
+    saved.sort_by_cached_key(|s| s.server.name.to_lowercase());
+    Ok(saved.into())
+}
+
+fn save(db: &Connection, id: Option<i64>, mut server: Server) -> Result<i64> {
+    server.normalize()?;
+    db.execute(
+        "INSERT INTO groups(path) VALUES (?1) ON CONFLICT DO NOTHING",
+        [&server.folder],
+    )?;
+    let profile = serde_json::to_string(&server.profile)?;
+    let id = if let Some(id) = id {
+        let changed = db.execute(
+            "UPDATE saved_servers SET name=?1, folder=?2, profile=?3, favorite=?4, color=?5 WHERE id=?6",
+            params![server.name, server.folder, profile, server.favorite, server.color, id],
+        )?;
+        ensure!(changed == 1, tr::server_missing());
+        db.execute("DELETE FROM profile_tags WHERE server_id=?1", [id])?;
+        id
+    } else {
+        db.query_row(
+            "INSERT INTO saved_servers(name, folder, profile, favorite, color)
+             VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
+            params![
+                server.name,
+                server.folder,
+                profile,
+                server.favorite,
+                server.color
+            ],
+            |r| r.get(0),
+        )?
+    };
+    let mut add = db.prepare("INSERT INTO profile_tags VALUES (?1, ?2)")?;
+    for tag in server.tags {
+        add.execute((id, tag))?;
+    }
+    Ok(id)
+}
+
+impl ProfileWriter {
+    pub fn edit(&mut self, change: ServerChange) -> Result<(Profiles, Option<i64>)> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let selected = match change {
+            ServerChange::Save(id, server) => Some(save(&tx, id, server)?),
+            ServerChange::Remove(id) => {
+                let count = tx.execute("DELETE FROM saved_servers WHERE id=?1", [id])?;
+                ensure!(count == 1, tr::server_missing());
+                None
+            }
+        };
+        tx.execute(
+            "DELETE FROM groups WHERE path NOT IN (SELECT folder FROM saved_servers)",
+            (),
+        )?;
+        let mut next = snapshot(&tx)?;
+        next.saved = read(&tx)?;
+        tx.commit()?;
+        self.saved = next.saved.clone();
+        Ok((next, selected))
+    }
+}

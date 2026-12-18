@@ -10,6 +10,12 @@ pub enum SshError {
     RequestRejected(&'static str),
     #[error("SSH channel failed: {0}")]
     Channel(#[from] russh::Error),
+    #[error("could not contact the SSH agent")]
+    AgentUnavailable,
+    #[error("the selected key is missing from the SSH agent")]
+    AgentKeyMissing,
+    #[error("the SSH agent could not sign the login request")]
+    AgentSigningFailed,
     #[error("Private key reader stopped")]
     KeyReaderStopped,
 
