@@ -118,6 +118,33 @@ fn actions_stay_with_the_confirmed_folder_and_delete_requires_an_explicit_click(
         assert!(jobs.is_empty());
         let open = ("remote-actions", 0usize);
         w.click(open, cx);
+        w.click("copy-folder", cx);
+        w.render_frame(cx);
+        assert!(w.find("confirm-folder-copy").visible());
+        w.press("enter", cx);
+        assert!(jobs.is_empty());
+        w.press("escape", cx);
+        assert!(jobs.is_empty());
+        w.render_frame(cx);
+        w.click(open, cx);
+        w.click("copy-folder", cx);
+        w.click("confirm-folder-copy", cx);
+        let job = jobs.try_recv().unwrap();
+        assert_eq!(job.directory, "/var");
+        let FileAction::CopyFolder(copy) = job.action else {
+            panic!("expected folder download")
+        };
+        assert_eq!(copy.direction, rusterm_sftp_engine::Direction::Download);
+        assert_eq!(copy.item.name, "log");
+        assert_eq!(copy.local, temp.path());
+        view.update(cx, |v, cx| {
+            let files = &mut v.current_mut().unwrap().files;
+            assert!(files.was_downloading());
+            files.cancelled();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(open, cx);
         assert_eq!(w.find("change-value").value(), Some("log"));
         w.click("move-item", cx);
         assert_eq!(w.find("change-value").value(), Some("/var"));

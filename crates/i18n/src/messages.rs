@@ -173,6 +173,9 @@ labels! {
     no_files_match: "No matching files", "Совпадений нет";
     cached_folder: "Cached folder, checking for changes", "Папка из кэша, проверяю изменения";
     reading_folder: "Reading folder", "Чтение папки";
+    copy_folder: "Copy folder", "Копировать папку";
+    folder_copy_hint: "Includes hidden files and empty folders. Links are skipped. Stop leaves completed files in place.", "Включая скрытые файлы и пустые папки. Ссылки пропускаются. При остановке готовые файлы останутся.";
+    tree_limit: "Folder exceeds the copy limit", "Превышен лимит копирования папки";
     copy_name_too_long: "The numbered filename is too long", "Имя файла с номером слишком длинное";
     no_free_copy_name: "The first 100 numbered names are taken", "Первые 100 имён с номерами уже заняты";
     name_conflicts: "Name conflicts", "Совпадение имён";
@@ -324,6 +327,7 @@ messages! {
     mib(count: f64): "{count:.1} MiB", "{count:.1} МиБ";
     skipped_remote(count: usize): "Skipped {count} links or special files", "Пропущено ссылок и особых файлов, {count}";
     skipped_local(count: usize): "Skipped items, {count}", "Пропущено объектов, {count}";
+    copied_folder(name: &str, files: usize, omitted: usize): "{name}. Files copied {files}, entries skipped {omitted}", "{name}. Скопировано файлов {files}, пропущено объектов {omitted}";
     copy_conflicts(skipped: usize, renamed: usize): "Queue finished. Skipped {skipped}, renamed {renamed}", "Очередь завершена. Пропущено {skipped}, переименовано {renamed}";
     saved_copy(name: &str): "Saved as {name}", "Сохранено как {name}";
     paused_at(done: String, total: String): "Paused {done} / {total}", "Пауза {done} / {total}";

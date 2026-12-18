@@ -17,7 +17,9 @@ use super::*;
 use gpui_kit::base::TestSupportExt as _;
 use history::{History, Navigation};
 use rusterm_session::{Job, Pause, Progress};
-use rusterm_sftp_engine::{Change, Conflict, CopyOutcome, Entry, Listing, UploadSource, join};
+use rusterm_sftp_engine::{
+    Change, Conflict, CopyOutcome, Direction, Entry, FolderCopy, Listing, UploadSource, join,
+};
 use tokio_util::sync::CancellationToken;
 
 struct Preview {
@@ -59,6 +61,7 @@ pub(super) struct Browser {
 
 enum Notice {
     Complete,
+    FolderCopied(String, usize, usize),
     CopyCounts(usize, usize),
     SavedAs(String),
     Stopped,
@@ -72,6 +75,9 @@ impl Notice {
     fn text(&self) -> SharedString {
         match self {
             Self::Complete => tr::transfer_done().into(),
+            Self::FolderCopied(name, files, omitted) => {
+                tr::copied_folder(name, *files, *omitted).into()
+            }
             Self::CopyCounts(skipped, renamed) => tr::copy_conflicts(*skipped, *renamed).into(),
             Self::SavedAs(name) => tr::saved_copy(name).into(),
             Self::Stopped => tr::queue_stopped().into(),
@@ -183,8 +189,13 @@ impl Browser {
                     });
                 }
             }
-            FileAction::Refresh | FileAction::Download(..) => {}
-            FileAction::Change(_) | FileAction::Upload(_) => {
+            FileAction::Refresh
+            | FileAction::Download(..)
+            | FileAction::CopyFolder(FolderCopy {
+                direction: Direction::Download,
+                ..
+            }) => {}
+            FileAction::Change(_) | FileAction::Upload(_) | FileAction::CopyFolder(_) => {
                 // A failed refresh can still follow a successful remote write.
                 self.cache = cache::Cache::default();
                 self.cacheable = false;
@@ -341,8 +352,18 @@ impl Tab {
         } else {
             action
         };
-        self.files.refresh_local = matches!(action, FileAction::Download(..));
-        self.files.transfer = matches!(action, FileAction::Upload(_) | FileAction::Download(..));
+        self.files.refresh_local = matches!(
+            action,
+            FileAction::Download(..)
+                | FileAction::CopyFolder(FolderCopy {
+                    direction: Direction::Download,
+                    ..
+                })
+        );
+        self.files.transfer = matches!(
+            action,
+            FileAction::Upload(_) | FileAction::Download(..) | FileAction::CopyFolder(_)
+        );
         self.files.status = None;
         self.files.progress = None;
         self.files.pending = Some(cancel.clone());

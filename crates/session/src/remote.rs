@@ -187,7 +187,10 @@ async fn file_worker(
             _ = stop.cancelled()=>return,
             result=jobs.recv()=>match result {Ok(job)=>job,Err(_)=>return},
         };
-        let transferring = matches!(job.action, FileAction::Upload(_) | FileAction::Download(..));
+        let transferring = matches!(
+            job.action,
+            FileAction::Upload(_) | FileAction::Download(..) | FileAction::CopyFolder(_)
+        );
         let permit = if transferring {
             let slot = tokio::select! {
                 biased;
@@ -238,6 +241,12 @@ async fn file_worker(
                         .await;
                 }
                 reader = None;
+                let plan = if let FileAction::CopyFolder(copy) = &job.action {
+                    files = None;
+                    Some(copy.scan(session, &job.directory, &job.cancel).await?)
+                } else {
+                    None
+                };
                 if files.is_none() {
                     files = Some(Files::connect(session).await?);
                 }
@@ -260,6 +269,15 @@ async fn file_worker(
                     FileAction::Download(name, dest) => {
                         fs.download(path, &name, &dest, &job.cancel, job.conflict, progress)
                             .await?
+                    }
+                    FileAction::CopyFolder(_) => {
+                        fs.copy_folder(
+                            plan.context(tr::folder_changed())?,
+                            &job.cancel,
+                            job.conflict,
+                            progress,
+                        )
+                        .await?
                     }
                     FileAction::Change(action) => {
                         fs.change(path, &action, &job.cancel).await?;

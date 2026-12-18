@@ -42,6 +42,7 @@ pub(super) struct Queue {
     skipped: usize,
     renamed: usize,
     last_copy: Option<String>,
+    folder_result: Option<Notice>,
 }
 
 impl Queue {
@@ -64,6 +65,11 @@ impl Browser {
     pub(in crate::workspace) fn record_outcome(&mut self, outcome: CopyOutcome) {
         match outcome {
             CopyOutcome::Copied => {}
+            CopyOutcome::Folder {
+                name,
+                files,
+                omitted,
+            } => self.queue.folder_result = Some(Notice::FolderCopied(name, files, omitted)),
             CopyOutcome::Skipped => self.queue.skipped += 1,
             CopyOutcome::Renamed(name) => {
                 self.queue.renamed += 1;
@@ -169,6 +175,8 @@ impl Tab {
         if stopped || files.queue.items.is_empty() {
             if stopped && files.transfer {
                 files.status = Some(Notice::Stopped);
+            } else if let Some(result) = files.queue.folder_result.take() {
+                files.status = Some(result);
             } else if files.queue.renamed == 1 && files.queue.skipped == 0 {
                 files.status = files.queue.last_copy.take().map(Notice::SavedAs);
             } else if files.queue.renamed + files.queue.skipped > 0 {
