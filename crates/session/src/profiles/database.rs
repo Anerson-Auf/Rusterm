@@ -1,4 +1,4 @@
-use super::{Profile, Profiles, SavedServer};
+use super::{Profile, Profiles};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, TransactionBehavior, params};
 use rusterm_i18n as tr;
@@ -9,13 +9,19 @@ use std::{
     time::Duration,
 };
 
+mod servers;
+pub use servers::{SavedServer, Server, ServerChange};
+
 #[cfg(test)]
 mod tests;
 
 const APPLICATION: i32 = i32::from_be_bytes(*b"RSTM");
 const VERSION: i32 = 2;
 
-pub struct ProfileWriter(Connection);
+pub struct ProfileWriter {
+    db: Connection,
+    saved: std::sync::Arc<[SavedServer]>,
+}
 
 impl Profiles {
     /// Open a Rusterm data directory, importing its legacy profiles on first use.
@@ -43,8 +49,12 @@ impl Profiles {
             tx.pragma_update(None, "user_version", VERSION)?;
         }
         let mut profiles = snapshot(&tx)?;
+        profiles.saved = servers::read(&tx)?;
         tx.commit()?;
-        profiles.writer = Some(ProfileWriter(db));
+        profiles.writer = Some(ProfileWriter {
+            db,
+            saved: profiles.saved.clone(),
+        });
         Ok(profiles)
     }
 }
@@ -131,22 +141,6 @@ fn snapshot(db: &Connection) -> Result<Profiles> {
         profile.validate()?;
         profiles.recent.push(profile);
     }
-    let mut servers = db.prepare(
-        "SELECT id, name, group_name, favorite, profile FROM servers
-         ORDER BY favorite DESC, group_name COLLATE NOCASE, name COLLATE NOCASE, id",
-    )?;
-    let mut rows = servers.query(())?;
-    while let Some(row) = rows.next()? {
-        let server = SavedServer {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            group: row.get(2)?,
-            favorite: row.get(3)?,
-            profile: serde_json::from_str(row.get_ref(4)?.as_str()?)?,
-        };
-        server.validate()?;
-        profiles.servers.push(server);
-    }
     profiles.known = db
         .prepare("SELECT endpoint, fingerprint FROM known_hosts")?
         .query_map((), |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -159,42 +153,17 @@ fn snapshot(db: &Connection) -> Result<Profiles> {
 }
 
 impl ProfileWriter {
-    pub fn save_server(&mut self, server: &SavedServer) -> Result<Profiles> {
-        server.validate()?;
-        let tx = self
-            .0
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute(
-            "INSERT INTO servers (id, name, group_name, favorite, profile) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(id) DO UPDATE SET name=excluded.name, group_name=excluded.group_name,
-             favorite=excluded.favorite, profile=excluded.profile",
-            params![server.id,server.name,server.group,server.favorite,serde_json::to_string(&server.profile)?],
-        )?;
-        let next = snapshot(&tx)?;
-        tx.commit()?;
-        Ok(next)
-    }
-
-    pub fn remove_server(&mut self, id: &str) -> Result<Profiles> {
-        let tx = self
-            .0
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM servers WHERE id = ?1", [id])?;
-        let next = snapshot(&tx)?;
-        tx.commit()?;
-        Ok(next)
-    }
-
     pub fn trust(&mut self, profile: &Profile, fingerprint: &str) -> Result<Profiles> {
         profile.validate()?;
         let tx = self
-            .0
+            .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO known_hosts VALUES (?1, ?2) ON CONFLICT(endpoint) DO NOTHING",
             (profile.endpoint(), fingerprint),
         )?;
-        let next = snapshot(&tx)?;
+        let mut next = snapshot(&tx)?;
+        next.saved = self.saved.clone();
         ensure!(
             next.fingerprint(profile).as_deref() == Some(fingerprint),
             tr::host_changed()
@@ -205,7 +174,7 @@ impl ProfileWriter {
 
     pub fn remember(&mut self, profile: &Profile) -> Result<Profiles> {
         let tx = self
-            .0
+            .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         record_visit(&tx, profile)?;
         if profile.key.is_none() {
@@ -219,7 +188,8 @@ impl ProfileWriter {
              (SELECT id FROM profiles ORDER BY last_used DESC LIMIT -1 OFFSET 20)",
             (),
         )?;
-        let next = snapshot(&tx)?;
+        let mut next = snapshot(&tx)?;
+        next.saved = self.saved.clone();
         tx.commit()?;
         Ok(next)
     }

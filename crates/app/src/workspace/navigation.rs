@@ -7,8 +7,8 @@ pub(super) const RAIL: f32 = 44.;
 enum Action {
     Tab(usize),
     Profile(Profile),
-    Server(String),
     Connect,
+    Library,
     Local,
     Equipment,
     Appearance,
@@ -58,47 +58,23 @@ impl Workspace {
             for t in &self.tabs {
                 add(
                     t.label(),
-                    format!("{} · {}", tr::open_tab(), t.state.label()),
+                    format!("{}, {}", tr::open_tab(), t.state.label()),
                     IconName::SquareTerminal,
                     Action::Tab(t.id),
                 );
             }
         }
-        for server in &self.profiles.servers {
-            add(
-                server.name.clone(),
-                format!(
-                    "{} · {}:{}",
-                    server.group,
-                    server.profile.label(),
-                    server.profile.port
-                ),
-                if server.favorite {
-                    IconName::StarFill
-                } else {
-                    IconName::HardDrive
-                },
-                Action::Server(server.id.clone()),
-            );
-        }
         for p in &self.profiles.recent {
-            if self
-                .profiles
-                .servers
-                .iter()
-                .any(|server| server.profile == *p)
-            {
-                continue;
-            }
             add(
                 p.label(),
-                format!("SSH · {}", p.port),
+                format!("{} {}", tr::port(), p.port),
                 IconName::HardDrive,
                 Action::Profile(p.clone()),
             );
         }
         for (text, glyph, action) in [
             (tr::new_connection(), IconName::Plus, Action::Connect),
+            (tr::servers(), IconName::HardDrive, Action::Library),
             (tr::local_shell(), IconName::SquareTerminal, Action::Local),
             (tr::equipment(), IconName::Network, Action::Equipment),
             (tr::appearance(), IconName::Palette, Action::Appearance),
@@ -142,7 +118,7 @@ impl Workspace {
             w,
             cx,
             if profiles_only {
-                tr::filter_servers()
+                tr::recent()
             } else {
                 tr::find_server()
             },
@@ -181,9 +157,9 @@ impl Workspace {
         self.dismiss_search(w, cx);
         match action {
             Action::Tab(id) => self.switch(Some(id), w, cx),
-            Action::Server(id) => self.load_server(&id, w, cx),
             Action::Profile(p) => self.load_profile(&p, w, cx),
             Action::Connect => self.switch(None, w, cx),
+            Action::Library => self.open_library(w, cx),
             Action::Local => self.start(Target::Local, w, cx),
             Action::Equipment => self.show_equipment(w, cx),
             Action::Appearance => self.open_colors(w, cx),
@@ -449,7 +425,7 @@ impl Workspace {
                     tr::servers(),
                     self.active.is_none() && !self.equipment.visible,
                 )
-                .on_click(cx.listener(|this, _, w, cx| this.open_search(true, w, cx))),
+                .on_click(cx.listener(|this, _, w, cx| this.open_library(w, cx))),
             )
             .child(
                 rail_button(

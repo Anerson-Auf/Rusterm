@@ -4,9 +4,7 @@ On Windows the data directory is `%LOCALAPPDATA%\Rusterm`. Close Rusterm before 
 
 ## Saved servers
 
-Choose a name, optional group and login method on the connection form. Save adds a server without connecting or trusting a host key. Select an existing entry to edit it, or use + to start a new one. The star moves a saved entry above the other groups. Search by group, name or address here or with Ctrl+K. Only connection metadata is saved in this list. Removing an entry leaves connection history and trusted host keys intact.
-
-Opening the server library upgrades the profile database to schema version 2 at startup. Older builds that only support version 1 cannot use the upgraded database.
+[Saved servers](servers.md) keep names, folders, tags, favorites and login methods independently of the 20 most recent connections. Opening Rusterm upgrades the profile database to schema version 2. Older builds that only support version 1 cannot use the upgraded database.
 
 ## Moving from profiles.json
 

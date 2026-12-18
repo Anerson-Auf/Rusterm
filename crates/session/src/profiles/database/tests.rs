@@ -42,7 +42,7 @@ fn json_is_imported_once_with_exact_backup_and_separate_trust() -> Result<()> {
     assert_eq!(fs::read(root.join("profiles.json.bak"))?, bytes);
     let mut writer = first.writer.unwrap();
     let journal: String = writer
-        .0
+        .db
         .pragma_query_value(None, "journal_mode", |r| r.get(0))?;
     assert_eq!(journal, "wal");
     writer.remember(&login("new"))?;
@@ -53,6 +53,56 @@ fn json_is_imported_once_with_exact_backup_and_separate_trust() -> Result<()> {
     assert_eq!(second.recent[1..], first.recent);
     assert_eq!(second.known, first.known);
     assert_eq!(fs::read(root.join("profiles.json.bak"))?, bytes);
+    Ok(())
+}
+
+#[test]
+fn upgrading_history_keeps_trust_separate_from_saved_servers() -> Result<()> {
+    let dir = tempdir()?;
+    let db = Connection::open(dir.path().join("profiles.sqlite3"))?;
+    db.execute_batch(include_str!("../schema.sql"))?;
+    db.pragma_update(None, "application_id", APPLICATION)?;
+    db.pragma_update(None, "user_version", 1)?;
+    db.execute("INSERT INTO known_hosts VALUES ('[db]:22', 'pin')", ())?;
+    record_visit(&db, &login("db"))?;
+    drop(db);
+    let initial = Profiles::open(dir.path())?;
+    assert_eq!(initial.recent, [login("db")]);
+    let mut writer = initial.writer.unwrap();
+    let mut server = Server {
+        name: "Primary".into(),
+        folder: " /Prod// SQL/ ".into(),
+        tags: vec![" daily ".into(), "daily".into(), "blue".into()],
+        favorite: true,
+        color: Some(0x86c8fb),
+        profile: login("other"),
+    };
+    let (first, id) = writer.edit(ServerChange::Save(None, server.clone()))?;
+    assert_eq!(first.saved[0].server.folder, "Prod/SQL");
+    assert_eq!(first.saved[0].server.tags, ["blue", "daily"]);
+    assert!(first.equipment_pin(&server.profile).is_none());
+    assert_eq!(first.recent, initial.recent);
+    server.name = "Mirror".into();
+    let (_, copy) = writer.edit(ServerChange::Save(None, server.clone()))?;
+    assert_ne!(id, copy);
+    server.folder = "QA".into();
+    server.tags.clear();
+    server.profile = login("new");
+    let (changed, _) = writer.edit(ServerChange::Save(copy, server.clone()))?;
+    assert_eq!(changed.saved[0].server, server);
+    assert_eq!(changed.saved[1].server, first.saved[0].server);
+    assert_eq!(changed.fingerprint(&login("db")).as_deref(), Some("pin"));
+    let visited = writer.remember(&login("db"))?;
+    assert!(std::sync::Arc::ptr_eq(&changed.saved, &visited.saved));
+    let (after, _) = writer.edit(ServerChange::Remove(id.unwrap()))?;
+    assert_eq!(after.saved.len(), 1);
+    assert!(writer.edit(ServerChange::Save(id, server.clone())).is_err());
+    server.folder = "QA/../db".into();
+    assert!(writer.edit(ServerChange::Save(copy, server)).is_err());
+    drop(writer);
+    let loaded = Profiles::open(dir.path())?;
+    assert_eq!(loaded.saved, after.saved);
+    assert_eq!(loaded.fingerprint(&login("db")).as_deref(), Some("pin"));
     Ok(())
 }
 
@@ -133,7 +183,7 @@ fn concurrent_snapshots_cannot_replace_a_pin_or_lose_visits() -> Result<()> {
 fn a_rejected_write_cannot_leave_a_partial_visit() -> Result<()> {
     let dir = tempdir()?;
     let mut writer = Profiles::open(dir.path())?.writer.unwrap();
-    writer.0.execute_batch(
+    writer.db.execute_batch(
         "CREATE TRIGGER reject BEFORE INSERT ON verified_accounts
          BEGIN SELECT RAISE(ABORT, 'write rejected'); END;",
     )?;
@@ -142,54 +192,5 @@ fn a_rejected_write_cannot_leave_a_partial_visit() -> Result<()> {
     let after = Profiles::open(dir.path())?;
     assert!(after.recent.is_empty());
     assert!(after.accounts.is_empty());
-    Ok(())
-}
-
-#[test]
-fn upgrade_preserves_trust_and_bookmarks_are_independent_of_history() -> Result<()> {
-    let dir = tempdir()?;
-    let db = Connection::open(dir.path().join("profiles.sqlite3"))?;
-    db.execute_batch(include_str!("../schema.sql"))?;
-    db.pragma_update(None, "application_id", APPLICATION)?;
-    db.pragma_update(None, "user_version", 1)?;
-    let profile = login("db");
-    db.execute(
-        "INSERT INTO known_hosts VALUES (?1, 'trusted')",
-        [profile.endpoint()],
-    )?;
-    drop(db);
-    let mut writer = Profiles::open(dir.path())?.writer.unwrap();
-    let mut server = SavedServer {
-        id: "db".into(),
-        name: "База".into(),
-        group: "Production".into(),
-        favorite: false,
-        profile: profile.clone(),
-    };
-    let saved = writer.save_server(&server)?;
-    assert!(saved.recent.is_empty());
-    assert_eq!(saved.equipment_pin(&profile), None);
-    let mut other = server.clone();
-    other.id = "api".into();
-    other.name = "API".into();
-    other.profile = login("api");
-    writer.save_server(&other)?;
-    server.favorite = true;
-    server.name = "Main DB".into();
-    writer.save_server(&server)?;
-    for i in 0..22 {
-        writer.remember(&login(&format!("host-{i}")))?;
-    }
-    drop(writer);
-    let profiles = Profiles::open(dir.path())?;
-    assert_eq!(profiles.servers, [server.clone(), other.clone()]);
-    assert_eq!(profiles.recent.len(), 20);
-    assert_eq!(profiles.equipment_pin(&profile), None);
-    let mut writer = profiles.writer.unwrap();
-    server.name.clear();
-    assert!(writer.save_server(&server).is_err());
-    let saved = writer.remove_server("db")?;
-    assert_eq!(saved.servers, [other]);
-    assert_eq!(saved.fingerprint(&profile).as_deref(), Some("trusted"));
     Ok(())
 }

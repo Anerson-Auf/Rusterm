@@ -6,20 +6,25 @@ use gpui_kit::component::input::InputEvent;
 use rusterm_session::LoginKey;
 use std::path::PathBuf;
 
+fn wide_form(w: &Window) -> bool {
+    w.viewport_size().width >= px(820. + navigation::RAIL)
+}
+
 pub(super) struct Form {
+    library: library::Library,
     pub host: Entity<InputState>,
     port: Entity<InputState>,
     user: Entity<InputState>,
     key: Entity<InputState>,
     secret: Entity<InputState>,
     agent: Option<agent::Picker>,
-    library: library::Library,
     error: Option<String>,
 }
 
 impl Form {
-    pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+    pub fn new(profiles: &Profiles, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let form = Self {
+            library: library::Library::new(profiles, w, cx),
             host: field(w, cx, tr::host_hint()),
             port: cx.new(|cx| InputState::new(w, cx).default_value("22")),
             user: field(w, cx, tr::user_hint()),
@@ -30,7 +35,6 @@ impl Form {
                     .placeholder(tr::secret_hint())
             }),
             agent: None,
-            library: library::Library::new(w, cx),
             error: None,
         };
         for input in [&form.host, &form.port, &form.user, &form.secret, &form.key] {
@@ -38,6 +42,7 @@ impl Form {
                 if matches!(event, InputEvent::PressEnter { .. })
                     && this.active.is_none()
                     && !this.equipment.visible
+                    && this.form.library.showing_form(w)
                 {
                     this.connect(w, cx);
                 }
@@ -48,10 +53,8 @@ impl Form {
     }
 
     pub(super) fn refresh_language(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {
+        self.library.refresh_language(w, cx);
         for (field, hint) in [
-            (&self.library.filter, tr::filter_servers()),
-            (&self.library.name, tr::server_name()),
-            (&self.library.group, tr::server_group()),
             (&self.host, tr::host_hint()),
             (&self.user, tr::user_hint()),
             (&self.key, tr::key_hint()),
@@ -148,9 +151,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.switch(None, w, cx);
+        self.form.library.deselect();
         self.form.error = None;
         self.form.agent = agent::Picker::restore(profile);
-        self.form.library.edit(None, w, cx);
         for (input, value) in [
             (&self.form.host, profile.host.clone()),
             (&self.form.port, profile.port.to_string()),
@@ -197,7 +200,7 @@ impl Workspace {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let wide = w.viewport_size().width >= px(870.);
+        let wide = wide_form(w);
         let form = column()
             .w(px(440.))
             .max_w_full()
@@ -218,9 +221,13 @@ impl Workspace {
                             .child(tr::ssh_connection()),
                     )
                     .child(div().flex_1())
-                    .child(self.library_actions(cx)),
+                    .when(!wide, |bar| {
+                        bar.child(
+                            icon("show-servers", IconName::Search, tr::servers())
+                                .on_click(cx.listener(|this, _, w, cx| this.focus_servers(w, cx))),
+                        )
+                    }),
             )
-            .child(self.form.library.editor(cx))
             .child(
                 row()
                     .child(
@@ -292,7 +299,13 @@ impl Workspace {
                 row()
                     .justify_between()
                     .mt_1()
-                    .child(muted(cx).child(tr::ssh_sftp()))
+                    .child(
+                        Button::new("save-server")
+                            .small()
+                            .label(self.server_label())
+                            .disabled(self.storage_error.is_some())
+                            .on_click(cx.listener(|this, _, w, cx| this.edit_server(w, cx))),
+                    )
                     .child(
                         Button::new("connect")
                             .primary()
@@ -309,20 +322,7 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, w, cx| this.connect(w, cx))),
                     ),
             );
-        let content = div()
-            .flex()
-            .gap_5()
-            .p_5()
-            .mx_auto()
-            .my_auto()
-            .when(!wide, |d| d.flex_col())
-            .child(form)
-            .child(self.server_list(wide, cx));
-        column()
-            .id("connection")
-            .flex_1()
-            .overflow_y_scroll()
-            .child(content.flex_shrink_0())
+        self.connection_layout(wide, form, cx)
     }
 
     pub(super) fn verify_page(

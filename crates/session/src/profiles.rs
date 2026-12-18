@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
 mod database;
-pub use database::ProfileWriter;
+pub use database::{ProfileWriter, SavedServer, Server, ServerChange};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -137,40 +137,15 @@ impl Profile {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SavedServer {
-    pub id: String,
-    pub name: String,
-    pub group: String,
-    pub favorite: bool,
-    pub profile: Profile,
-}
-
-impl SavedServer {
-    pub fn validate(&self) -> Result<()> {
-        self.profile.validate()?;
-        ensure!(
-            !self.id.is_empty()
-                && self.id.len() <= 64
-                && !self.name.trim().is_empty()
-                && [&self.name, &self.group]
-                    .iter()
-                    .all(|s| s.chars().count() <= 96 && !s.chars().any(char::is_control)),
-            tr::invalid_server_name()
-        );
-        Ok(())
-    }
-}
-
 #[derive(Default, Serialize, Deserialize)]
 pub struct Profiles {
     /// Present only on the initial load. Move this handle to the background
     /// queue before displaying the first snapshot.
     #[serde(skip)]
     pub writer: Option<ProfileWriter>,
-    pub recent: Vec<Profile>,
     #[serde(skip)]
-    pub servers: Vec<SavedServer>,
+    pub saved: std::sync::Arc<[SavedServer]>,
+    pub recent: Vec<Profile>,
     known: BTreeMap<String, String>,
     #[serde(default)]
     accounts: std::collections::BTreeSet<(String, String)>,

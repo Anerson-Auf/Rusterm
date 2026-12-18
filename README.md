@@ -11,6 +11,7 @@ Under Assets, run the file ending in `-windows-x64-setup.exe`. It installs Ruste
 ## Features
 
 - Connect with a password, a private key file or an [SSH agent](docs/ssh-agent.md). Verify the server fingerprint on first use.
+- [Organize servers](docs/servers.md) in folders, add tags and color labels, and search across saved connections.
 - Switch between SSH sessions and local PowerShell tabs. Reconnect in the same tab and keep the previous output.
 - [Browse local and remote folders](docs/sftp.md) side by side. Drag files between panes and step back through each pane's history.
 - [Choose a color preset](docs/appearance.md) or set your own colors for the workspace and terminal.
@@ -37,6 +38,7 @@ On first use Rusterm imports `profiles.json`, keeps the original and saves a [ba
 | Find a server, tab or action | `Ctrl+K` |
 | Complete a folder path | `↑` / `↓` then `Tab` |
 | Open the connection form | `Ctrl+Shift+T` |
+| Search servers in the connection form | `Ctrl+F` |
 | Next or previous tab | `Ctrl+Tab` or `Ctrl+Shift+Tab` |
 | Close the active tab | `Ctrl+Shift+W` |
 | Copy the selection | `Ctrl+Shift+C` |

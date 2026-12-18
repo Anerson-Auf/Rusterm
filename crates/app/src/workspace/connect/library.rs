@@ -1,414 +1,479 @@
 use super::*;
+use gpui_kit::base::TestSupportExt as _;
+use index::{Filter, Index, Item};
+use rusterm_session::{Server, ServerChange};
+
+mod edit;
+mod index;
 #[cfg(test)]
 mod tests;
-use gpui_kit::base::TestSupportExt as _;
-use rusterm_session::SavedServer;
+
+const ROW_HEIGHT: f32 = 48.;
 
 pub(super) struct Library {
-    pub id: Option<String>,
-    pub name: Entity<InputState>,
-    pub group: Entity<InputState>,
-    pub filter: Entity<InputState>,
-    pub favorite: bool,
-    recent: bool,
-    saving: bool,
+    index: Index,
+    search: Entity<InputState>,
+    scroll: UniformListScrollHandle,
+    cursor: usize,
+    selected: Option<i64>,
+    editor: Option<edit::Editor>,
+    busy: bool,
+    compact: bool,
 }
 
 impl Library {
-    pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
-        let filter = field(w, cx, tr::filter_servers());
-        cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
+    pub fn new(profiles: &Profiles, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+        let search = field(w, cx, tr::server_search());
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                this.form.library.filter(&this.profiles, cx, false);
                 cx.notify();
             }
         })
         .detach();
         Self {
-            id: None,
-            name: field(w, cx, tr::server_name()),
-            group: field(w, cx, tr::server_group()),
-            filter,
-            favorite: false,
-            recent: false,
-            saving: false,
+            index: Index::new(profiles),
+            search,
+            scroll: UniformListScrollHandle::default(),
+            cursor: 0,
+            selected: None,
+            editor: None,
+            busy: false,
+            compact: false,
         }
     }
 
-    pub fn edit(
-        &mut self,
-        server: Option<&SavedServer>,
-        w: &mut Window,
-        cx: &mut Context<Workspace>,
-    ) {
-        self.id = server.map(|s| s.id.clone());
-        self.favorite = server.is_some_and(|s| s.favorite);
-        for (field, value) in [
-            (&self.name, server.map(|s| s.name.clone())),
-            (&self.group, server.map(|s| s.group.clone())),
-        ] {
-            field.update(cx, |field, cx| {
-                field.set_value(value.unwrap_or_default(), w, cx)
-            });
+    pub fn refresh_language(&self, w: &mut Window, cx: &mut Context<Workspace>) {
+        self.search.update(cx, |input, cx| {
+            input.set_placeholder(tr::server_search(), w, cx)
+        });
+        if let Some(editor) = &self.editor {
+            editor.refresh_language(w, cx);
         }
     }
 
-    pub fn editor(&self, cx: &Context<Workspace>) -> Div {
-        row()
-            .child(
-                div().min_w_0().flex_1().child(
-                    Input::new(&self.name)
-                        .id("server-name")
-                        .aria_label(tr::server_name()),
-                ),
-            )
-            .child(
-                div().min_w_0().flex_1().child(
-                    Input::new(&self.group)
-                        .id("server-group")
-                        .aria_label(tr::server_group()),
-                ),
-            )
-            .child(
-                icon(
-                    "favorite-server",
-                    if self.favorite {
-                        IconName::StarFill
-                    } else {
-                        IconName::Star
-                    },
-                    tr::favorite_server(),
-                )
-                .aria_selected(self.favorite)
-                .when(self.favorite, |b| {
-                    b.text_color(rgb(colors(cx).palette.accent))
-                })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let library = &mut this.form.library;
-                    library.favorite = !library.favorite;
-                    cx.notify();
-                })),
-            )
+    pub fn showing_form(&self, w: &Window) -> bool {
+        self.editor.is_none() && (!self.compact || wide_form(w))
+    }
+
+    pub fn deselect(&mut self) {
+        self.selected = None;
+        self.editor = None;
+        self.compact = false;
+    }
+
+    fn filter(&mut self, profiles: &Profiles, cx: &App, keep: bool) {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let offset = (-f32::from(handle.offset().y)).max(0.);
+        let first = (offset / ROW_HEIGHT) as usize;
+        let anchor = self.index.rows.get(first).cloned();
+        let previous = self.index.rows.get(self.cursor).cloned();
+        self.index.filter(profiles, &self.search.read(cx).value());
+        if !keep {
+            self.cursor = 0;
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            return;
+        }
+        let position = |old: Item| {
+            self.index.rows.iter().position(|row| match (row, &old) {
+                (Item::Saved(_, a), Item::Saved(_, b)) => a == b,
+                (Item::Folder(a, _), Item::Folder(b, _)) => a == b,
+                _ => row == &old,
+            })
+        };
+        self.cursor = previous.and_then(position).unwrap_or(0);
+        if first != 0
+            && let Some(i) = anchor.and_then(position)
+        {
+            let y = i as f32 * ROW_HEIGHT + offset % ROW_HEIGHT;
+            handle.set_offset(point(px(0.), px(-y)));
+        }
     }
 }
 
 impl Workspace {
-    pub(in crate::workspace) fn load_server(
+    pub(in crate::workspace) fn show_profiles(&mut self, profiles: Profiles, cx: &App) {
+        let list = &mut self.form.library;
+        let updated = !std::sync::Arc::ptr_eq(&self.profiles.saved, &profiles.saved);
+        if updated {
+            list.index.rebuild(&profiles);
+        }
+        if profiles.saved.is_empty()
+            && self.profiles.recent.is_empty()
+            && !profiles.recent.is_empty()
+            && list.index.filter == Filter::Saved
+        {
+            list.index.filter = Filter::Recent;
+        }
+        if updated || list.index.filter == Filter::Recent {
+            list.filter(&profiles, cx, true);
+        }
+        self.profiles = profiles;
+    }
+
+    fn browse_servers(
         &mut self,
-        id: &str,
+        filter: Filter,
+        folder: String,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(server) = self.profiles.servers.iter().find(|s| s.id == id).cloned() else {
-            return;
-        };
-        self.load_profile(&server.profile, w, cx);
-        self.form.library.edit(Some(&server), w, cx);
+        let library = &mut self.form.library;
+        library.index.filter = filter;
+        library.index.folder = folder;
+        library.search.update(cx, |state, cx| {
+            state.set_value("", w, cx);
+            state.focus(w, cx);
+        });
+        library.filter(&self.profiles, cx, false);
+        cx.notify();
     }
 
-    fn new_server(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.load_profile(
-            &Profile {
-                host: String::new(),
-                user: String::new(),
-                port: 22,
-                key: None,
-            },
-            w,
-            cx,
-        );
-        self.default_agent(w, cx);
-        self.form.host.update(cx, |input, cx| input.focus(w, cx));
-    }
-
-    fn save_server(&mut self, cx: &mut Context<Self>) {
-        let form = &mut self.form;
-        if form.library.saving || self.storage_error.is_some() {
+    fn open_server(&mut self, item: &Item, connect: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.form.library.busy || self.form.library.editor.is_some() {
             return;
         }
-        let result = (|| -> anyhow::Result<SavedServer> {
-            let profile = form.profile(cx)?;
-            let name = form.library.name.read(cx).value().trim().to_owned();
-            let server = SavedServer {
-                id: form
-                    .library
-                    .id
-                    .clone()
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-                name: if name.is_empty() {
-                    profile.label()
-                } else {
-                    name
-                },
-                group: form.library.group.read(cx).value().trim().to_owned(),
-                favorite: form.library.favorite,
-                profile,
-            };
-            server.validate()?;
-            Ok(server)
-        })();
-        match result {
-            Ok(server) => {
-                let id = server.id.clone();
-                if self.store.save_server(server) {
-                    form.error = None;
-                    form.library.id = Some(id);
-                    form.library.saving = true;
-                } else {
-                    form.error = Some(tr::store_unavailable().into());
-                }
+        let (profile, selected) = match item {
+            Item::Folder(path, _) => {
+                self.browse_servers(Filter::Saved, path.clone(), w, cx);
+                return;
             }
-            Err(error) => form.error = Some(error.to_string()),
+            Item::Recent(_, profile) => (profile.clone(), None),
+            Item::Saved(index, id) => {
+                let Some(entry) = self.profiles.saved.get(*index).filter(|s| s.id == *id) else {
+                    return;
+                };
+                (entry.server.profile.clone(), Some(*id))
+            }
+        };
+        self.load_profile(&profile, w, cx);
+        self.form.library.selected = selected;
+        if connect && profile.key.is_some() {
+            self.connect(w, cx);
         }
         cx.notify();
     }
 
-    pub(in crate::workspace) fn server_written(
-        &mut self,
-        id: String,
-        deleted: bool,
-        error: Option<String>,
-    ) {
-        let lib = &mut self.form.library;
-        lib.saving = false;
-        if lib.id.as_ref() == Some(&id) {
-            if error.is_none() {
-                lib.recent = false;
-                if deleted {
-                    lib.id = None;
+    fn server_keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let library = &mut self.form.library;
+        let end = library.index.rows.len().saturating_sub(1);
+        match e.keystroke.key.as_str() {
+            "up" => library.cursor = library.cursor.saturating_sub(1),
+            "down" => library.cursor = (library.cursor + 1).min(end),
+            "enter" => {
+                if let Some(item) = library.index.rows.get(library.cursor).cloned() {
+                    self.open_server(&item, true, w, cx);
                 }
             }
-            self.form.error = error;
-        } else if error.is_some() {
-            self.form.error = error;
-        }
-    }
-
-    fn remove_server(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.form.library.id.clone() else {
-            return;
-        };
-        let answer = w.prompt(
-            PromptLevel::Warning,
-            tr::remove_server(),
-            Some(tr::remove_server_detail()),
-            &[tr::cancel(), tr::remove_server()],
-            cx,
-        );
-        cx.spawn(async move |view, cx| {
-            if matches!(answer.await, Ok(1)) {
-                let _ = view.update(cx, |this, cx| {
-                    if this.form.library.id.as_ref() != Some(&id) || this.form.library.saving {
-                        return;
-                    }
-                    if this.store.remove_server(id) {
-                        this.form.library.saving = true;
-                    } else {
-                        this.form.error = Some(tr::store_unavailable().into());
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub(super) fn library_actions(&self, cx: &Context<Self>) -> Div {
-        let lib = &self.form.library;
-        row()
-            .gap_1()
-            .when(
-                lib.id
-                    .as_ref()
-                    .is_some_and(|id| self.profiles.servers.iter().any(|s| s.id == *id)),
-                |r| {
-                    r.child(
-                        icon("delete-server", IconName::Close, tr::remove_server())
-                            .disabled(lib.saving)
-                            .on_click(cx.listener(|this, _, w, cx| this.remove_server(w, cx))),
-                    )
-                },
-            )
-            .child(
-                Button::new("save-server")
-                    .small()
-                    .label(if lib.saving { tr::saving() } else { tr::save() })
-                    .tooltip(tr::save_server())
-                    .disabled(lib.saving || self.storage_error.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.save_server(cx))),
-            )
-    }
-
-    pub(super) fn server_list(&self, wide: bool, cx: &Context<Self>) -> Div {
-        let lib = &self.form.library;
-        let query = lib.filter.read(cx).value().trim().to_lowercase();
-        let scheme = colors(cx);
-        let recent = lib.recent;
-        let matches = |p: &Profile| {
-            query.is_empty()
-                || p.label().to_lowercase().contains(&query)
-                || p.port.to_string().contains(&query)
-        };
-        let indices: Vec<usize> = if recent {
-            self.profiles
-                .recent
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| matches(p))
-                .map(|(i, _)| i)
-                .collect()
-        } else {
-            self.profiles
-                .servers
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| {
-                    matches(&s.profile)
-                        || s.name.to_lowercase().contains(&query)
-                        || s.group.to_lowercase().contains(&query)
-                })
-                .map(|(i, _)| i)
-                .collect()
-        };
-        let mut panel = column()
-            .w(px(if wide { 300. } else { 440. }))
-            .max_w_full()
-            .gap_2()
-            .pt_2()
-            .child(
-                row()
-                    .gap_1()
-                    .children([(false, tr::servers()), (true, tr::recent())].map(
-                        |(mode, label)| {
-                            Button::new(if mode { "show-recent" } else { "show-saved" })
-                                .small()
-                                .ghost()
-                                .label(label)
-                                .aria_selected(recent == mode)
-                                .when(recent == mode, |b| b.bg(rgb(scheme.selection)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.form.library.recent = mode;
-                                    cx.notify();
-                                }))
-                        },
-                    ))
-                    .child(div().flex_1())
-                    .child(
-                        icon("new-server", IconName::Plus, tr::new_server())
-                            .on_click(cx.listener(|this, _, w, cx| this.new_server(w, cx))),
-                    ),
-            )
-            .child(
-                Input::new(&lib.filter)
-                    .id("filter-servers")
-                    .aria_label(tr::filter_servers())
-                    .cleanable(true),
-            );
-        if indices.is_empty() {
-            return panel.child(muted(cx).p_2().child(
-                if !recent && self.profiles.servers.is_empty() {
-                    tr::no_servers()
+            "escape" => {
+                if library.search.read(cx).value().is_empty() {
+                    library.compact = false;
+                    self.form.host.update(cx, |input, cx| input.focus(w, cx));
                 } else {
-                    tr::no_matches()
-                },
-            ));
+                    library
+                        .search
+                        .update(cx, |input, cx| input.set_value("", w, cx));
+                }
+            }
+            _ => return,
         }
-        let view = cx.entity();
-        let height = indices.len().min(if wide { 7 } else { 4 }) as f32 * 52.;
-        panel = panel.child(
-            uniform_list(
-                if recent { "recent" } else { "saved" },
-                indices.len(),
-                move |range, _, cx| {
-                    view.update(cx, |v, cx| {
-                        range
-                            .filter_map(|index| {
-                                let i = *indices.get(index)?;
-                                v.server_row(i, recent, wide, cx)
-                            })
-                            .collect()
-                    })
-                },
-            )
-            .h(px(height)),
-        );
-        panel
+        let library = &self.form.library;
+        library
+            .scroll
+            .scroll_to_item(library.cursor, ScrollStrategy::Nearest);
+        cx.stop_propagation();
+        w.prevent_default();
+        cx.notify();
     }
 
     fn server_row(
         &self,
-        i: usize,
-        recent: bool,
-        wide: bool,
+        item: &Item,
+        index: usize,
         cx: &Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let saved = if recent {
-            None
-        } else {
-            Some(self.profiles.servers.get(i)?)
+    ) -> impl IntoElement + use<> {
+        let library = &self.form.library;
+        let palette = colors(cx);
+        let mut favorite = false;
+        let mut selected = false;
+        let mut color = None;
+        let (key, icon_name, name, subtitle): (ElementId, _, _, _) = match item {
+            Item::Folder(path, count) => (
+                SharedString::from(format!("group-{path}")).into(),
+                IconName::FolderClosed,
+                path.rsplit('/').next().unwrap_or(path).to_owned(),
+                count.to_string(),
+            ),
+            Item::Saved(index, id) => {
+                let s = &self.profiles.saved[*index].server;
+                favorite = s.favorite;
+                color = s.color;
+                selected = library.selected == Some(*id);
+                let mut detail = format!("{}, {}", s.profile.label(), s.profile.port);
+                if !s.folder.is_empty() && s.folder != library.index.folder {
+                    detail.push_str(&format!(", {}", s.folder));
+                }
+                if !s.tags.is_empty() {
+                    detail.push_str(&format!(", {}", s.tags.join(", ")));
+                }
+                (
+                    ("saved-server", *id as usize).into(),
+                    IconName::SquareTerminal,
+                    s.name.clone(),
+                    detail,
+                )
+            }
+            Item::Recent(id, p) => {
+                let method = match &p.key {
+                    Some(LoginKey::Agent { agent, .. }) => agent.label(),
+                    Some(LoginKey::File(_)) => tr::key(),
+                    None => tr::password(),
+                };
+                (
+                    ("recent-host", *id).into(),
+                    IconName::SquareTerminal,
+                    p.label(),
+                    format!("{}, {method}", p.port),
+                )
+            }
         };
-        let p = match saved {
-            Some(s) => &s.profile,
-            None => self.profiles.recent.get(i)?,
-        };
-        let title = saved.map_or_else(|| p.label(), |s| s.name.clone());
-        let method = match &p.key {
-            Some(LoginKey::Agent { agent, .. }) => agent.label(),
-            Some(LoginKey::File(_)) => tr::key(),
-            None => tr::password(),
-        };
-        let detail = format!("{}:{} · {method}", p.label(), p.port);
-        let chosen = saved.is_some_and(|s| Some(&s.id) == self.form.library.id.as_ref());
-        let id = saved.map(|s| s.id.clone());
-        let profile = p.clone();
-        let favorite = saved.is_some_and(|s| s.favorite);
-        let group = saved.map(|s| s.group.clone()).filter(|g| !g.is_empty());
-        Some(
-            row()
-                .id((if recent { "recent-host" } else { "saved-host" }, i))
-                .role(Role::Button)
-                .aria_label(format!("{title} {detail}"))
-                .aria_selected(chosen)
-                .focusable()
-                .tab_stop(true)
-                .focus_visible(|r| r.bg(rgb(colors(cx).selection)))
-                .w(px(if wide { 300. } else { 440. }))
-                .min_w_0()
-                .overflow_hidden()
-                .h(px(52.))
-                .px_2()
-                .rounded_md()
-                .cursor_pointer()
-                .when(chosen, |r| r.bg(rgb(colors(cx).selection)))
-                .hover(|r| r.bg(rgb(colors(cx).hover)))
-                .child(
-                    Icon::new(if favorite {
-                        IconName::StarFill
-                    } else {
-                        IconName::HardDrive
-                    })
+        let row_item = item.clone();
+        let direct = item.clone();
+        row()
+            .id(key)
+            .h(px(ROW_HEIGHT))
+            .gap_2()
+            .px_2()
+            .rounded_md()
+            .role(Role::Button)
+            .focusable()
+            .tab_stop(true)
+            .aria_label(format!("{name}, {subtitle}"))
+            .aria_selected(selected)
+            .cursor_pointer()
+            .when(selected, |row| row.bg(rgb(palette.selection)))
+            .when(index == library.cursor, |row| {
+                row.border_l_2().border_color(rgb(palette.palette.accent))
+            })
+            .hover(|row| row.bg(rgb(palette.hover)))
+            .focus_visible(|row| row.bg(rgb(palette.selection)))
+            .child(
+                Icon::new(icon_name)
                     .small()
-                    .text_color(rgb(colors(cx).palette.accent)),
+                    .text_color(rgb(color.unwrap_or(palette.muted))),
+            )
+            .child(
+                column()
+                    .flex_1()
+                    .child(div().truncate().child(name))
+                    .child(muted(cx).truncate().child(subtitle)),
+            )
+            .when(favorite, |row| {
+                row.child(
+                    Icon::new(IconName::StarFill)
+                        .small()
+                        .text_color(rgb(palette.palette.accent)),
                 )
-                .child(
-                    column()
-                        .flex_1()
-                        .child(
-                            row()
-                                .child(div().min_w_0().flex_1().truncate().child(title))
-                                .when_some(group, |r, g| {
-                                    r.child(muted(cx).max_w(relative(0.45)).truncate().child(g))
-                                }),
-                        )
-                        .child(muted(cx).truncate().child(detail)),
+            })
+            .when(!matches!(item, Item::Folder(..)), |row| {
+                row.child(
+                    icon(("open-server", index), IconName::ArrowRight, tr::connect()).on_click(
+                        cx.listener(move |this, _, w, cx| {
+                            cx.stop_propagation();
+                            this.open_server(&direct, true, w, cx);
+                        }),
+                    ),
                 )
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    if let Some(id) = &id {
-                        this.load_server(id, w, cx)
-                    } else {
-                        this.load_profile(&profile, w, cx)
-                    }
-                }))
-                .test_support(),
-        )
+            })
+            .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
+                this.form.library.cursor = index;
+                this.open_server(&row_item, e.click_count() >= 2, w, cx);
+            }))
+            .test_support()
+    }
+
+    fn server_list(&self, wide: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let list = &self.form.library;
+        let index = &list.index;
+        let view = cx.entity();
+        let searching = !list.search.read(cx).value().trim().is_empty();
+        let mut top = row()
+            .child(
+                div()
+                    .flex_1()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr::servers()),
+            )
+            .child(
+                icon("new-server", IconName::Plus, tr::new_server())
+                    .disabled(list.busy || list.editor.is_some())
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        this.load_profile(
+                            &Profile {
+                                host: String::new(),
+                                user: String::new(),
+                                port: 22,
+                                key: None,
+                            },
+                            w,
+                            cx,
+                        );
+                        this.form.host.update(cx, |input, cx| input.focus(w, cx));
+                    })),
+            );
+        if !wide {
+            top = top.child(icon("hide-servers", IconName::Close, tr::close()).on_click(
+                cx.listener(|this, _, w, cx| {
+                    this.form.library.compact = false;
+                    this.form.host.update(cx, |input, cx| input.focus(w, cx));
+                    cx.notify();
+                }),
+            ));
+        }
+        let mut panel = column()
+            .w(px(if wide { 300. } else { 440. }))
+            .max_w_full()
+            .h(px(if wide { 450. } else { 330. }))
+            .gap_2()
+            .child(top)
+            .child(
+                div()
+                    .capture_key_down(cx.listener(Self::server_keys))
+                    .child(
+                        Input::new(&list.search)
+                            .id("server-search")
+                            .cleanable(true)
+                            .aria_label(tr::server_search()),
+                    ),
+            )
+            .child(
+                row().gap_1().children(
+                    [
+                        ("server-all", Filter::Saved, tr::saved_servers()),
+                        ("server-stars", Filter::Favorites, tr::favorites()),
+                        ("server-recent", Filter::Recent, tr::recent()),
+                    ]
+                    .map(|(id, filter, label)| {
+                        Button::new(id)
+                            .small()
+                            .label(label)
+                            .aria_selected(index.filter == filter)
+                            .when(index.filter == filter, |b| b.primary())
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.browse_servers(filter, String::new(), w, cx)
+                            }))
+                    }),
+                ),
+            );
+        if !searching && index.filter == Filter::Saved && !index.folder.is_empty() {
+            let up = index.folder.rsplit_once('/').map_or("", |v| v.0).to_owned();
+            panel =
+                panel.child(
+                    row()
+                        .child(icon("server-up", IconName::ArrowUp, tr::up()).on_click(
+                            cx.listener(move |this, _, w, cx| {
+                                this.browse_servers(Filter::Saved, up.clone(), w, cx)
+                            }),
+                        ))
+                        .child(div().flex_1().truncate().child(index.folder.clone())),
+                );
+        }
+        if index.rows.is_empty() {
+            panel = panel.child(muted(cx).pt_3().child(if searching {
+                tr::no_servers()
+            } else if index.filter == Filter::Favorites {
+                tr::server_star_hint()
+            } else {
+                tr::empty_servers()
+            }));
+        } else {
+            panel = panel.child(
+                uniform_list("server-list", index.rows.len(), move |range, _, cx| {
+                    view.update(cx, |this, cx| {
+                        range
+                            .filter_map(|i| {
+                                this.form
+                                    .library
+                                    .index
+                                    .rows
+                                    .get(i)
+                                    .map(|item| this.server_row(item, i, cx))
+                            })
+                            .collect()
+                    })
+                })
+                .track_scroll(&list.scroll)
+                .min_h_0()
+                .flex_1(),
+            );
+        }
+        panel
+    }
+
+    pub(super) fn connection_layout(
+        &self,
+        wide: bool,
+        form: Div,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let library = &self.form.library;
+        let mut content = div()
+            .flex()
+            .gap_5()
+            .p_5()
+            .mx_auto()
+            .my_auto()
+            .flex_shrink_0();
+        if wide || library.compact {
+            content = content.child(
+                div()
+                    .when(library.editor.is_some(), |panel| panel.opacity(0.55))
+                    .child(self.server_list(wide, cx)),
+            );
+        }
+        if wide || !library.compact {
+            content = content.child(if let Some(editor) = library.editor.as_ref() {
+                editor.panel(library, self.form.error.clone(), cx)
+            } else {
+                form
+            });
+        }
+        column()
+            .id("connection")
+            .flex_1()
+            .overflow_y_scroll()
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.modifiers.control && e.keystroke.key == "f" {
+                    this.focus_servers(w, cx);
+                    cx.stop_propagation();
+                    w.prevent_default();
+                }
+            }))
+            .child(content)
+    }
+
+    pub(in crate::workspace) fn open_library(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.switch(None, w, cx);
+        self.focus_servers(w, cx);
+    }
+
+    pub(super) fn focus_servers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.form.library.editor.is_some() {
+            return;
+        }
+        self.form.library.compact = !wide_form(w);
+        self.form
+            .library
+            .search
+            .update(cx, |state, cx| state.focus(w, cx));
+        cx.notify();
+    }
+
+    pub(super) fn server_label(&self) -> &'static str {
+        if self.form.library.selected.is_some() {
+            tr::edit_server()
+        } else {
+            tr::save_server()
+        }
     }
 }
