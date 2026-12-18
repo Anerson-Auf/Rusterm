@@ -1,4 +1,4 @@
-use super::{Profile, Profiles};
+use super::{Profile, Profiles, SavedServer};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, TransactionBehavior, params};
 use rusterm_i18n as tr;
@@ -13,7 +13,7 @@ use std::{
 mod tests;
 
 const APPLICATION: i32 = i32::from_be_bytes(*b"RSTM");
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 
 pub struct ProfileWriter(Connection);
 
@@ -32,10 +32,14 @@ impl Profiles {
         db.pragma_update(None, "synchronous", "FULL")?;
 
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if check_version(&tx)? == 0 {
+        let version = check_version(&tx)?;
+        if version == 0 {
             tx.execute_batch(include_str!("schema.sql"))?;
             import_json(root, &tx)?;
             tx.pragma_update(None, "application_id", APPLICATION)?;
+        }
+        if version < 2 {
+            tx.execute_batch(include_str!("servers.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
         }
         let mut profiles = snapshot(&tx)?;
@@ -127,6 +131,22 @@ fn snapshot(db: &Connection) -> Result<Profiles> {
         profile.validate()?;
         profiles.recent.push(profile);
     }
+    let mut servers = db.prepare(
+        "SELECT id, name, group_name, favorite, profile FROM servers
+         ORDER BY favorite DESC, group_name COLLATE NOCASE, name COLLATE NOCASE, id",
+    )?;
+    let mut rows = servers.query(())?;
+    while let Some(row) = rows.next()? {
+        let server = SavedServer {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            group: row.get(2)?,
+            favorite: row.get(3)?,
+            profile: serde_json::from_str(row.get_ref(4)?.as_str()?)?,
+        };
+        server.validate()?;
+        profiles.servers.push(server);
+    }
     profiles.known = db
         .prepare("SELECT endpoint, fingerprint FROM known_hosts")?
         .query_map((), |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -139,6 +159,32 @@ fn snapshot(db: &Connection) -> Result<Profiles> {
 }
 
 impl ProfileWriter {
+    pub fn save_server(&mut self, server: &SavedServer) -> Result<Profiles> {
+        server.validate()?;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO servers (id, name, group_name, favorite, profile) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name, group_name=excluded.group_name,
+             favorite=excluded.favorite, profile=excluded.profile",
+            params![server.id,server.name,server.group,server.favorite,serde_json::to_string(&server.profile)?],
+        )?;
+        let next = snapshot(&tx)?;
+        tx.commit()?;
+        Ok(next)
+    }
+
+    pub fn remove_server(&mut self, id: &str) -> Result<Profiles> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM servers WHERE id = ?1", [id])?;
+        let next = snapshot(&tx)?;
+        tx.commit()?;
+        Ok(next)
+    }
+
     pub fn trust(&mut self, profile: &Profile, fingerprint: &str) -> Result<Profiles> {
         profile.validate()?;
         let tx = self

@@ -144,3 +144,52 @@ fn a_rejected_write_cannot_leave_a_partial_visit() -> Result<()> {
     assert!(after.accounts.is_empty());
     Ok(())
 }
+
+#[test]
+fn upgrade_preserves_trust_and_bookmarks_are_independent_of_history() -> Result<()> {
+    let dir = tempdir()?;
+    let db = Connection::open(dir.path().join("profiles.sqlite3"))?;
+    db.execute_batch(include_str!("../schema.sql"))?;
+    db.pragma_update(None, "application_id", APPLICATION)?;
+    db.pragma_update(None, "user_version", 1)?;
+    let profile = login("db");
+    db.execute(
+        "INSERT INTO known_hosts VALUES (?1, 'trusted')",
+        [profile.endpoint()],
+    )?;
+    drop(db);
+    let mut writer = Profiles::open(dir.path())?.writer.unwrap();
+    let mut server = SavedServer {
+        id: "db".into(),
+        name: "База".into(),
+        group: "Production".into(),
+        favorite: false,
+        profile: profile.clone(),
+    };
+    let saved = writer.save_server(&server)?;
+    assert!(saved.recent.is_empty());
+    assert_eq!(saved.equipment_pin(&profile), None);
+    let mut other = server.clone();
+    other.id = "api".into();
+    other.name = "API".into();
+    other.profile = login("api");
+    writer.save_server(&other)?;
+    server.favorite = true;
+    server.name = "Main DB".into();
+    writer.save_server(&server)?;
+    for i in 0..22 {
+        writer.remember(&login(&format!("host-{i}")))?;
+    }
+    drop(writer);
+    let profiles = Profiles::open(dir.path())?;
+    assert_eq!(profiles.servers, [server.clone(), other.clone()]);
+    assert_eq!(profiles.recent.len(), 20);
+    assert_eq!(profiles.equipment_pin(&profile), None);
+    let mut writer = profiles.writer.unwrap();
+    server.name.clear();
+    assert!(writer.save_server(&server).is_err());
+    let saved = writer.remove_server("db")?;
+    assert_eq!(saved.servers, [other]);
+    assert_eq!(saved.fingerprint(&profile).as_deref(), Some("trusted"));
+    Ok(())
+}

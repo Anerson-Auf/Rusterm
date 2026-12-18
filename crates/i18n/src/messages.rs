@@ -86,6 +86,17 @@ labels! {
     connect: "Connect", "Подключиться";
     key: "Key", "Ключ";
     password: "Password", "Пароль";
+    invalid_server_name: "Use a name and group of up to 96 characters each.", "Укажи имя и группу длиной до 96 символов каждое.";
+    saved_servers: "Servers", "Серверы";
+    save_server: "Save server", "Сохранить сервер";
+    server_name: "Server name", "Имя сервера";
+    server_group: "Group (optional)", "Группа (необязательно)";
+    favorite_server: "Favorite", "Избранное";
+    new_server: "New server", "Новый сервер";
+    remove_server: "Remove server", "Удалить сервер";
+    remove_server_detail: "History, trusted keys and Windows credentials will be kept.", "История, доверенные ключи и данные для входа в Windows сохранятся.";
+    filter_servers: "Name, group or address", "Имя, группа или адрес";
+    no_servers: "Save a server from the connection form.", "Сохрани сервер из формы подключения.";
     recent: "RECENT", "НЕДАВНИЕ";
     trust_host: "Trust this new server?", "Доверять новому серверу?";
     confirm_fingerprint: "Check this fingerprint with the server administrator before connecting.", "Сверь отпечаток ключа с администратором перед подключением.";
