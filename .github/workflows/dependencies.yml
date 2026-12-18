@@ -1,0 +1,47 @@
+name: Check Rust dependencies
+
+on:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - '**/Cargo.toml'
+      - '.cargo/**'
+      - deny.toml
+      - .github/workflows/dependencies.yml
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - '**/Cargo.toml'
+      - '.cargo/**'
+      - deny.toml
+      - .github/workflows/dependencies.yml
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependencies-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-audit@0.23.0,cargo-deny@0.22.3
+      - name: Check dependency sources
+        run: cargo deny --locked --workspace --all-features check sources
+      - name: Check the lockfile against RustSec
+        if: ${{ !cancelled() }}
+        run: |
+          test -f Cargo.lock
+          cargo audit --deny unsound --deny yanked

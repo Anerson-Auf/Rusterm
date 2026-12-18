@@ -25,6 +25,30 @@ fn diagnostics() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     Some(guard)
 }
 
+#[cfg(windows)]
+fn hide_window_border(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute,
+    };
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let color = DWMWA_COLOR_NONE;
+    unsafe {
+        DwmSetWindowAttribute(
+            handle.hwnd.get() as _,
+            DWMWA_BORDER_COLOR as u32,
+            std::ptr::from_ref(&color).cast(),
+            std::mem::size_of_val(&color) as u32,
+        );
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let arg = std::env::args_os().nth(1);
     if arg.as_deref() == Some(std::ffi::OsStr::new("--version")) {
@@ -54,6 +78,13 @@ fn main() -> anyhow::Result<()> {
     };
     let _logs = diagnostics();
     let started = std::time::Instant::now();
+    let layout_path = dirs::config_local_dir().map(|d| d.join("Rusterm").join("file-layout.json"));
+    let layout = layout_path
+        .as_deref()
+        .map(workspace::FileLayout::load)
+        .unwrap_or_default();
+    let original = (layout.split(), layout.collapsed());
+    let file_layout = layout.clone();
     let profiles = rusterm_session::Profiles::load();
     let palette = rusterm_session::appearance::Palette::load()
         .unwrap_or_else(|_| workspace::appearance::default_palette());
@@ -86,12 +117,24 @@ fn main() -> anyhow::Result<()> {
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
+            #[cfg(windows)]
+            hide_window_border(window);
             window.on_next_frame(move |_,_|tracing::info!(target:"rusterm",elapsed_ms=started.elapsed().as_millis() as u64,"first_frame"));
-            cx.new(|cx| workspace::Workspace::with_profiles(handle, profiles, language, window, cx))
+            cx.new(|cx| {
+                let mut workspace = workspace::Workspace::with_profiles(handle, profiles, language, window, cx);
+                workspace.file_layout = file_layout;
+                workspace
+            })
         })
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+    if let Some(path) = layout_path
+        && original != (layout.split(), layout.collapsed())
+        && layout.save(&path).is_err()
+    {
+        tracing::warn!(target: "rusterm", "file_layout_save_failed");
+    }
     runtime.shutdown_timeout(std::time::Duration::from_secs(3));
     Ok(())
 }
