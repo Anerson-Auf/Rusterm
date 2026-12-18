@@ -34,7 +34,8 @@ fn json_is_imported_once_with_exact_backup_and_separate_trust() -> Result<()> {
     let first = Profiles::open(root)?;
     assert_eq!(first.recent, [agent.clone(), file, password.clone()]);
     assert_eq!(first.fingerprint(&agent).as_deref(), Some("pin1"));
-    assert_eq!(first.equipment_pin(&password).as_deref(), Some("pin3"));
+    assert_eq!(first.fingerprint(&password).as_deref(), Some("pin3"));
+    assert!(first.equipment_pin(&password).is_none());
     assert_eq!(first.equipment_pin(&login("old")).as_deref(), Some("pin4"));
     assert!(first.equipment_pin(&login("app")).is_none());
     assert!(first.equipment_pin(&login("db")).is_none());
@@ -45,13 +46,16 @@ fn json_is_imported_once_with_exact_backup_and_separate_trust() -> Result<()> {
         .db
         .pragma_query_value(None, "journal_mode", |r| r.get(0))?;
     assert_eq!(journal, "wal");
-    writer.remember(&login("new"))?;
+    writer.trust(&login("new"), "new-pin")?;
+    writer.remember_login(&login("new"), "new-pin", None)?;
     drop(writer);
     fs::write(source, b"{corrupt")?;
     let second = Profiles::open(root)?;
     assert_eq!(second.recent[0], login("new"));
     assert_eq!(second.recent[1..], first.recent);
-    assert_eq!(second.known, first.known);
+    let mut known = first.known;
+    known.insert(login("new").endpoint(), "new-pin".into());
+    assert_eq!(second.known, known);
     assert_eq!(fs::read(root.join("profiles.json.bak"))?, bytes);
     Ok(())
 }
@@ -145,7 +149,9 @@ fn upgrading_history_keeps_trust_separate_from_saved_servers() -> Result<()> {
     assert_eq!(changed.saved[0].server, server);
     assert_eq!(changed.saved[1].server, first.saved[0].server);
     assert_eq!(changed.fingerprint(&login("db")).as_deref(), Some("pin"));
-    let visited = writer.remember(&login("db"))?;
+    assert!(changed.equipment_pin(&login("db")).is_none());
+    let visited = writer.remember_login(&login("db"), "pin", None)?;
+    assert_eq!(visited.equipment_pin(&login("db")).as_deref(), Some("pin"));
     assert!(std::sync::Arc::ptr_eq(&changed.saved, &visited.saved));
     let (after, _) = writer.edit(ServerChange::Remove(id.unwrap()))?;
     assert_eq!(after.saved.len(), 1);
@@ -216,11 +222,13 @@ fn concurrent_snapshots_cannot_replace_a_pin_or_lose_visits() -> Result<()> {
     let next = b.trust(&server, "first")?;
     assert_eq!(next.fingerprint(&login("db")).as_deref(), Some("first"));
     assert!(next.equipment_pin(&server).is_none());
-    a.remember(&server)?;
+    a.remember_login(&server, "first", None)?;
     for index in 0..22 {
-        b.remember(&login(&format!("host{index}")))?;
+        let profile = login(&format!("host{index}"));
+        b.trust(&profile, "pin")?;
+        b.remember_login(&profile, "pin", None)?;
     }
-    let recent = a.remember(&login("host4"))?;
+    let recent = a.remember_login(&login("host4"), "pin", None)?;
     assert_eq!(recent.recent.len(), 20);
     assert_eq!(recent.recent[0], login("host4"));
     assert_eq!(recent.recent[1], login("host21"));
@@ -240,7 +248,8 @@ fn a_rejected_write_cannot_leave_a_partial_visit() -> Result<()> {
         "CREATE TRIGGER reject BEFORE INSERT ON verified_accounts
          BEGIN SELECT RAISE(ABORT, 'write rejected'); END;",
     )?;
-    assert!(writer.remember(&login("host")).is_err());
+    writer.trust(&login("host"), "pin")?;
+    assert!(writer.remember_login(&login("host"), "pin", None).is_err());
     drop(writer);
     let after = Profiles::open(dir.path())?;
     assert!(after.recent.is_empty());

@@ -86,8 +86,11 @@ impl Equipment {
             token.cancel();
         }
     }
+    pub(super) fn checking(&self) -> bool {
+        self.confirming || self.running()
+    }
     fn busy(&self) -> bool {
-        self.importing || self.confirming || self.running()
+        self.importing || self.checking()
     }
 
     fn prepare_checks(&mut self, user: &str, profiles: &Profiles) -> Vec<Check> {
@@ -182,6 +185,11 @@ impl Workspace {
 
     fn confirm_checks(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let e = &mut self.equipment;
+        if self.store.replacing_key(None) {
+            e.message = Message::Label(tr::host_saving);
+            cx.notify();
+            return;
+        }
         if e.busy() || self.shutting_down {
             return;
         }

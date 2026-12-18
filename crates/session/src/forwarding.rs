@@ -9,6 +9,7 @@ pub(super) struct Link(pub(super) Arc<OnceLock<Transport>>);
 
 pub(super) struct Transport {
     runtime: Handle,
+    fingerprint: String,
     pub ssh: Weak<SshSession>,
     pub path: Vec<Hop>,
 }
@@ -17,6 +18,7 @@ impl Link {
     pub fn attach(self, session: &Arc<SshSession>, path: Vec<Hop>) {
         let _ = self.0.set(Transport {
             runtime: Handle::current(),
+            fingerprint: session.host_fingerprint().to_owned(),
             ssh: Arc::downgrade(session),
             path,
         });
@@ -24,6 +26,13 @@ impl Link {
 }
 
 impl Session {
+    pub fn verified_fingerprint(&self) -> Option<&str> {
+        self.forwarding
+            .0
+            .get()
+            .map(|link| link.fingerprint.as_str())
+    }
+
     pub fn forward(&self, rule: Rule) -> Result<Tunnel, Error> {
         if self.stop.is_cancelled() {
             return Err(Error::Disconnected);

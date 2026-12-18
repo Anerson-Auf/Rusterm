@@ -13,7 +13,7 @@ mod state;
 use input::InputReader;
 pub use input::{InputError, InputStats};
 use rusterm_terminal::Size;
-pub use state::{DisconnectReason, Failure, SessionError, SessionState};
+pub use state::{DisconnectReason, Failure, HostKeyChange, SessionError, SessionState};
 use std::{
     sync::{
         Arc,
@@ -183,7 +183,7 @@ impl SessionManager {
             cancel.cancel();
             queue.close();
             let state=if saturated.load(Ordering::Acquire) {
-                SessionState::Failed(SessionError{kind:Failure::InputOverflow,detail:"Input limit: 2 MiB".into()})
+                SessionState::Failed(SessionError{kind:Failure::InputOverflow,host_keys:None,detail:"Input limit: 2 MiB".into()})
             }else{
                 match result{
                     Ok(reason)=>SessionState::Disconnected(reason),

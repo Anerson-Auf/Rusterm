@@ -338,6 +338,16 @@ labels! {
     palette_too_large: "Palette file is too large", "Файл палитры слишком большой";
     missing_fields: "Enter the host, port and username", "Укажи сервер, порт и пользователя";
     invalid_host: "Check the host and username", "Проверь адрес и имя пользователя";
+    review_host_key: "Review key", "Сверить ключ";
+    host_previous: "Previously trusted fingerprint", "Сохранённый отпечаток";
+    host_confirm: "Enter the new SHA256 fingerprint obtained from the administrator over a trusted channel.", "Введи новый отпечаток SHA256, полученный у администратора по доверенному каналу.";
+    host_replace: "Replace saved key", "Заменить ключ";
+    host_mismatch: "The fingerprint does not match the key offered by this server.", "Отпечаток не совпадает с ключом, полученным от сервера.";
+    host_key_scope: "This affects all accounts on this host and port. Sign in manually again before checking equipment.", "Ключ изменится для всех учётных записей на этом адресе и порту. Перед проверкой оборудования войди снова вручную.";
+    host_password: "Forget saved passwords for this host and port before changing the key.", "Сначала удали сохранённые пароли для этого адреса и порта.";
+    host_replaced: "Key replaced. Reopen the session to sign in.", "Ключ заменён. Открой сеанс снова для входа.";
+    host_saving: "Wait for the host key to be saved and try again.", "Дождись сохранения ключа сервера и повтори попытку.";
+    host_in_use: "Close other sessions on this host and stop equipment checks first.", "Сначала закрой другие сеансы с этим сервером и останови проверку оборудования.";
     host_changed: "The server's host key changed", "Ключ сервера изменился";
     tab_closed: "Tab closed", "Вкладка закрыта";
     key_rejected: "Host key not confirmed", "Ключ не подтверждён";
