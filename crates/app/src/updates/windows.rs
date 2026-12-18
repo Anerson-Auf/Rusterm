@@ -1,4 +1,5 @@
 use super::{ApplyUpdate, CURRENT, LIMIT, Version, newer, verify};
+use rusterm_i18n as tr;
 use std::{
     env, fs,
     io::{self, Read, Write},
@@ -65,7 +66,7 @@ fn read_limited(file: impl Read, max: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(max as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.is_empty() || bytes.len() > max {
-        return Err(io::Error::other("Invalid update file size"));
+        return Err(io::Error::other(tr::update_size()));
     }
     Ok(bytes)
 }
@@ -78,7 +79,7 @@ pub(super) fn stage(
 ) -> io::Result<ApplyUpdate> {
     let app = install.join(APP);
     if env::current_exe()? != app {
-        return Err(io::Error::other("Use the installed Rusterm application"));
+        return Err(io::Error::other(tr::use_installed()));
     }
     let id = Uuid::new_v4();
     let dir = staging_dir(&install, id);
@@ -98,7 +99,7 @@ pub(super) fn stage(
     drop(copy);
     let guard = locked(&helper)?;
     if file_hash(&guard)? != file_hash(locked(&app)?)? {
-        return Err(io::Error::other("Could not verify the update helper"));
+        return Err(io::Error::other(tr::verify_helper()));
     }
     staging.helper = Some(guard);
     Ok(Box::new(move || {
@@ -110,7 +111,7 @@ pub(super) fn stage(
             .arg(process::id().to_string())
             .arg(version.to_string())
             .spawn()
-            .map_err(|e| format!("Could not start the updater. {e}"))?;
+            .map_err(|e| tr::start_updater(e))?;
         files.handed_off = true;
         Ok(())
     }))
@@ -146,7 +147,7 @@ fn wait_for_exit(pid: u32) -> io::Result<()> {
     let status = unsafe { WaitForSingleObject(handle, 60_000) };
     unsafe { CloseHandle(handle) };
     if status != WAIT_OBJECT_0 {
-        return Err(io::Error::other("Rusterm is still running"));
+        return Err(io::Error::other(tr::still_running()));
     }
     Ok(())
 }
@@ -191,9 +192,9 @@ fn start_and_confirm(app: &Path, id: Uuid) -> io::Result<()> {
         WAIT_TIMEOUT => {
             child.kill()?;
             child.wait()?;
-            Err(io::Error::other("Startup timed out"))
+            Err(io::Error::other(tr::start_timeout()))
         }
-        _ => Err(io::Error::other("Startup failed")),
+        _ => Err(io::Error::other(tr::start_failed())),
     }
 }
 
@@ -228,7 +229,7 @@ fn apply(install: &Path, dir: &Path, version: &Version, id: Uuid) -> io::Result<
     swap_and_confirm(&app, dir, || {
         let guard = locked(&app)?;
         if file_hash(&guard)? != expected {
-            return Err(io::Error::other("Update file changed during installation"));
+            return Err(io::Error::other(tr::update_changed()));
         }
         start_and_confirm(&app, id)
     })
@@ -236,7 +237,7 @@ fn apply(install: &Path, dir: &Path, version: &Version, id: Uuid) -> io::Result<
 
 pub fn run_update_helper() -> io::Result<()> {
     let exe = env::current_exe()?;
-    let invalid = || io::Error::other("Invalid update arguments");
+    let invalid = || io::Error::other(tr::invalid_arguments());
     let install = exe.parent().and_then(Path::parent).ok_or_else(invalid)?;
     let mut args = env::args().skip(2);
     let id = args
@@ -287,12 +288,9 @@ pub(crate) fn window_ready() -> Option<(String, bool)> {
         }
     });
     Some(if rollback {
-        (
-            format!("Update failed. Still using Rusterm {CURRENT}."),
-            true,
-        )
+        (tr::rollback(CURRENT), true)
     } else {
-        (format!("Updated to Rusterm {CURRENT}"), false)
+        (tr::updated(CURRENT), false)
     })
 }
 

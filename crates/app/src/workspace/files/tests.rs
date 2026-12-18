@@ -39,7 +39,13 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
     let mut view = None;
     let handle = cx.open_window(size(px(1140.), px(690.)), |w, cx| {
         let workspace = cx.new(|cx| {
-            Workspace::with_profiles(runtime.handle().clone(), Ok(Profiles::default()), w, cx)
+            Workspace::with_profiles(
+                runtime.handle().clone(),
+                Ok(Profiles::default()),
+                Default::default(),
+                w,
+                cx,
+            )
         });
         view = Some(workspace.clone());
         Root::new(workspace, w, cx)
@@ -153,6 +159,7 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                 Workspace::with_profiles(
                     runtime.handle().clone(),
                     Ok(Profiles::default()),
+                    Default::default(),
                     window,
                     cx,
                 )

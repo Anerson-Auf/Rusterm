@@ -1,8 +1,10 @@
+use rusterm_i18n as tr;
 pub(crate) mod appearance;
 use appearance::colors;
 mod connect;
 mod equipment;
 mod files;
+pub(crate) mod language;
 mod store;
 mod terminal;
 #[cfg(test)]
@@ -72,13 +74,13 @@ impl Tab {
                 if cfg!(windows) {
                     "PowerShell".into()
                 } else {
-                    "Local".into()
+                    tr::local_shell().into()
                 }
             })
     }
     fn send(&mut self, data: Vec<u8>) {
         if self.state.ready() && !data.is_empty() && self.session.write(data).is_err() {
-            self.error = Some("Ввод остановлен. Проверь состояние сеанса.".into());
+            self.error = Some(tr::input_stopped().into());
         }
     }
 }
@@ -90,6 +92,7 @@ pub struct Workspace {
     shutting_down: bool,
     store: store::Store,
     equipment: equipment::Equipment,
+    language: language::Picker,
     editor: Option<appearance::Editor>,
     form: connect::Form,
     profiles: Profiles,
@@ -107,15 +110,13 @@ impl Workspace {
     pub fn with_profiles(
         runtime: Handle,
         profiles: anyhow::Result<Profiles>,
+        language: language::Picker,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let (profiles, storage_error) = match profiles {
             Ok(p) => (p, None),
-            Err(error) => (
-                Profiles::default(),
-                Some(format!("Не удалось прочитать profiles.json. {error}")),
-            ),
+            Err(error) => (Profiles::default(), Some(error.to_string())),
         };
         let this = Self {
             manager: SessionManager::new(runtime.clone()),
@@ -123,6 +124,7 @@ impl Workspace {
             retry: None,
             shutting_down: false,
             equipment: equipment::Equipment::new(window, cx),
+            language,
             editor: None,
             runtime,
             profiles,
@@ -147,9 +149,9 @@ impl Workspace {
                 }
                 let answer = window.prompt(
                     PromptLevel::Warning,
-                    "Закрыть Rusterm?",
-                    Some("Все сеансы и передачи файлов завершатся."),
-                    &["Отмена", "Закрыть"],
+                    tr::close_app(),
+                    Some(tr::close_app_detail()),
+                    &[tr::cancel(), tr::close()],
                     cx,
                 );
                 cx.spawn(async move |view, cx| {
@@ -196,6 +198,7 @@ impl Workspace {
     fn switch(&mut self, id: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.retry = None;
         self.equipment.visible = false;
+        self.language.open = false;
         self.active = id;
         if id.is_none() {
             self.form
@@ -353,12 +356,12 @@ impl Workspace {
         if self.tabs.iter().any(|t| t.id == id && t.state.ready()) {
             let answer = window.prompt(
                 PromptLevel::Warning,
-                "Завершить сеанс?",
+                tr::end_session(),
                 self.tabs
                     .iter()
                     .find(|t| t.id == id && t.files.transferring())
-                    .map(|_| "Текущая передача файлов будет прервана."),
-                &["Отмена", "Завершить"],
+                    .map(|_| tr::end_transfer()),
+                &[tr::cancel(), tr::end()],
                 cx,
             );
             cx.spawn_in(window, async move |view, cx| {
@@ -420,7 +423,7 @@ impl Workspace {
                             ),
                     )
                     .child(
-                        icon(("close", id), IconName::Close, "Закрыть вкладку")
+                        icon(("close", id), IconName::Close, tr::close_tab())
                             .on_click(cx.listener(move |this, _, w, cx| this.close(id, w, cx))),
                     ),
             );
@@ -433,15 +436,16 @@ impl Workspace {
             .border_color(rgb(colors(cx).border))
             .px_3()
             .child(tabs)
+            .child(self.language_button(cx))
             .child(
-                icon("colors", IconName::Palette, "Цветовая палитра")
+                icon("colors", IconName::Palette, tr::palette())
                     .on_click(cx.listener(|this, _, w, cx| this.open_colors(w, cx))),
             )
             .child(
                 Button::new("equipment")
                     .ghost()
                     .small()
-                    .label("Оборудование")
+                    .label(tr::equipment())
                     .aria_selected(self.equipment.visible)
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.switch(None, w, cx);
@@ -454,7 +458,7 @@ impl Workspace {
                 Button::new("local")
                     .ghost()
                     .small()
-                    .label("Локальный")
+                    .label(tr::local())
                     .on_click(cx.listener(|this, _, w, cx| this.start(Target::Local, w, cx))),
             )
             .child(
@@ -463,7 +467,7 @@ impl Workspace {
                     .small()
                     .icon(IconName::Plus)
                     .label("SSH")
-                    .tooltip("Новое подключение (Ctrl+Shift+T)")
+                    .tooltip(tr::new_connection())
                     .on_click(cx.listener(|this, _, w, cx| this.switch(None, w, cx))),
             )
     }
@@ -473,7 +477,10 @@ impl Workspace {
             return;
         }
         let k = &event.keystroke;
-        if k.modifiers.control && k.modifiers.shift && k.key == "t" {
+        if self.language.open && k.key == "escape" {
+            self.language.open = false;
+            cx.notify();
+        } else if k.modifiers.control && k.modifiers.shift && k.key == "t" {
             self.switch(None, w, cx);
         } else if k.modifiers.control
             && k.modifiers.shift
@@ -539,13 +546,15 @@ impl Render for Workspace {
                         tab.state.label(),
                         tab.label()
                     )))
-                    .child(Button::new("cancel").label("Отмена").on_click(cx.listener(
-                        |this, _, w, cx| {
-                            if let Some(id) = this.active {
-                                this.cancel(id, w, cx);
-                            }
-                        },
-                    )))
+                    .child(
+                        Button::new("cancel")
+                            .label(tr::cancel())
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                if let Some(id) = this.active {
+                                    this.cancel(id, w, cx);
+                                }
+                            })),
+                    )
                     .into_any_element(),
                 Some(tab) => self.terminal_page(tab, window, cx).into_any_element(),
             }
@@ -570,6 +579,9 @@ impl Render for Workspace {
                 ),
             )
             .when(self.editor.is_none(), |d| d.child(self.header(cx)))
+            .when(self.editor.is_none() && self.language.open, |d| {
+                d.child(self.language_options(cx))
+            })
             .child(content)
             .when(self.editor.is_none(), |d| d.child(self.footer(cx)))
     }

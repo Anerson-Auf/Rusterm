@@ -49,7 +49,7 @@ impl Store {
                                 this.profiles = snapshot;
                                 None
                             }
-                            Err(e) => Some(format!("Не удалось сохранить профиль. {e}")),
+                            Err(e) => Some(tr::save_profile(e)),
                         };
                         if let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == id) {
                             tab.saving = false;
@@ -90,7 +90,7 @@ impl Store {
         {
             tab.saving = true;
         } else {
-            tab.error = Some("Очередь сохранения недоступна. Повтори попытку.".into());
+            tab.error = Some(tr::store_unavailable().into());
         }
     }
 }

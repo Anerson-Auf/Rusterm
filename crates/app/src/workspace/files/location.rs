@@ -7,15 +7,27 @@ pub(super) struct Location {
     error: Option<&'static str>,
 }
 
+impl Location {
+    pub(super) fn refresh_language(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {
+        let hint = match self.side {
+            Side::Local => tr::open_local_path(),
+            Side::Remote => tr::open_remote_path(),
+        };
+        self.input
+            .update(cx, |field, cx| field.set_placeholder(hint, w, cx));
+        if self.error.is_some() {
+            self.error = validate_path(self.side, self.input.read(cx).value().as_ref()).err();
+        }
+    }
+}
+
 fn validate_path(side: Side, path: &str) -> Result<(), &'static str> {
     if path.chars().any(char::is_control) {
-        return Err("В пути есть управляющие символы");
+        return Err(tr::path_controls());
     }
     match side {
-        Side::Remote if !path.starts_with('/') => {
-            Err("Укажи путь от корня сервера, например /var/log")
-        }
-        Side::Local if !local_path(Path::new(path)) => Err("Укажи полный путь к папке на диске"),
+        Side::Remote if !path.starts_with('/') => Err(tr::remote_root()),
+        Side::Local if !local_path(Path::new(path)) => Err(tr::local_root()),
         _ => Ok(()),
     }
 }
@@ -41,11 +53,11 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let (id, label) = match side {
-            Side::Local => ("local-path", "Открыть папку на компьютере по пути"),
-            Side::Remote => ("remote-path", "Открыть папку на сервере по пути"),
+            Side::Local => ("local-path", tr::open_local_path()),
+            Side::Remote => ("remote-path", tr::open_remote_path()),
         };
         let display = if path.is_empty() {
-            "Путь…".into()
+            tr::path().into()
         } else {
             path.clone()
         };
@@ -158,11 +170,11 @@ impl Workspace {
             .gap_1()
             .children(
                 [
-                    (back, IconName::ChevronLeft, "Назад", Navigation::Back),
+                    (back, IconName::ChevronLeft, tr::back(), Navigation::Back),
                     (
                         forward,
                         IconName::ChevronRight,
-                        "Вперёд",
+                        tr::forward(),
                         Navigation::Forward,
                     ),
                 ]
@@ -180,24 +192,24 @@ impl Workspace {
                 }),
             )
             .child(
-                icon(up, IconName::ArrowUp, "На уровень выше")
+                icon(up, IconName::ArrowUp, tr::up())
                     .disabled(busy || !parent)
                     .on_click(cx.listener(move |this, _, _, cx| this.load_folder(side, true, cx))),
             )
             .child(self.path_button(side, path, busy, cx))
             .child(
-                icon(copy_path, IconName::Copy, "Скопировать путь")
+                icon(copy_path, IconName::Copy, tr::copy_path())
                     .disabled(copy.is_empty())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy.to_string()));
                         if let Some(t) = this.current_mut() {
-                            t.files.status = Some("Путь скопирован".into());
+                            t.files.status = Some(Notice::Copied);
                         }
                         cx.notify();
                     })),
             )
             .child(
-                icon(refresh, IconName::RefreshCw, "Обновить")
+                icon(refresh, IconName::RefreshCw, tr::refresh())
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| this.load_folder(side, false, cx))),
             )
@@ -230,9 +242,9 @@ impl Workspace {
 
     fn path_editor(&self, editor: &Location, cx: &Context<Self>) -> Div {
         let label = if editor.side == Side::Remote {
-            "Путь на сервере"
+            tr::remote_path()
         } else {
-            "Путь на компьютере"
+            tr::local_path()
         };
         column()
             .gap_1()
@@ -258,13 +270,15 @@ impl Workspace {
                         ),
                     )
                     .child(
-                        icon("location-open", IconName::ArrowRight, "Открыть папку").on_click(
+                        icon("location-open", IconName::ArrowRight, tr::open_folder()).on_click(
                             cx.listener(|this, _, w, cx| this.finish_location(true, w, cx)),
                         ),
                     )
-                    .child(icon("location-cancel", IconName::Close, "Отмена").on_click(
-                        cx.listener(|this, _, w, cx| this.finish_location(false, w, cx)),
-                    )),
+                    .child(
+                        icon("location-cancel", IconName::Close, tr::cancel()).on_click(
+                            cx.listener(|this, _, w, cx| this.finish_location(false, w, cx)),
+                        ),
+                    ),
             )
             .when_some(editor.error, |d, error| {
                 d.child(div().text_size(px(12.)).child(error))

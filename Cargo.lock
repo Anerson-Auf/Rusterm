@@ -388,11 +388,13 @@ dependencies = [
  "gpui-kit",
  "reqwest 0.13.5",
  "ring",
+ "rusterm-i18n",
  "rusterm-session",
  "rusterm-sftp-engine",
  "rusterm-terminal",
  "semver",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tracing",
@@ -7329,6 +7331,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusterm-i18n"
+version = "0.2.4"
+dependencies = [
+ "sys-locale",
+]
+
+[[package]]
 name = "rusterm-session"
 version = "0.2.4"
 dependencies = [
@@ -7341,6 +7350,7 @@ dependencies = [
  "rand 0.10.5",
  "russh",
  "russh-sftp",
+ "rusterm-i18n",
  "rusterm-sftp-engine",
  "rusterm-ssh-engine",
  "rusterm-terminal",
@@ -7360,6 +7370,7 @@ version = "0.2.4"
 dependencies = [
  "anyhow",
  "russh-sftp",
+ "rusterm-i18n",
  "rusterm-ssh-engine",
  "tempfile",
  "tokio",
@@ -7386,6 +7397,7 @@ name = "rusterm-terminal"
 version = "0.2.4"
 dependencies = [
  "alacritty_terminal",
+ "rusterm-i18n",
 ]
 
 [[package]]

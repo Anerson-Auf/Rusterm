@@ -57,11 +57,16 @@ impl Workspace {
                 (
                     "terminal-only",
                     Layout::Terminal,
-                    "Терминал",
+                    tr::terminal(),
                     IconName::SquareTerminal,
                 ),
-                ("together", Layout::Together, "Вместе", IconName::PanelRight),
-                ("files", Layout::Files, "Файлы", IconName::FolderOpen),
+                (
+                    "together",
+                    Layout::Together,
+                    tr::together(),
+                    IconName::PanelRight,
+                ),
+                ("files", Layout::Files, tr::files(), IconName::FolderOpen),
             ]
             .map(|(key, mode, label, glyph)| {
                 let active = tab.files.layout == mode;
@@ -109,13 +114,13 @@ impl Workspace {
         group = group.child(panes);
         if files.pending.is_some() {
             let name = files.queue.current.as_deref().unwrap_or(if files.transfer {
-                "Передача"
+                tr::transfer()
             } else {
-                "Чтение папки"
+                tr::reading_folder()
             });
             let left = files.remaining();
             let label = if left > 0 {
-                format!("{name}, в очереди {left}")
+                tr::queued(name, left)
             } else {
                 name.to_string()
             };
@@ -130,15 +135,13 @@ impl Workspace {
                         d.child(muted(cx).child(format!("{} / {}", pretty(n), pretty(total))))
                     })
                     .when(files.transfer, |d| {
-                        d.child(
-                            icon("stop", IconName::Close, "Остановить очередь").on_click(
-                                cx.listener(|this, _, _, _| {
-                                    if let Some(t) = this.current() {
-                                        t.files.cancel();
-                                    }
-                                }),
-                            ),
-                        )
+                        d.child(icon("stop", IconName::Close, tr::stop_queue()).on_click(
+                            cx.listener(|this, _, _, _| {
+                                if let Some(t) = this.current() {
+                                    t.files.cancel();
+                                }
+                            }),
+                        ))
                     }),
             );
             if let Some((n, total)) = files.progress {
@@ -150,7 +153,7 @@ impl Workspace {
                 );
             }
         }
-        group = group.when_some(files.status.clone(), |d, status| {
+        group = group.when_some(files.status.as_ref().map(Notice::text), |d, status| {
             d.child(
                 muted(cx)
                     .px_2()

@@ -14,7 +14,13 @@ fn preview_cancel_and_apply_to_open_terminals(cx: &mut TestAppContext) {
         let mut view = None;
         let handle = cx.open_window(size(px(width), px(height)), |w, cx| {
             let workspace = cx.new(|cx| {
-                Workspace::with_profiles(runtime.handle().clone(), Ok(Profiles::default()), w, cx)
+                Workspace::with_profiles(
+                    runtime.handle().clone(),
+                    Ok(Profiles::default()),
+                    Default::default(),
+                    w,
+                    cx,
+                )
             });
             view = Some(workspace.clone());
             Root::new(workspace, w, cx)

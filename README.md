@@ -16,11 +16,15 @@ Under Assets, run the file ending in `-windows-x64-setup.exe`. It installs Ruste
 - [Choose a color preset](docs/appearance.md) or set your own colors for the workspace and terminal.
 - [Check a list of devices](docs/equipment.md) from Excel or a text file. Rusterm runs commands on one device at a time and retries unreachable hosts.
 
+## Language
+
+Use the globe in the tab bar to choose English, Russian or System. System follows the first supported language in your Windows preferences and defaults to English. Switching keeps your tabs and form entries in place. Rusterm stores the choice in `%LOCALAPPDATA%\Rusterm\language`.
+
 ## First connection
 
 Choose SSH, enter the host, port and username, then supply a password or select a private key. Confirm the fingerprint with the server administrator before trusting a new host. If a known host presents a different key, check why it changed before reconnecting.
 
-Choose Вместе to keep the terminal beside the files. Choose Файлы to give both directories the full window. Use the download arrow next to a file to choose a local destination.
+Choose Split to keep the terminal beside the files. Choose Files to give both directories the full window. Use the download arrow next to a file to choose a local destination.
 
 Rusterm stores recent connections, key paths and trusted host fingerprints in `%LOCALAPPDATA%\Rusterm\profiles.json`. Rusterm does not write passwords or key passphrases to this file.
 

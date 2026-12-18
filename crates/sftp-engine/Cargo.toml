@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rusterm-i18n.workspace = true
 rusterm-ssh-engine.workspace = true
 tokio.workspace = true
 tokio-util = "0.7"

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use rusterm_i18n as tr;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, path::PathBuf};
 
@@ -22,13 +23,13 @@ impl Profile {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.port > 0 && !self.host.is_empty() && !self.user.is_empty(),
-            "Укажи сервер, порт и пользователя"
+            tr::missing_fields()
         );
         ensure!(
             !self.host.contains(['/', '\\', '@', '[', ']'])
                 && !self.host.chars().any(char::is_whitespace)
                 && !self.user.chars().any(char::is_control),
-            "Проверь адрес и имя пользователя"
+            tr::invalid_host()
         );
         Ok(())
     }
@@ -45,7 +46,7 @@ pub struct Profiles {
 impl Profiles {
     fn path() -> Result<PathBuf> {
         Ok(dirs::config_local_dir()
-            .context("Нет каталога настроек")?
+            .context(tr::config_missing())?
             .join("Rusterm")
             .join("profiles.json"))
     }
@@ -90,7 +91,7 @@ impl Profiles {
             .known
             .entry(profile.endpoint())
             .or_insert_with(|| fingerprint.clone());
-        ensure!(pin == &fingerprint, "Ключ сервера изменился");
+        ensure!(pin == &fingerprint, tr::host_changed());
         next.save()?;
         *self = next;
         Ok(())

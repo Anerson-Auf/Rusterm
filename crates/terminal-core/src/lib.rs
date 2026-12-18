@@ -163,7 +163,7 @@ impl Screen {
         grid.cursor = Default::default();
         grid.saved_cursor = Default::default();
         grid.clear_viewport();
-        next.feed("\x1b[36m── Новый сеанс ──\x1b[0m".as_bytes());
+        next.feed(format!("\x1b[36m── {} ──\x1b[0m", rusterm_i18n::new_session()).as_bytes());
         let grid = next.term.grid_mut();
         grid.clear_viewport();
         grid.cursor = Default::default();

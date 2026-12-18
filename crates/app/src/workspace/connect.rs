@@ -14,14 +14,14 @@ pub(super) struct Form {
 impl Form {
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let form = Self {
-            host: field(w, cx, "example.org или IP"),
+            host: field(w, cx, tr::host_hint()),
             port: cx.new(|cx| InputState::new(w, cx).default_value("22")),
-            user: field(w, cx, "Имя пользователя"),
-            key: field(w, cx, "Путь к приватному ключу"),
+            user: field(w, cx, tr::user_hint()),
+            key: field(w, cx, tr::key_hint()),
             secret: cx.new(|cx| {
                 InputState::new(w, cx)
                     .masked(true)
-                    .placeholder("Не сохраняется")
+                    .placeholder(tr::secret_hint())
             }),
             error: None,
         };
@@ -39,6 +39,20 @@ impl Form {
         form
     }
 
+    pub(super) fn refresh_language(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {
+        for (field, hint) in [
+            (&self.host, tr::host_hint()),
+            (&self.user, tr::user_hint()),
+            (&self.key, tr::key_hint()),
+            (&self.secret, tr::secret_hint()),
+        ] {
+            field.update(cx, |input, cx| input.set_placeholder(hint, w, cx));
+        }
+        if self.error.is_some() {
+            self.error = self.profile(cx).err().map(|error| error.to_string());
+        }
+    }
+
     fn profile(&self, cx: &App) -> anyhow::Result<Profile> {
         let value = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
         let key = value(&self.key);
@@ -47,7 +61,7 @@ impl Form {
             user: value(&self.user),
             port: value(&self.port)
                 .parse()
-                .map_err(|_| anyhow::anyhow!("Порт должен быть числом от 1 до 65535"))?,
+                .map_err(|_| anyhow::anyhow!(tr::invalid_port()))?,
             key: (!key.is_empty()).then(|| PathBuf::from(key)),
         };
         profile.validate()?;
@@ -171,7 +185,7 @@ impl Workspace {
                         div()
                             .text_size(px(19.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("SSH-подключение"),
+                            .child(tr::ssh_connection()),
                     ),
             )
             .child(
@@ -179,65 +193,72 @@ impl Workspace {
                     .child(
                         labeled(
                             cx,
-                            "Сервер",
-                            Input::new(&self.form.host).id("host").aria_label("Сервер"),
+                            tr::server(),
+                            Input::new(&self.form.host)
+                                .id("host")
+                                .aria_label(tr::server()),
                         )
                         .flex_1(),
                     )
                     .child(
                         labeled(
                             cx,
-                            "Порт",
-                            Input::new(&self.form.port).id("port").aria_label("Порт"),
+                            tr::port(),
+                            Input::new(&self.form.port)
+                                .id("port")
+                                .aria_label(tr::port()),
                         )
                         .w(px(86.)),
                     ),
             )
             .child(labeled(
                 cx,
-                "Пользователь",
+                tr::user(),
                 Input::new(&self.form.user)
                     .id("user")
-                    .aria_label("Пользователь"),
+                    .aria_label(tr::user()),
             ))
             .child(labeled(
                 cx,
-                "Приватный ключ (необязательно)",
+                tr::optional_key(),
                 row()
                     .child(
                         div().min_w_0().flex_1().child(
                             Input::new(&self.form.key)
                                 .id("key")
-                                .aria_label("Приватный ключ")
+                                .aria_label(tr::private_key())
                                 .cleanable(true),
                         ),
                     )
                     .child(
-                        icon("pick-key", IconName::FolderOpen, "Выбрать ключ")
+                        icon("pick-key", IconName::FolderOpen, tr::choose_key())
                             .on_click(cx.listener(|this, _, w, cx| this.choose_key(w, cx))),
                     ),
             ))
             .child(labeled(
                 cx,
-                "Пароль или фраза ключа",
+                tr::password_or_passphrase(),
                 Input::new(&self.form.secret)
                     .id("secret")
-                    .aria_label("Пароль или фраза ключа")
+                    .aria_label(tr::password_or_passphrase())
                     .mask_toggle(),
             ))
             .when_some(
-                self.storage_error.clone().or(self.form.error.clone()),
+                self.storage_error
+                    .as_ref()
+                    .map(tr::read_profiles)
+                    .or(self.form.error.clone()),
                 |form, e| form.child(muted(cx).text_color(rgb(colors(cx).error)).child(e)),
             )
             .child(
                 row()
                     .justify_between()
                     .mt_1()
-                    .child(muted(cx).child("SSH и SFTP"))
+                    .child(muted(cx).child(tr::ssh_sftp()))
                     .child(
                         Button::new("connect")
                             .primary()
-                            .label("Подключиться")
+                            .label(tr::connect())
                             .icon(IconName::ArrowRight)
                             .disabled(self.storage_error.is_some())
                             .on_click(cx.listener(|this, _, w, cx| this.connect(w, cx))),
@@ -285,9 +306,9 @@ impl Workspace {
                                             "{}, {}",
                                             p.port,
                                             if p.key.is_some() {
-                                                "Ключ"
+                                                tr::key()
                                             } else {
-                                                "Пароль"
+                                                tr::password()
                                             }
                                         ))),
                                 ),
@@ -302,7 +323,7 @@ impl Workspace {
                     .w(px(if wide { 250. } else { 440. }))
                     .gap_2()
                     .pt_2()
-                    .child(muted(cx).child("НЕДАВНИЕ"))
+                    .child(muted(cx).child(tr::recent()))
                     .child(list),
             );
         }
@@ -334,16 +355,13 @@ impl Workspace {
                     .rounded_xl()
                     .border_1()
                     .border_color(rgb(colors(cx).border))
-                    .child(div().text_size(px(18.)).child("Доверять новому серверу?"))
+                    .child(div().text_size(px(18.)).child(tr::trust_host()))
                     .child(
                         div()
                             .truncate()
                             .child(tab.profile.as_ref().unwrap().endpoint()),
                     )
-                    .child(
-                        muted(cx)
-                            .child("Сверь отпечаток ключа с администратором перед подключением."),
-                    )
+                    .child(muted(cx).child(tr::confirm_fingerprint()))
                     .child(
                         div()
                             .font_family("Consolas")
@@ -357,7 +375,7 @@ impl Workspace {
                     .child(
                         row()
                             .justify_end()
-                            .child(Button::new("reject").label("Отмена").on_click(
+                            .child(Button::new("reject").label(tr::cancel()).on_click(
                                 cx.listener(move |this, _, w, cx| this.cancel(id, w, cx)),
                             ))
                             .child(
@@ -365,9 +383,9 @@ impl Workspace {
                                     .primary()
                                     .disabled(tab.saving)
                                     .label(if tab.saving {
-                                        "Сохранение…"
+                                        tr::saving()
                                     } else {
-                                        "Доверять и подключиться"
+                                        tr::trust_connect()
                                     })
                                     .on_click(cx.listener(move |this, _, w, cx| {
                                         let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id)

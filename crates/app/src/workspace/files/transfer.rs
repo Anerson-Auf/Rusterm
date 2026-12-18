@@ -126,13 +126,13 @@ impl Tab {
             // The worker lists the target folder after a drop, not the folder being viewed.
             files.pending = None;
             files.progress = None;
-            files.status = Some("Передача завершена".into());
+            files.status = Some(Notice::Complete);
         } else {
             files.loaded(listing);
         }
         if stopped || files.queue.names.is_empty() {
             if stopped {
-                files.status = Some("Очередь остановлена".into());
+                files.status = Some(Notice::Stopped);
             }
             files.queue = Queue::default();
             files.selected_local.clear();
@@ -266,9 +266,9 @@ impl Workspace {
             .child(muted(cx).child(pretty(entry.size)))
             .when(!local, |d| {
                 d.child(
-                    icon(("download", i), IconName::ArrowDown, "Скачать в папку")
-                        .accessibility_label(format!("Скачать {name}"))
-                        .tooltip(format!("Скачать {name}"))
+                    icon(("download", i), IconName::ArrowDown, tr::download_to())
+                        .accessibility_label(tr::download(&name))
+                        .tooltip(tr::download(&name))
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -312,11 +312,16 @@ impl Workspace {
             .child(div().flex_1().text_size(px(13.)).child("SFTP"))
             .children(
                 [
-                    (Side::Local, "to-server", "На сервер", IconName::ArrowRight),
+                    (
+                        Side::Local,
+                        "to-server",
+                        tr::to_server(),
+                        IconName::ArrowRight,
+                    ),
                     (
                         Side::Remote,
                         "to-computer",
-                        "На компьютер",
+                        tr::to_computer(),
                         IconName::ArrowLeft,
                     ),
                 ]

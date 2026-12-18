@@ -6,35 +6,36 @@ use gpui_kit::component::{Theme, ThemeMode, input::InputEvent};
 use rusterm_session::appearance::Palette;
 use rusterm_terminal::TerminalColors;
 
-const PRESETS: [(&str, Palette); 5] = [
+type Label = fn() -> &'static str;
+const PRESETS: [(Label, Palette); 5] = [
     (
-        "Графит",
+        tr::graphite,
         Palette::from_values([0x111214, 0x1c1e21, 0xe7e8eb, 0xebbd82, 0x111214, 0xe5e5e3]),
     ),
     (
-        "Север",
+        tr::north,
         Palette::from_values([0x101821, 0x192430, 0xe1ecf5, 0x86c8fb, 0x0b121a, 0xd7e9f9]),
     ),
     (
-        "Хвоя",
+        tr::pine,
         Palette::from_values([0x111b1b, 0x192624, 0xe2efec, 0x86dbc2, 0x0d1616, 0xd8eee8]),
     ),
     (
-        "Слива",
+        tr::plum,
         Palette::from_values([0x19151e, 0x261f2c, 0xeee7f5, 0xd2a1ee, 0x131016, 0xe6dcec]),
     ),
     (
-        "День",
+        tr::day,
         Palette::from_values([0xf1f3f5, 0xffffff, 0x1c2936, 0x245d9c, 0xf9fafc, 0x182b3e]),
     ),
 ];
-const LABELS: [&str; 6] = [
-    "Окно",
-    "Панели",
-    "Текст",
-    "Акцент",
-    "Фон терминала",
-    "Текст терминала",
+const LABELS: [Label; 6] = [
+    tr::window,
+    tr::panels,
+    tr::text,
+    tr::accent,
+    tr::terminal_bg,
+    tr::terminal_fg,
 ];
 
 #[derive(Clone, Copy)]
@@ -200,7 +201,7 @@ impl Workspace {
                 if let Err(e) = result {
                     if let Some(editor) = this.editor.as_mut() {
                         editor.saving = false;
-                        editor.error = Some(format!("Не удалось сохранить палитру. {e}"));
+                        editor.error = Some(tr::save_palette(e));
                     }
                     cx.notify();
                     return;
@@ -238,9 +239,9 @@ impl Workspace {
                 .gap_3()
                 .child(
                     row()
-                        .child(div().text_size(px(19.)).flex_1().child("Цветовая палитра"))
+                        .child(div().text_size(px(19.)).flex_1().child(tr::palette()))
                         .child(
-                            icon("close-colors", IconName::Close, "Закрыть без сохранения")
+                            icon("close-colors", IconName::Close, tr::discard())
                                 .disabled(saving)
                                 .on_click(cx.listener(|this, _, w, cx| this.close_colors(w, cx))),
                         ),
@@ -252,7 +253,7 @@ impl Workspace {
                             |(i, (label, preset))| {
                                 Button::new(("preset", i))
                                     .small()
-                                    .label(label)
+                                    .label(label())
                                     .disabled(saving)
                                     .when(p == preset, |b| b.primary())
                                     .on_click(cx.listener(move |this, _, w, cx| {
@@ -296,7 +297,7 @@ impl Workspace {
                 column()
                     .flex_1()
                     .gap_1()
-                    .child(muted(cx).child(LABELS[i]))
+                    .child(muted(cx).child(LABELS[i]()))
                     .child(
                         row()
                             .gap_2()
@@ -313,7 +314,7 @@ impl Workspace {
                                 div().min_w_0().flex_1().child(
                                     Input::new(&editor.fields[i])
                                         .id(("color", i))
-                                        .aria_label(LABELS[i])
+                                        .aria_label(LABELS[i]())
                                         .small()
                                         .disabled(saving),
                                 ),
@@ -327,22 +328,18 @@ impl Workspace {
             })
             .child(
                 row()
-                    .child(muted(cx).flex_1().child("HEX, например #EBBD82"))
+                    .child(muted(cx).flex_1().child(tr::hex_hint()))
                     .child(
                         Button::new("cancel-colors")
                             .ghost()
-                            .label("Отмена")
+                            .label(tr::cancel())
                             .disabled(saving)
                             .on_click(cx.listener(|this, _, w, cx| this.close_colors(w, cx))),
                     )
                     .child(
                         Button::new("save-colors")
                             .primary()
-                            .label(if saving {
-                                "Сохранение…"
-                            } else {
-                                "Сохранить"
-                            })
+                            .label(if saving { tr::saving() } else { tr::save() })
                             .disabled(saving)
                             .on_click(cx.listener(|this, _, w, cx| this.save_colors(w, cx))),
                     ),

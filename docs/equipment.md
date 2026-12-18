@@ -4,7 +4,7 @@ Use this for devices you administer that accept the same username and password o
 
 ## Import a list
 
-Open the equipment tab and import an XLSX, XLS, TXT, CSV or TSV file. Put the IP address in column A and the device name in column B of the first worksheet. Store numeric names with leading zeros as text.
+Open Devices and import an XLSX, XLS, TXT, CSV or TSV file. Put the IP address in column A and the device name in column B of the first worksheet. Store numeric names with leading zeros as text.
 
 A plain text file can use spaces between the address and the name.
 

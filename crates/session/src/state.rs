@@ -1,3 +1,4 @@
+use rusterm_i18n as tr;
 use rusterm_ssh_engine::SshError;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,40 +78,32 @@ impl SessionState {
     }
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Connecting => "Подключение",
-            Self::VerifyingHost => "Проверка ключа",
-            Self::Authenticating => "Аутентификация",
-            Self::OpeningShell => "Запуск терминала",
-            Self::Ready => "Подключён",
-            Self::Disconnecting => "Завершение сеанса",
-            Self::Disconnected(DisconnectReason::User) => "Отключён",
-            Self::Disconnected(DisconnectReason::ShellExited) => "Сеанс завершён",
-            Self::Disconnected(DisconnectReason::TransportLost) => "Связь потеряна",
-            Self::Failed(_) => "Ошибка",
+            Self::Connecting => tr::connecting(),
+            Self::VerifyingHost => tr::verifying_host(),
+            Self::Authenticating => tr::authenticating(),
+            Self::OpeningShell => tr::opening_shell(),
+            Self::Ready => tr::ready(),
+            Self::Disconnecting => tr::disconnecting(),
+            Self::Disconnected(DisconnectReason::User) => tr::disconnected(),
+            Self::Disconnected(DisconnectReason::ShellExited) => tr::exited(),
+            Self::Disconnected(DisconnectReason::TransportLost) => tr::connection_lost(),
+            Self::Failed(_) => tr::error(),
         }
     }
 
     pub fn message(&self) -> Option<&'static str> {
         match self {
-            Self::Disconnected(DisconnectReason::TransportLost) => {
-                Some("Связь с сервером потеряна. При подключении откроется новый shell.")
-            }
+            Self::Disconnected(DisconnectReason::TransportLost) => Some(tr::lost_detail()),
             Self::Failed(error) => Some(match error.kind {
-                Failure::Connect => "Не удалось подключиться. Проверь адрес, порт и соединение.",
-                Failure::Timeout => "Время ожидания истекло. Проверь доступность сервера.",
-                Failure::HostKeyChanged => {
-                    "Ключ сервера изменился. Вход заблокирован. Сверь отпечатки с администратором."
-                }
-                Failure::Authentication => {
-                    "Сервер отклонил вход. Проверь логин и способ аутентификации."
-                }
-                Failure::PrivateKey => "Не удалось открыть ключ. Проверь путь и парольную фразу.",
-                Failure::Shell => "Сервер не открыл терминал. Проверь разрешения на PTY.",
-                Failure::Local => "Ошибка локального терминала. Проверь доступность оболочки.",
-                Failure::InputOverflow => {
-                    "Сервер не успевает принимать ввод. Сеанс остановлен, чтобы избежать выполнения неполной команды."
-                }
-                Failure::Worker => "Сеанс неожиданно остановлен.",
+                Failure::Connect => tr::connect_error(),
+                Failure::Timeout => tr::timeout(),
+                Failure::HostKeyChanged => tr::host_key_changed(),
+                Failure::Authentication => tr::auth_error(),
+                Failure::PrivateKey => tr::key_error(),
+                Failure::Shell => tr::shell_error(),
+                Failure::Local => tr::local_error(),
+                Failure::InputOverflow => tr::input_overflow(),
+                Failure::Worker => tr::worker_error(),
             }),
             _ => None,
         }

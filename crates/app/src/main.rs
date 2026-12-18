@@ -31,6 +31,7 @@ fn main() -> anyhow::Result<()> {
         println!("Rusterm {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    let language = workspace::language::Picker::load();
     #[cfg(windows)]
     let _instance = {
         use std::os::windows::io::{FromRawHandle, OwnedHandle};
@@ -63,6 +64,7 @@ fn main() -> anyhow::Result<()> {
     let handle = runtime.handle().clone();
     application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
+        gpui_kit::component::set_locale(rusterm_i18n::Language::current().code());
         workspace::appearance::apply(palette, cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -85,7 +87,7 @@ fn main() -> anyhow::Result<()> {
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_next_frame(move |_,_|tracing::info!(target:"rusterm",elapsed_ms=started.elapsed().as_millis() as u64,"first_frame"));
-            cx.new(|cx| workspace::Workspace::with_profiles(handle,profiles, window, cx))
+            cx.new(|cx| workspace::Workspace::with_profiles(handle, profiles, language, window, cx))
         })
         .detach_and_log_err(cx);
         cx.activate(true);
