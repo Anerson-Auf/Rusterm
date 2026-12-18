@@ -100,6 +100,24 @@ fn connection_form_and_terminal_layout(cx: &mut TestAppContext) {
             assert!(cells.cols >= 25 && cells.rows >= 10, "{cells:?}");
             assert!(window.find("upload").bounds().right() <= px(width));
             assert!(window.find(("download", 0usize)).bounds().right() <= px(width));
+            view.update(cx, |workspace, cx| {
+                let files = &mut workspace.current_mut().unwrap().files;
+                files.loaded(rusterm_sftp_engine::Listing {
+                    path: "/var/log".into(),
+                    entries: vec![],
+                    skipped: 0,
+                });
+                cx.notify();
+            });
+            window.click("remote-back", cx);
+            view.update(cx, |workspace, cx| {
+                let files = &mut workspace.current_mut().unwrap().files;
+                files.failed("Permission denied".into());
+                assert_eq!(files.list.as_ref().unwrap().path, "/var/log");
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert!(window.find("remote-back").visible());
             window.click("files", cx);
             window.render_frame(cx);
             assert!(view.read(cx).current().unwrap().screen.size().cols > cells.cols);

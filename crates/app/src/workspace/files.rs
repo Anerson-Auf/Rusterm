@@ -1,4 +1,7 @@
+mod history;
+
 use super::*;
+use history::{History, Navigation};
 use rusterm_session::Job;
 use rusterm_sftp_engine::{Entry, Listing, join};
 use tokio_util::sync::CancellationToken;
@@ -6,6 +9,8 @@ use tokio_util::sync::CancellationToken;
 pub(super) struct Browser {
     pub visible: bool,
     pub list: Option<Listing>,
+    history: History<String>,
+    navigation: Navigation,
     pub progress: Option<(u64, u64)>,
     pending: Option<CancellationToken>,
     status: Option<String>,
@@ -29,6 +34,8 @@ impl Browser {
         Self {
             visible: false,
             list: None,
+            history: History::default(),
+            navigation: Navigation::Open,
             pending: None,
             progress: None,
             status: None,
@@ -61,11 +68,16 @@ impl Browser {
         } else {
             None
         };
+        let direction = std::mem::take(&mut self.navigation);
+        if let Some(previous) = &self.list {
+            self.history.arrived(&previous.path, &list.path, direction);
+        }
         self.list = Some(list);
         self.progress = None;
         self.pending = None;
     }
     pub fn failed(&mut self, error: String) {
+        self.navigation = Navigation::Open;
         self.status = Some(error);
         self.progress = None;
         self.pending = None;
@@ -79,6 +91,16 @@ impl Drop for Browser {
 }
 
 impl Tab {
+    fn navigate_remote(&mut self, direction: Navigation) {
+        if self.files.pending.is_some() || !self.state.ready() {
+            return;
+        }
+        if let Some(path) = self.files.history.target(direction).cloned() {
+            self.files.navigation = direction;
+            self.request(path, FileAction::List);
+        }
+    }
+
     pub(super) fn request(&mut self, directory: String, action: FileAction) {
         if self.files.pending.is_some() || !self.state.ready() {
             return;
@@ -234,6 +256,32 @@ impl Workspace {
             .child(
                 row()
                     .gap_1()
+                    .children(
+                        [
+                            (
+                                "remote-back",
+                                IconName::ChevronLeft,
+                                "Назад",
+                                Navigation::Back,
+                            ),
+                            (
+                                "remote-forward",
+                                IconName::ChevronRight,
+                                "Вперёд",
+                                Navigation::Forward,
+                            ),
+                        ]
+                        .map(|(id, glyph, label, direction)| {
+                            icon(id, glyph, label)
+                                .disabled(disabled || browser.history.target(direction).is_none())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(t) = this.current_mut() {
+                                        t.navigate_remote(direction);
+                                        cx.notify();
+                                    }
+                                }))
+                        }),
+                    )
                     .child(
                         icon("up", IconName::ArrowUp, "На уровень выше")
                             .disabled(disabled || path == "/")
