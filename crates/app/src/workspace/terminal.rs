@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use rusterm_terminal::{Key, Size as GridSize, Style};
 use rusterm_terminal::{Mouse, SelectionUnit};
@@ -29,6 +30,7 @@ pub(super) struct FrameCache {
     rows: Vec<Vec<Span>>,
     retained: usize,
     metrics: Metrics,
+    origin: Point<Pixels>,
 }
 
 struct Span {
@@ -232,16 +234,17 @@ impl Workspace {
 
     fn mouse(
         &mut self,
+        id: usize,
         position: Point<Pixels>,
         action: Mouse,
         clicks: usize,
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) {
-        let offset = position - self.origin;
-        let Some(tab) = self.current_mut() else {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
+        let offset = position - tab.terminal.origin;
         let metrics = &tab.terminal.metrics;
         let col = f32::from(offset.x).max(0.) / metrics.cell.max(1.);
         let row = (f32::from(offset.y).max(0.) / metrics.line.max(1.)) as usize;
@@ -276,6 +279,11 @@ impl Workspace {
     }
 
     fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.choosing_pane() {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         let find_open = self.find.is_some();
         let Some(tab) = self.current_mut() else {
             return;
@@ -319,10 +327,9 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn terminal_page(
+    pub(super) fn terminal_surface(
         &self,
         tab: &Tab,
-        w: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let view = cx.entity();
@@ -331,11 +338,11 @@ impl Workspace {
             |_, _, _| (),
             move |bounds, _, w, cx| {
                 view.update(cx, |this, cx| {
-                    this.origin = bounds.origin;
-                    let focused = this.focus.is_focused(w);
-                    let Some(tab) = this.current_mut().filter(|t| t.id == id) else {
+                    let focused = this.active == Some(id) && this.focus.is_focused(w);
+                    let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) else {
                         return;
                     };
+                    tab.terminal.origin = bounds.origin;
                     let size = tab.terminal.configure(
                         &tab.screen,
                         appearance::typography(cx),
@@ -362,9 +369,8 @@ impl Workspace {
         let owner = cx.weak_entity();
         let session = tab.session.id;
         let can_copy = tab.screen.with(|screen| screen.has_selection());
-        let grid = tab.screen.size();
         let can_paste = tab.state.ready();
-        let terminal = div()
+        div()
             .id(("terminal", id))
             .flex_1()
             .min_w_0()
@@ -373,40 +379,50 @@ impl Workspace {
             .overflow_hidden()
             .bg(rgb(tab.screen.colors().background))
             .p_2()
-            .track_focus(&self.focus)
+            .when(self.active == Some(id), |d| d.track_focus(&self.focus))
             .key_context("Terminal")
             .cursor_text()
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, w, cx| {
+                    this.focus_pane(id, w, cx);
+                }),
+            )
+            .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, w, cx| {
-                    this.find = None;
-                    this.focus.focus(w, cx);
-                    this.mouse(e.position, Mouse::Press, e.click_count, e.modifiers, cx);
+                cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                    this.focus_pane(id, w, cx);
+                    this.mouse(id, e.position, Mouse::Press, e.click_count, e.modifiers, cx);
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, e: &MouseUpEvent, _, cx| {
-                    this.mouse(e.position, Mouse::Release, 0, e.modifiers, cx);
+                cx.listener(move |this, e: &MouseUpEvent, _, cx| {
+                    if this.active == Some(id) {
+                        this.mouse(id, e.position, Mouse::Release, 0, e.modifiers, cx);
+                    }
                 }),
             )
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                if e.pressed_button == Some(MouseButton::Left) {
-                    this.mouse(e.position, Mouse::Drag, 0, e.modifiers, cx);
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                if this.active == Some(id) && e.pressed_button == Some(MouseButton::Left) {
+                    this.mouse(id, e.position, Mouse::Drag, 0, e.modifiers, cx);
                 }
             }))
-            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
-                let Some(tab) = this.current() else { return };
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+                let Some(tab) = this.tabs.iter().find(|tab| tab.id == id) else {
+                    return;
+                };
                 let line = tab.terminal.metrics.line.max(1.);
                 let delta = f32::from(e.delta.pixel_delta(px(line)).y) / line;
                 if delta != 0. {
                     let lines = (delta.abs().ceil() * delta.signum()) as i32;
-                    this.mouse(e.position, Mouse::Wheel(lines), 0, e.modifiers, cx);
+                    this.mouse(id, e.position, Mouse::Wheel(lines), 0, e.modifiers, cx);
                 }
                 cx.stop_propagation();
             }))
             .child(surface)
+            .test_support()
             .context_menu(move |menu, _, _| {
                 let item = |label, action, enabled: bool| {
                     let owner = owner.clone();
@@ -425,7 +441,17 @@ impl Workspace {
                     .separator()
                     .item(item(tr::select_all(), Edit::SelectAll, true))
             })
-            .occlude(true);
+            .occlude(true)
+    }
+
+    pub(super) fn terminal_page(
+        &self,
+        tab: &Tab,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let grid = tab.screen.size();
+        let id = tab.id;
         let mut top = row()
             .flex_shrink_0()
             .h(px(38.))
@@ -451,7 +477,7 @@ impl Workspace {
             .child(div().flex_1().min_w_0().truncate().child(tab.label()))
             .child(muted(cx).child(format!("{} × {}", grid.cols, grid.rows)));
         if tab.files.layout != files::Layout::Files {
-            top = top.child(
+            top = top.child(self.pane_controls(tab, cx)).child(
                 icon("terminal-find", IconName::Search, tr::open_find())
                     .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
             );
@@ -497,16 +523,19 @@ impl Workspace {
             .items_stretch()
             .on_drag_move(cx.listener(Self::resize_files));
         if tab.files.layout != files::Layout::Files {
-            body = body.child(terminal);
+            body = body.child(self.terminal_group(tab, cx));
         }
         if tab.files.layout != files::Layout::Terminal {
             body = body.child(self.workspace_files(tab, w, cx));
         }
         column()
             .flex_1()
-            .child(match &self.find {
-                Some(find) => find.render(cx),
-                None => top,
+            .child(if let Some(pick) = self.pane_prompt(cx) {
+                pick
+            } else if let Some(find) = &self.find {
+                find.render(cx)
+            } else {
+                top
             })
             .when_some(tab.error.clone(), |d, e| {
                 d.child(

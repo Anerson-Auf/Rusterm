@@ -5,6 +5,7 @@ mod connect;
 mod equipment;
 mod files;
 pub(crate) mod language;
+mod panes;
 mod paste;
 mod store;
 mod tabs;
@@ -107,7 +108,7 @@ pub struct Workspace {
     active: Option<usize>,
     next_id: usize,
     focus: FocusHandle,
-    origin: Point<Pixels>,
+    panes: panes::Groups,
     update: updater::Update,
     installed: bool,
 }
@@ -143,7 +144,7 @@ impl Workspace {
             active: None,
             next_id: 0,
             focus: cx.focus_handle(),
-            origin: point(px(0.), px(0.)),
+            panes: panes::Groups::default(),
             update: Default::default(),
             installed: updates::directory().is_ok(),
         };
@@ -210,6 +211,7 @@ impl Workspace {
         self.find = None;
         self.equipment.visible = false;
         self.language.open = false;
+        self.switch_pane(id);
         self.active = id;
         self.reveal_active_tab();
         if id.is_none() {
@@ -281,6 +283,7 @@ impl Workspace {
                 };
                 let mut parse = None;
                 let exists = view.update(cx, |this, cx| {
+                    let visible = this.pane_visible(id);
                     let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == attempt) else {
                         return false;
                     };
@@ -316,7 +319,6 @@ impl Workspace {
                         }
                         Event::Output(bytes) => {
                             let screen = tab.screen.clone();
-                            let visible = redraw && tab.files.layout != files::Layout::Files;
                             let packets = terminal::output_batch(
                                 bytes,
                                 || events.try_recv().ok(),
@@ -355,7 +357,7 @@ impl Workspace {
                             return false;
                         };
                         tab.send(reply);
-                        if this.active == Some(id) && tab.files.layout != files::Layout::Files {
+                        if this.pane_visible(id) {
                             cx.notify();
                         }
                         true
@@ -430,9 +432,11 @@ impl Workspace {
             return;
         };
         self.strip.remove(i);
+        let sibling = self.panes.detach(id);
         self.tabs.remove(i);
         if self.active == Some(id) {
-            let next = self.tabs.get(i).or_else(|| self.tabs.last()).map(|t| t.id);
+            let next = sibling
+                .or_else(|| self.tabs.get(i).or_else(|| self.tabs.last()).map(|t| t.id));
             self.switch(next, w, cx);
         } else {
             self.reveal_active_tab();
@@ -504,10 +508,22 @@ impl Workspace {
             && let Some(id) = self.active
         {
             self.close(id, w, cx);
+        } else if k.key == "escape" && self.cancel_split() {
+            cx.notify();
+        } else if k.key == "enter"
+            && k.modifiers.control
+            && k.modifiers.shift
+            && self.paste.is_none()
+            && self.find.is_none()
+            && self.toggle_zoom(cx)
+        {
+            self.focus.focus(w, cx);
         } else if self.tab_shortcut(k, cx) {
             cx.stop_propagation();
             w.prevent_default();
             return;
+        } else if k.modifiers.control && k.key == "tab" && self.choosing_pane() {
+            self.pick_adjacent(k.modifiers.shift, w, cx);
         } else if k.modifiers.control && k.key == "tab" && !self.tabs.is_empty() {
             let n = self.tabs.len();
             let i = self

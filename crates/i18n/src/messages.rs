@@ -44,6 +44,14 @@ labels! {
     end_session: "End this session?", "Завершить сеанс?";
     end_transfer: "The current file transfer will stop.", "Текущая передача файлов будет прервана.";
     end: "End session", "Завершить";
+    split_right: "Split right", "Разделить справа";
+    split_below: "Split below", "Разделить снизу";
+    split_another: "Open another terminal to split", "Откройте ещё один терминал";
+    pick_right: "Choose a tab for the right pane or press Ctrl+Tab", "Выберите вкладку для правой панели или нажмите Ctrl+Tab";
+    pick_below: "Choose a tab for the lower pane or press Ctrl+Tab", "Выберите вкладку для нижней панели или нажмите Ctrl+Tab";
+    zoom_pane: "Maximize pane", "Развернуть панель";
+    restore_panes: "Restore panes", "Вернуть панели";
+    detach_pane: "Remove from split and keep tab open", "Убрать из панели и оставить вкладку открытой";
     pin_tab: "Pin tab", "Закрепить вкладку";
     unpin_tab: "Unpin tab", "Открепить вкладку";
     close_tab: "Close tab", "Закрыть вкладку";

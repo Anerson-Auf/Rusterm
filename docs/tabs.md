@@ -12,4 +12,12 @@ Drag a tab label onto another tab in the same group to put it in that position. 
 | Ctrl+Tab | Switch to the next tab in the new order |
 | Ctrl+Shift+Tab | Switch to the previous tab |
 
+## Split a terminal
+
+Open at least two sessions. In the terminal toolbar, choose Split right or Split below, then click another connected tab. Ctrl+Tab picks the next available tab, Ctrl+Shift+Tab picks the previous one and Esc cancels. A tab belongs to one group at a time. Splitting uses the existing shells and sends no commands.
+
+Click a terminal or its heading to focus it. Only the focused pane gets keyboard input. Drag a divider to resize both sides. Split a pane again to nest rows and columns. Ctrl+Shift+Enter maximizes the focused terminal or restores the group.
+
+The button on a pane heading removes it from the group and keeps its tab open. Closing a tab removes its pane. Other terminals keep their sessions. Switching to Files hides the group until you return to Terminal or the split file view.
+
 The order lasts for the current window. Reordering leaves each session, terminal history and SFTP queue attached to its tab.

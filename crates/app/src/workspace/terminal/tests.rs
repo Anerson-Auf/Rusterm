@@ -33,6 +33,150 @@ fn workspace(
 }
 
 #[gpui_kit::test]
+fn split_terminals_resize_and_only_the_focused_pane_receives_input(cx: &mut TestAppContext) {
+    use gpui_kit::point;
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            for id in 0..4 {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+                tab.screen.feed(format!("shell-{id}").as_bytes());
+            }
+        });
+        w.render_frame(cx);
+        w.click(("tab", 0usize), cx);
+        w.render_frame(cx);
+        let full = view.read(cx).tabs[0].screen.size();
+        w.click("split-right", cx);
+        w.render_frame(cx);
+        assert!(w.find("cancel-split").visible());
+        w.press("enter", cx);
+        w.press("escape", cx);
+        w.render_frame(cx);
+        assert!(w.find_all("cancel-split").is_empty());
+        w.click("split-right", cx);
+        w.render_frame(cx);
+        w.click(("tab", 1usize), cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(1));
+        assert!(view.read(cx).pane_visible(0));
+        assert!(view.read(cx).pane_visible(1));
+        assert!(!view.read(cx).pane_visible(2));
+        let left = w.find(("terminal", 0usize)).bounds();
+        let right = w.find(("terminal", 1usize)).bounds();
+        assert!(left.right() <= right.left());
+        assert!(view.read(cx).tabs[0].screen.size().cols < full.cols);
+        assert!(view.read(cx).tabs[1].screen.size().cols < full.cols);
+        let divider = w.find(("pane-divider", 0usize)).bounds().center();
+        w.drag(divider, point(divider.x - px(90.), divider.y), cx);
+        w.render_frame(cx);
+        let resized = w.find(("terminal", 0usize)).bounds();
+        assert!(resized.size.width < left.size.width - px(75.));
+        w.click("split-below", cx);
+        w.render_frame(cx);
+        w.click(("tab", 2usize), cx);
+        w.render_frame(cx);
+        let top = w.find(("terminal", 1usize)).bounds();
+        let bottom = w.find(("terminal", 2usize)).bounds();
+        assert!(top.bottom() <= bottom.top() && top.left() == bottom.left());
+        assert_eq!(w.find(("terminal", 0usize)).bounds(), resized);
+        let divider = w.find(("pane-divider", 1usize)).bounds().center();
+        w.drag(divider, point(divider.x, divider.y + px(45.)), cx);
+        w.render_frame(cx);
+        assert!(w.find(("terminal", 1usize)).bounds().bottom() > top.bottom() + px(35.));
+        assert_eq!(w.find(("terminal", 0usize)).bounds(), resized);
+        w.click(("terminal", 1usize), cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(1));
+        w.click("zoom-pane", cx);
+        w.render_frame(cx);
+        assert!(w.find_all(("terminal", 0usize)).is_empty());
+        assert!(!view.read(cx).pane_visible(2));
+        assert_eq!(view.read(cx).tabs[1].screen.size(), full);
+        w.press("ctrl-shift-enter", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).pane_visible(0));
+        assert_eq!(w.find(("terminal", 0usize)).bounds(), resized);
+        w.click(("tab", 3usize), cx);
+        w.render_frame(cx);
+        assert!(w.find_all(("terminal", 1usize)).is_empty());
+        w.click(("tab", 0usize), cx);
+        w.render_frame(cx);
+        assert_eq!(w.find(("terminal", 0usize)).bounds(), resized);
+        w.click(("detach-pane", 2usize), cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).tabs.len(), 4);
+        assert!(w.find_all(("terminal", 2usize)).is_empty());
+        assert!(w.find(("terminal", 1usize)).visible());
+        w.click(("terminal", 1usize), cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).focus.is_focused(w));
+        w.press("enter", cx);
+        for tab in &view.read(cx).tabs {
+            let room = tab.session.write(vec![0; 2 * 1024 * 1024]);
+            assert_eq!(room.is_err(), tab.id == 1, "input for tab {}", tab.id);
+        }
+        view.update(cx, |v, cx| v.remove(1, w, cx));
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(0));
+        assert_eq!(view.read(cx).tabs[0].screen.size(), full);
+        assert!(w.find_all("zoom-pane").is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn narrow_ssh_split_restores_the_group_after_viewing_files(cx: &mut TestAppContext) {
+    use super::super::files::Layout;
+    let (_runtime, view, handle) = workspace(cx);
+    cx.simulate_window_resize(handle, size(px(580.), px(430.)));
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            for id in 0..2 {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+                tab.profile = Some(rusterm_session::Profile {
+                    host: format!("node-{id}"),
+                    port: 22,
+                    user: "ops".into(),
+                    key: None,
+                });
+            }
+        });
+        w.render_frame(cx);
+        w.click("split-below", cx);
+        w.render_frame(cx);
+        w.press("ctrl-tab", cx);
+        w.render_frame(cx);
+        assert!(w.find("files").bounds().right() <= px(580.));
+        view.update(cx, |v, cx| {
+            v.current_mut().unwrap().files.layout = Layout::Together;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(
+            w.find(("terminal", 0usize)).bounds().right() <= w.find("remote-pane").bounds().left()
+        );
+        assert!(w.find(("terminal", 1usize)).visible());
+        view.update(cx, |v, cx| {
+            v.current_mut().unwrap().files.layout = Layout::Files;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(!view.read(cx).pane_visible(1));
+        assert!(w.find_all(("terminal", 0usize)).is_empty());
+        w.click("terminal-only", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).pane_visible(1));
+        assert!(w.find(("terminal", 1usize)).visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestAppContext) {
     let (_runtime, view, handle) = workspace(cx);
     cx.update_window(handle, |_, w, cx| {
@@ -164,7 +308,8 @@ fn terminal_clicks_and_menu_share_the_keyboard_clipboard_rules(cx: &mut TestAppC
     .unwrap();
     let click = |cx: &mut TestAppContext, button, click_count, shift| {
         cx.update_window(handle, |_, w, cx| {
-            let position = view.read(cx).origin + point(px(28.), px(5.));
+            let position =
+                view.read(cx).current().unwrap().terminal.origin + point(px(28.), px(5.));
             let modifiers = Modifiers {
                 shift,
                 ..Default::default()
@@ -353,7 +498,7 @@ fn fractional_dpi_keeps_selection_and_size_reports_on_the_same_grid(cx: &mut Tes
         cx.simulate_window_scale_factor_change(handle, scale);
         cx.update_window(handle, |_, w, cx| {
             w.render_frame(cx);
-            let origin = view.read(cx).origin;
+            let origin = view.read(cx).current().unwrap().terminal.origin;
             let position = view.update(cx, |v, _| {
                 let tab = v.current_mut().unwrap();
                 let metrics = &tab.terminal.metrics;
