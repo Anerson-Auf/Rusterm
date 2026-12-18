@@ -85,6 +85,10 @@ labels! {
     session_error: "Session error", "Ошибка сеанса";
     reopen: "Reconnect", "Открыть снова";
     dismiss_error: "Dismiss error", "Скрыть ошибку";
+    database_newer: "This profile database needs a newer version of Rusterm.", "Для этой базы подключений нужна более новая версия Rusterm.";
+    database_journal: "Could not enable the SQLite write-ahead log.", "Не удалось включить журнал WAL в SQLite.";
+    database_invalid: "Unrecognized profile database.", "Неизвестный формат базы подключений.";
+    backup_conflict: "The saved backup differs from profiles.json. Keep both files and check their contents.", "Резервная копия отличается от profiles.json. Сохрани оба файла и проверь их содержимое.";
     store_unavailable: "Could not queue the profile for saving. Try again.", "Очередь сохранения недоступна. Повтори попытку.";
     graphite: "Graphite", "Графит";
     north: "North", "Север";
@@ -270,7 +274,7 @@ labels! {
 }
 
 messages! {
-    read_profiles(error: impl Display): "Could not read profiles.json. {error}", "Не удалось прочитать profiles.json. {error}";
+    read_profiles(error: impl Display): "Could not open the profile database. {error}", "Не удалось открыть базу подключений. {error}";
     save_profile(error: impl Display): "Could not save the profile. {error}", "Не удалось сохранить профиль. {error}";
     save_palette(error: impl Display): "Could not save the palette. {error}", "Не удалось сохранить палитру. {error}";
     save_language(error: impl Display): "Could not save the language. {error}", "Не удалось сохранить язык. {error}";

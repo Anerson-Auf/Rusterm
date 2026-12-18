@@ -117,13 +117,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (profiles, storage_error) = match profiles {
+        let (mut profiles, storage_error) = match profiles {
             Ok(p) => (p, None),
             Err(error) => (Profiles::default(), Some(error.to_string())),
         };
         let this = Self {
             manager: SessionManager::new(runtime.clone()),
-            store: store::Store::new(&runtime, profiles.clone(), cx),
+            store: store::Store::new(&runtime, profiles.writer.take(), cx),
             retry: None,
             shutting_down: false,
             equipment: equipment::Equipment::new(window, cx),

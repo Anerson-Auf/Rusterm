@@ -1,7 +1,10 @@
 use anyhow::{Context, Result, ensure};
 use rusterm_i18n as tr;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf};
+
+mod database;
+pub use database::ProfileWriter;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -134,8 +137,12 @@ impl Profile {
     }
 }
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Profiles {
+    /// Present only on the initial load. Move this handle to the background
+    /// queue before displaying the first snapshot.
+    #[serde(skip)]
+    pub writer: Option<ProfileWriter>,
     pub recent: Vec<Profile>,
     known: BTreeMap<String, String>,
     #[serde(default)]
@@ -143,29 +150,11 @@ pub struct Profiles {
 }
 
 impl Profiles {
-    fn path() -> Result<PathBuf> {
-        Ok(dirs::config_local_dir()
-            .context(tr::config_missing())?
-            .join("Rusterm")
-            .join("profiles.json"))
-    }
     pub fn load() -> Result<Self> {
-        match std::fs::read(Self::path()?) {
-            Ok(data) => Ok(serde_json::from_slice(&data)?),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    fn save(&self) -> Result<()> {
-        let path = Self::path()?;
-        let dir = path.parent().unwrap();
-        std::fs::create_dir_all(dir)?;
-        let file = tempfile::NamedTempFile::new_in(dir)?;
-        serde_json::to_writer_pretty(file.as_file(), self)?;
-        file.as_file().sync_all()?;
-        file.persist(path)?;
-        Ok(())
+        let root = dirs::config_local_dir()
+            .context(tr::config_missing())?
+            .join("Rusterm");
+        Self::open(&root)
     }
 
     pub fn fingerprint(&self, profile: &Profile) -> Option<String> {
@@ -182,31 +171,5 @@ impl Profiles {
         } else {
             None
         }
-    }
-
-    pub fn trust(&mut self, profile: &Profile, fingerprint: String) -> Result<()> {
-        let mut next = self.clone();
-        let pin = next
-            .known
-            .entry(profile.endpoint())
-            .or_insert_with(|| fingerprint.clone());
-        ensure!(pin == &fingerprint, tr::host_changed());
-        next.save()?;
-        *self = next;
-        Ok(())
-    }
-
-    pub fn remember(&mut self, profile: Profile) -> Result<()> {
-        let mut next = self.clone();
-        if profile.key.is_none() {
-            next.accounts
-                .insert((profile.endpoint(), profile.user.clone()));
-        }
-        next.recent.retain(|p| p != &profile);
-        next.recent.insert(0, profile);
-        next.recent.truncate(20);
-        next.save()?;
-        *self = next;
-        Ok(())
     }
 }
