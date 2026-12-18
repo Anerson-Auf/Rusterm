@@ -25,6 +25,7 @@ mod remote;
 use async_channel::{Receiver, Sender, bounded};
 pub use profiles::{Profile, Profiles};
 use rusterm_sftp_engine::Listing;
+pub use rusterm_transfer::Progress;
 use rusterm_terminal::Input;
 use std::path::PathBuf;
 use tokio::{runtime::Handle, sync::oneshot};
@@ -59,7 +60,7 @@ pub enum Event {
     Output(Bytes),
     FilePage(Listing),
     Files(Listing),
-    Progress(u64, u64),
+    Progress(Progress),
     FileError(String),
 }
 

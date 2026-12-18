@@ -146,8 +146,14 @@ impl Workspace {
                     .px_2()
                     .py_1()
                     .child(muted(cx).min_w_0().flex_1().truncate().child(label))
-                    .when_some(files.progress, |d, (n, total)| {
-                        d.child(muted(cx).child(format!("{} / {}", pretty(n), pretty(total))))
+                    .when_some(files.progress, |d, progress| {
+                        let label = match progress {
+                            Progress::Waiting => tr::waiting_for_slot().to_owned(),
+                            Progress::Running { done, total, .. } => {
+                                format!("{} / {}", pretty(done), pretty(total))
+                            }
+                        };
+                        d.child(muted(cx).child(label))
                     })
                     .when(files.reading, |d| {
                         d.child(
@@ -169,7 +175,31 @@ impl Workspace {
                         ))
                     }),
             );
-            if let Some((n, total)) = files.progress {
+            if let Some(
+                progress @ Progress::Running {
+                    done: n,
+                    total,
+                    bytes_per_second,
+                },
+            ) = files.progress
+            {
+                if let Some(rate) = bytes_per_second.filter(|_| n < total) {
+                    let speed = tr::transfer_rate(pretty(rate));
+                    group = group.child(
+                        row()
+                            .px_2()
+                            .pb_1()
+                            .justify_between()
+                            .child(muted(cx).child(speed))
+                            .when_some(progress.eta(), |d, eta| {
+                                let s = eta.as_secs();
+                                let time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+                                d.child(muted(cx).child(tr::time_remaining(time)))
+                            })
+                            .id("transfer-speed")
+                            .test_support(),
+                    );
+                }
                 group = group.child(
                     div()
                         .h(px(3.))

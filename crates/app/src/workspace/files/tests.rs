@@ -427,6 +427,27 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             );
             assert_eq!(files.refresh_local, !upload);
             assert_eq!(files.remaining(), usize::from(upload));
+            for progress in [
+                super::Progress::Waiting,
+                super::Progress::Running {
+                    done: 16_384,
+                    total: 524_288,
+                    bytes_per_second: Some(1024),
+                },
+            ] {
+                view.update(cx, |this, cx| {
+                    this.current_mut().unwrap().files.progress = Some(progress);
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                assert!(w.find("stop").bounds().right() <= px(width));
+                if progress == super::Progress::Waiting {
+                    assert!(w.find_all("transfer-speed").is_empty());
+                } else {
+                    assert!(w.find("transfer-speed").visible());
+                    assert!(w.find("transfer-speed").bounds().right() <= px(width));
+                }
+            }
             w.click("stop", cx);
             assert!(
                 view.read(cx)
