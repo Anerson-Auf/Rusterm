@@ -31,6 +31,7 @@ impl Workspace {
         };
         tab.files.layout = layout;
         tab.files.create = false;
+        tab.files.location = None;
         if layout != Layout::Terminal {
             if tab.files.list.is_none() {
                 tab.request(".".into(), FileAction::List);

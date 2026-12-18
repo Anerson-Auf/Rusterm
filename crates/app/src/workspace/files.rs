@@ -1,6 +1,7 @@
 mod history;
 mod layout;
 mod local;
+mod location;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -31,6 +32,7 @@ pub(super) struct Browser {
     status: Option<String>,
     transfer: bool,
     create: bool,
+    location: Option<location::Location>,
     name: Entity<InputState>,
 }
 
@@ -62,11 +64,12 @@ impl Browser {
             status: None,
             transfer: false,
             create: false,
+            location: None,
             name: field(w, cx, "Имя папки"),
         }
     }
-    pub(super) fn creating(&self) -> bool {
-        self.create
+    pub(super) fn editing(&self) -> bool {
+        self.create || self.location.is_some()
     }
     fn busy(&self) -> bool {
         self.pending.is_some() || self.local.loading
@@ -141,6 +144,7 @@ impl Tab {
         if self.files.pending.is_some() || !self.state.ready() {
             return;
         }
+        self.files.location = None;
         let cancel = CancellationToken::new();
         self.files.refresh_local = matches!(action, FileAction::Download(..));
         self.files.transfer = matches!(action, FileAction::Upload(_) | FileAction::Download(..));
@@ -209,11 +213,6 @@ impl Workspace {
         let browser = &tab.files;
         let busy = browser.busy();
         let disabled = busy || browser.list.is_none();
-        let path = browser.path();
-        let up = path
-            .rsplit_once('/')
-            .map_or("/", |(head, _)| if head.is_empty() { "/" } else { head })
-            .to_string();
         let mut panel = column()
             .id("remote-pane")
             .flex_1()
@@ -245,6 +244,7 @@ impl Workspace {
                             .disabled(disabled)
                             .on_click(cx.listener(|this, _, w, cx| {
                                 if let Some(tab) = this.current_mut() {
+                                    tab.files.location = None;
                                     tab.files.create = !tab.files.create;
                                     if tab.files.create {
                                         tab.files.name.update(cx, |state, cx| state.focus(w, cx));
@@ -254,68 +254,7 @@ impl Workspace {
                             })),
                     ),
             )
-            .child(
-                row()
-                    .gap_1()
-                    .children(
-                        [
-                            (
-                                "remote-back",
-                                IconName::ChevronLeft,
-                                "Назад",
-                                Navigation::Back,
-                            ),
-                            (
-                                "remote-forward",
-                                IconName::ChevronRight,
-                                "Вперёд",
-                                Navigation::Forward,
-                            ),
-                        ]
-                        .map(|(id, glyph, label, direction)| {
-                            icon(id, glyph, label)
-                                .disabled(disabled || browser.history.target(direction).is_none())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(t) = this.current_mut() {
-                                        t.navigate_remote(direction);
-                                        cx.notify();
-                                    }
-                                }))
-                        }),
-                    )
-                    .child(
-                        icon("up", IconName::ArrowUp, "На уровень выше")
-                            .disabled(disabled || path == "/")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(t) = this.current_mut() {
-                                    t.request(up.clone(), FileAction::List);
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().child(path.clone()))
-                    .child(
-                        icon("copy-path", IconName::Copy, "Скопировать путь")
-                            .disabled(disabled)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
-                                if let Some(t) = this.current_mut() {
-                                    t.files.status = Some("Путь скопирован".into());
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        icon("refresh", IconName::RefreshCw, "Обновить")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(t) = this.current_mut() {
-                                    t.request(t.files.path(), FileAction::List);
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            );
+            .child(self.location_row(browser, Side::Remote, cx));
         if browser.create {
             panel = panel.child(
                 row()
@@ -377,7 +316,7 @@ impl Workspace {
                 .min_h_0(),
             );
         }
-        panel
+        Self::navigation_buttons(panel, Side::Remote, cx)
             .when(!busy, |d| Self::drop_zone(d, Side::Remote, None, cx))
             .test_support()
     }

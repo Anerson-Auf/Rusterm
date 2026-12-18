@@ -1,5 +1,5 @@
 use super::*;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Default)]
 pub(super) struct Local {
@@ -86,6 +86,7 @@ impl Workspace {
         if local.loading || !tab.state.ready() {
             return;
         }
+        tab.files.location = None;
         local.loading = true;
         local.message = None;
         cx.notify();
@@ -149,11 +150,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let id = tab.session.id;
         let local = &tab.files.local;
-        let path = local.path.clone();
         let busy = tab.files.busy();
-        let parent = path.as_deref().and_then(Path::parent).map(Path::to_owned);
-        let back = local.history.target(Navigation::Back).cloned();
-        let forward = local.history.target(Navigation::Forward).cloned();
         let mut pane = column()
             .id("local-pane")
             .flex_1()
@@ -175,58 +172,8 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.pick_local(cx))),
                     ),
             )
-            .child(
-                row()
-                    .gap_1()
-                    .children(
-                        [
-                            (
-                                "local-back",
-                                IconName::ChevronLeft,
-                                "Назад",
-                                back,
-                                Navigation::Back,
-                            ),
-                            (
-                                "local-forward",
-                                IconName::ChevronRight,
-                                "Вперёд",
-                                forward,
-                                Navigation::Forward,
-                            ),
-                            (
-                                "local-up",
-                                IconName::ArrowUp,
-                                "На уровень выше",
-                                parent,
-                                Navigation::Open,
-                            ),
-                        ]
-                        .map(|(key, glyph, label, target, direction)| {
-                            icon(key, glyph, label)
-                                .disabled(busy || target.is_none())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(target) = target.clone() {
-                                        this.read_local(id, Some(target), direction, cx);
-                                    }
-                                }))
-                        }),
-                    )
-                    .child(
-                        div().min_w_0().flex_1().truncate().child(
-                            path.as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_default(),
-                        ),
-                    )
-                    .child(
-                        icon("refresh-local", IconName::RefreshCw, "Обновить")
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.read_local(id, path.clone(), Navigation::Open, cx);
-                            })),
-                    ),
-            );
+            .child(self.location_row(&tab.files, Side::Local, cx));
+        pane = Self::navigation_buttons(pane, Side::Local, cx);
         if local.loading {
             pane = pane.child(muted().child("Чтение папки…"));
         } else if local.entries.is_empty() && local.message.is_none() {
