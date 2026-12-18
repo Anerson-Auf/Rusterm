@@ -33,6 +33,12 @@ fn through(
         assert!(w.find("jump-direct").visible());
         let form = &view.read(cx).form;
         assert_eq!(form.via.path.len(), depth);
+        #[cfg(windows)]
+        {
+            assert!(!form.account_password_allowed(cx));
+            assert!(w.find_all("use-account-password").is_empty());
+            assert!(w.find_all("remember-password").is_empty());
+        }
         assert!(form.secret.read(cx).value().is_empty());
         for (field, value) in [
             ("host", dest.host.clone()),
@@ -135,6 +141,27 @@ fn two_jumps_check_each_host_and_do_not_reconnect_directly(cx: &mut TestAppConte
             .collect::<String>()
             .contains("nested-shell")
     });
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.right_click(("tab", 2usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.within("popup-menu").click(1usize, cx);
+        w.render_frame(cx);
+        let v = view.read(cx);
+        assert!(v.active.is_none());
+        assert_eq!(v.form.via.path, route);
+        assert_eq!(v.form.profile(cx).unwrap(), target);
+        assert!(v.form.secret.read(cx).value().is_empty());
+        assert_eq!(v.manager.active(), 3);
+        assert!(w.find_all("use-account-password").is_empty());
+        assert!(w.find_all("use-password").is_empty());
+        w.click(("tab", 2usize), cx);
+    })
+    .unwrap();
     cx.update(|cx| view.read(cx).tabs[0].session.disconnect());
     wait(cx, &rt, &view, |v| {
         v.manager.active() == 0 && v.tabs.iter().all(|t| t.state.closed())

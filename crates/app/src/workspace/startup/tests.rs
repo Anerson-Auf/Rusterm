@@ -56,8 +56,15 @@ fn startup_preserves_split_ratios_after_pinning_and_never_opens_sessions(cx: &mu
                     key: Some(rusterm_session::LoginKey::File("private".into())),
                 });
                 t.server_id = Some(99);
-                t.restore_files = Some((files::Layout::Together, 0.65));
                 t.screen.feed(b"unsaved-output");
+                v.file_layout.set_split(0.65);
+                let layout = v.capture_layout().unwrap();
+                assert!(matches!(layout.tabs[2], layout::Tab::Ssh { width, .. } if width == 0.65));
+                let t = v.current_mut().unwrap();
+                t.files.restored_split = Some(0.6);
+                let layout = v.capture_layout().unwrap();
+                assert!(matches!(layout.tabs[2], layout::Tab::Ssh { width, .. } if width == 0.6));
+                v.current_mut().unwrap().restore_files = Some((files::Layout::Together, 0.65));
             });
             w.render_frame(cx);
             w.click(("tab", 0usize), cx);
