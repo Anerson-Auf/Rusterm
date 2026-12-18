@@ -194,6 +194,23 @@ impl Workspace {
         true
     }
 
+    fn edit_remote_text(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.current_mut().filter(|t| t.state.ready()) else {
+            return;
+        };
+        let Some(draft) = tab.files.draft.take() else {
+            return;
+        };
+        if draft.side != Side::Remote || !draft.current(&tab.files) || tab.files.busy() {
+            tab.files.status = Some(Notice::Error(tr::item_changed().into()));
+            cx.notify();
+            return;
+        }
+        if let Some(item) = draft.item {
+            self.open_text(draft.directory, item, w, cx);
+        }
+    }
+
     fn submit_change(&mut self, expected: Mode, w: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.current_mut().filter(|t| t.state.ready()) else {
             return;
@@ -355,6 +372,20 @@ impl Workspace {
                 row()
                     .flex_wrap()
                     .gap_1()
+                    .when(
+                        draft.side == Side::Remote
+                            && draft.item.as_ref().is_some_and(|i| !i.directory),
+                        |r| {
+                            r.child(
+                                Button::new("remote-edit-text")
+                                    .small()
+                                    .label(tr::text_edit())
+                                    .on_click(
+                                        cx.listener(|this, _, w, cx| this.edit_remote_text(w, cx)),
+                                    ),
+                            )
+                        },
+                    )
                     .children(tabs.iter().copied().map(|option| {
                         Button::new(option.key())
                             .label(option.label())

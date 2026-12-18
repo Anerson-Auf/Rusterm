@@ -20,6 +20,7 @@ mod change;
 mod conflict;
 pub use conflict::{Conflict, CopyOutcome};
 mod directory;
+pub mod editor;
 pub mod local;
 mod tree;
 pub use change::{Change, local_name};

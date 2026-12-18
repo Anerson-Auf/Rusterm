@@ -55,6 +55,10 @@ pub enum FileAction {
     List,
     Refresh,
     Change(rusterm_sftp_engine::Change),
+    Text {
+        edit: rusterm_sftp_engine::editor::Edit,
+        reply: oneshot::Sender<anyhow::Result<rusterm_sftp_engine::editor::Document>>,
+    },
     Upload(rusterm_sftp_engine::UploadSource),
     Download(String, PathBuf),
     CopyFolder(rusterm_sftp_engine::FolderCopy),

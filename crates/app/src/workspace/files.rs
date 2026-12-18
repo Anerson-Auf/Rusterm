@@ -1,6 +1,7 @@
 mod actions;
 mod cache;
 mod crumbs;
+pub(super) mod editor;
 mod filter;
 mod history;
 mod layout;
@@ -199,7 +200,10 @@ impl Browser {
                 direction: Direction::Download,
                 ..
             }) => {}
-            FileAction::Change(_) | FileAction::Upload(_) | FileAction::CopyFolder(_) => {
+            FileAction::Text { .. }
+            | FileAction::Change(_)
+            | FileAction::Upload(_)
+            | FileAction::CopyFolder(_) => {
                 // A failed refresh can still follow a successful remote write.
                 self.cache = cache::Cache::default();
                 self.cacheable = false;

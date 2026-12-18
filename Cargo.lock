@@ -390,6 +390,7 @@ dependencies = [
  "reqwest 0.13.5",
  "ring",
  "russh",
+ "russh-sftp",
  "rusterm-i18n",
  "rusterm-session",
  "rusterm-sftp-engine",

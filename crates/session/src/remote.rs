@@ -303,6 +303,36 @@ async fn file_worker(
             _ = stop.cancelled()=>return,
             result=jobs.recv()=>match result {Ok(job)=>job,Err(_)=>return},
         };
+        if let FileAction::Text { edit, reply } = job.action {
+            reader = None;
+            let result = {
+                let edit = async {
+                    if files.is_none() {
+                        files = Some(Files::connect(session).await?);
+                    }
+                    files
+                        .as_ref()
+                        .unwrap()
+                        .edit_text(&job.directory, edit, &job.cancel)
+                        .await
+                };
+                tokio::pin!(edit);
+                tokio::select! {
+                    biased;
+                    _=stop.cancelled()=>{
+                        job.cancel.cancel();
+                        let _=edit.await;
+                        return;
+                    }
+                    result=&mut edit=>result,
+                }
+            };
+            if result.is_err() {
+                files = None;
+            }
+            let _ = reply.send(result);
+            continue;
+        }
         let transferring = matches!(
             job.action,
             FileAction::Upload(_) | FileAction::Download(..) | FileAction::CopyFolder(_)
@@ -377,7 +407,9 @@ async fn file_worker(
                 };
                 let path = &job.directory;
                 let outcome = match job.action {
-                    FileAction::List | FileAction::Refresh => unreachable!(),
+                    FileAction::List | FileAction::Refresh | FileAction::Text { .. } => {
+                        unreachable!()
+                    }
                     FileAction::Upload(source) => {
                         fs.upload(path, &source, &job.cancel, job.conflict, progress)
                             .await?
