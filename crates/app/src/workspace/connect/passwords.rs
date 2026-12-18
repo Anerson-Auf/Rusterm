@@ -1,0 +1,143 @@
+use super::*;
+use rusterm_session::{ForgetPassword, PasswordSave, ServerChange};
+
+pub(super) enum LoginAction {
+    Manual,
+    Save(i64),
+    Saved(i64, ForgetPassword),
+}
+
+impl Workspace {
+    pub(super) fn login_target(
+        &self,
+        action: LoginAction,
+        profile: Profile,
+        cx: &App,
+    ) -> anyhow::Result<(Target, Option<PasswordSave>)> {
+        let typed = self.form.secret.read(cx).value();
+        let selected = || self.server_for(&profile).map(|s| s.id);
+        let pending = match action {
+            LoginAction::Manual => None,
+            LoginAction::Saved(id, expected) => {
+                anyhow::ensure!(
+                    selected() == Some(id)
+                        && self.profiles.password_reference(id) == Some(expected)
+                        && !self.form.library.busy()
+                        && typed.is_empty(),
+                    tr::password_unavailable()
+                );
+                let login = self
+                    .profiles
+                    .saved_login(id, &profile)
+                    .ok_or_else(|| anyhow::anyhow!(tr::password_unavailable()))?;
+                return Ok((Target::Saved(login), None));
+            }
+            LoginAction::Save(id) => {
+                anyhow::ensure!(
+                    selected() == Some(id) && !self.form.library.busy(),
+                    tr::password_save_failed()
+                );
+                Some(self.profiles.save_on_login(id, &profile, &typed)?)
+            }
+        };
+        let secret = if self.form.agent.is_some() {
+            String::new()
+        } else {
+            typed.to_string()
+        };
+        let pin = self.profiles.fingerprint(&profile);
+        Ok((
+            Target::Ssh {
+                profile,
+                secret,
+                pin,
+            },
+            pending,
+        ))
+    }
+
+    pub(super) fn password_controls(&self, cx: &Context<Self>) -> Option<Div> {
+        if self.storage_error.is_some() || !self.profiles.can_store_passwords() {
+            return None;
+        }
+        self.form.library.selected_id()?;
+        let profile = self.form.profile(cx).ok()?;
+        if profile.key.is_some() {
+            return None;
+        }
+        let id = self.server_for(&profile)?.id;
+        let empty = self.form.secret.read(cx).value().is_empty();
+        let busy = self.form.library.busy();
+        let Some(reference) = self.profiles.password_reference(id) else {
+            return Some(
+                row().child(
+                    Button::new("save-password")
+                        .small()
+                        .label(tr::save_password())
+                        .tooltip(tr::password_destination())
+                        .disabled(empty || busy)
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.login(LoginAction::Save(id), w, cx)
+                        })),
+                ),
+            );
+        };
+        Some(
+            row()
+                .justify_between()
+                .child(
+                    Button::new("use-password")
+                        .small()
+                        .label(tr::use_saved_password())
+                        .disabled(!empty || busy)
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.login(LoginAction::Saved(id, reference), w, cx)
+                        })),
+                )
+                .child(
+                    Button::new("forget-password")
+                        .small()
+                        .ghost()
+                        .label(tr::forget_password())
+                        .disabled(busy)
+                        .on_click(cx.listener(move |_, _, w, cx| {
+                            Self::confirm_forget(id, reference, profile.clone(), w, cx);
+                        })),
+                ),
+        )
+    }
+
+    fn confirm_forget(
+        id: i64,
+        reference: ForgetPassword,
+        profile: Profile,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let detail = format!("{}, {}", profile.label(), profile.port);
+        let answer = w.prompt(
+            PromptLevel::Warning,
+            tr::confirm_forget(),
+            Some(&detail),
+            &[tr::cancel(), tr::forget_password()],
+            cx,
+        );
+
+        cx.spawn_in(w, async move |view, cx| {
+            if matches!(answer.await, Ok(1)) {
+                let _ = view.update_in(cx, |this, w, cx| {
+                    if !this.shutting_down
+                        && this.active.is_none()
+                        && this.form.library.showing_form(w)
+                        && this.form.profile(cx).ok().as_ref() == Some(&profile)
+                        && this.server_for(&profile).is_some_and(|s| s.id == id)
+                        && this.profiles.password_reference(id) == Some(reference)
+                    {
+                        this.queue_edit(ServerChange::ForgetPassword(reference), cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+}

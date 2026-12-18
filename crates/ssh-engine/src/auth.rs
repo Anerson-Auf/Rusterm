@@ -11,6 +11,9 @@ pub enum AuthMethod {
     /// With password.
     WithPassword { password: String },
 
+    /// Called only after host verification. Never run a blocking vault read on Tokio.
+    SavedPassword(Box<dyn FnOnce() -> Option<String> + Send + Sync>),
+
     /// Only offer the selected agent key after the server key has been verified.
     Agent {
         agent: crate::Agent,
@@ -35,6 +38,18 @@ impl AuthMethod {
                 .authenticate_password(username, password)
                 .await
                 .map_err(SshError::AuthenticationFailed)?,
+
+            Self::SavedPassword(read) => {
+                let password = tokio::task::spawn_blocking(read)
+                    .await
+                    .ok()
+                    .flatten()
+                    .ok_or(SshError::PasswordUnavailable)?;
+                handle
+                    .authenticate_password(username, password)
+                    .await
+                    .map_err(SshError::AuthenticationFailed)?
+            }
 
             Self::Agent { agent, fingerprint } => {
                 agent.authenticate(handle, username, &fingerprint).await?

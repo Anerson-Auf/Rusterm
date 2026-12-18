@@ -1,4 +1,5 @@
 use super::*;
+use rusterm_session::ServerOptions;
 
 pub(super) struct Editor {
     profile: Profile,
@@ -8,6 +9,10 @@ pub(super) struct Editor {
     favorite: bool,
     color: Option<u32>,
     confirm: bool,
+    options_page: bool,
+    keepalive: Entity<InputState>,
+    custom_font: bool,
+    font: Option<appearance::FontControls>,
 }
 
 impl Editor {
@@ -20,8 +25,23 @@ impl Editor {
         });
     }
 
-    fn server(&self, cx: &App) -> Server {
-        Server {
+    fn server(&self, cx: &App) -> anyhow::Result<Server> {
+        let keepalive = self
+            .keepalive
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<u16>()
+            .map_err(|_| anyhow::anyhow!(tr::invalid_keepalive()))?;
+        Ok(Server {
+            options: ServerOptions {
+                keepalive,
+                typography: self
+                    .font
+                    .as_ref()
+                    .filter(|_| self.custom_font)
+                    .map(|font| font.draft.clone()),
+            },
             name: self.name.read(cx).value().to_string(),
             folder: self.folder.read(cx).value().to_string(),
             tags: self
@@ -34,7 +54,7 @@ impl Editor {
             favorite: self.favorite,
             color: self.color,
             profile: self.profile.clone(),
-        }
+        })
     }
 
     pub fn panel(&self, list: &Library, error: Option<String>, cx: &Context<Workspace>) -> Div {
@@ -52,7 +72,14 @@ impl Editor {
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 match e.keystroke.key.as_str() {
                     "escape" => this.cancel_edit(w, cx),
-                    "enter" if !this.form.library.editor.as_ref().is_some_and(|e| e.confirm) => {
+                    "enter"
+                        if !this
+                            .form
+                            .library
+                            .editor
+                            .as_ref()
+                            .is_some_and(|e| e.confirm || e.options_page) =>
+                    {
                         this.save_server(false, cx)
                     }
                     _ => return,
@@ -108,98 +135,186 @@ impl Editor {
                         ),
                 );
         } else {
-            panel = panel
-                .child(labeled(
-                    cx,
-                    tr::server_name(),
-                    Input::new(&self.name)
-                        .id("server-name")
-                        .aria_label(tr::server_name())
-                        .disabled(list.busy),
-                ))
-                .child(labeled(
-                    cx,
-                    tr::folder(),
-                    Input::new(&self.folder)
-                        .id("server-folder")
-                        .aria_label(tr::folder())
-                        .disabled(list.busy),
-                ))
-                .child(labeled(
-                    cx,
-                    tr::server_tags(),
-                    Input::new(&self.tags)
-                        .id("server-tags")
-                        .aria_label(tr::server_tags())
-                        .disabled(list.busy),
-                ))
-                .child(
-                    row()
-                        .justify_between()
-                        .child(
-                            Button::new("server-favorite")
-                                .small()
-                                .label(tr::server_favorite())
-                                .icon(if self.favorite {
-                                    IconName::StarFill
-                                } else {
-                                    IconName::Star
-                                })
-                                .aria_selected(self.favorite)
-                                .disabled(list.busy)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(editor) = this.form.library.editor.as_mut() {
-                                        editor.favorite = !editor.favorite;
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                        .child(self.swatches(list.busy, cx)),
-                )
-                .child(
-                    row()
-                        .when(saved, |buttons| {
-                            buttons.child(
-                                Button::new("remove-server")
+            panel = panel.child(
+                row().children(
+                    [
+                        ("server-general", tr::server_general(), false),
+                        ("server-options", tr::server_options(), true),
+                    ]
+                    .map(|(id, label, options)| {
+                        Button::new(id)
+                            .small()
+                            .label(label)
+                            .aria_selected(self.options_page == options)
+                            .when(self.options_page == options, |b| b.primary())
+                            .disabled(list.busy)
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                if let Some(editor) = this.form.library.editor.as_mut() {
+                                    editor.options_page = options;
+                                    editor.focus(w, cx);
+                                    cx.notify();
+                                }
+                            }))
+                    }),
+                ),
+            );
+            panel = if self.options_page {
+                panel.child(self.session_settings(list.busy, cx))
+            } else {
+                panel
+                    .child(labeled(
+                        cx,
+                        tr::server_name(),
+                        Input::new(&self.name)
+                            .id("server-name")
+                            .aria_label(tr::server_name())
+                            .disabled(list.busy),
+                    ))
+                    .child(labeled(
+                        cx,
+                        tr::folder(),
+                        Input::new(&self.folder)
+                            .id("server-folder")
+                            .aria_label(tr::folder())
+                            .disabled(list.busy),
+                    ))
+                    .child(labeled(
+                        cx,
+                        tr::server_tags(),
+                        Input::new(&self.tags)
+                            .id("server-tags")
+                            .aria_label(tr::server_tags())
+                            .disabled(list.busy),
+                    ))
+                    .child(
+                        row()
+                            .justify_between()
+                            .child(
+                                Button::new("server-favorite")
                                     .small()
-                                    .ghost()
-                                    .label(tr::remove_server())
+                                    .label(tr::server_favorite())
+                                    .icon(if self.favorite {
+                                        IconName::StarFill
+                                    } else {
+                                        IconName::Star
+                                    })
+                                    .aria_selected(self.favorite)
                                     .disabled(list.busy)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(editor) = this.form.library.editor.as_mut() {
-                                            editor.confirm = true;
+                                            editor.favorite = !editor.favorite;
                                             cx.notify();
                                         }
                                     })),
                             )
-                        })
-                        .child(div().flex_1())
-                        .when(saved, |buttons| {
-                            buttons.child(
-                                Button::new("copy-server")
-                                    .small()
-                                    .icon(IconName::Copy)
-                                    .label(tr::duplicate_server())
-                                    .disabled(list.busy)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.save_server(true, cx)),
-                                    ),
-                            )
-                        })
-                        .child(
-                            Button::new("commit-server")
-                                .primary()
-                                .label(if list.busy { tr::saving() } else { tr::save() })
+                            .child(self.swatches(list.busy, cx)),
+                    )
+            };
+            panel = panel.child(
+                row()
+                    .when(saved, |buttons| {
+                        buttons.child(
+                            Button::new("remove-server")
+                                .small()
+                                .ghost()
+                                .label(tr::remove_server())
                                 .disabled(list.busy)
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.save_server(false, cx)),
-                                ),
-                        ),
-                );
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(editor) = this.form.library.editor.as_mut() {
+                                        editor.confirm = true;
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .when(saved, |buttons| {
+                        buttons.child(
+                            Button::new("copy-server")
+                                .small()
+                                .icon(IconName::Copy)
+                                .label(tr::duplicate_server())
+                                .disabled(list.busy)
+                                .on_click(cx.listener(|this, _, _, cx| this.save_server(true, cx))),
+                        )
+                    })
+                    .child(
+                        Button::new("commit-server")
+                            .primary()
+                            .label(if list.busy { tr::saving() } else { tr::save() })
+                            .disabled(list.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_server(false, cx))),
+                    ),
+            );
         }
         panel.when_some(error, |panel, error| {
             panel.child(muted(cx).text_color(rgb(colors(cx).error)).child(error))
         })
+    }
+
+    fn focus(&self, w: &mut Window, cx: &mut Context<Workspace>) {
+        let input = if self.options_page {
+            &self.keepalive
+        } else {
+            &self.name
+        };
+        input.update(cx, |input, cx| input.focus(w, cx));
+    }
+
+    fn session_settings(&self, busy: bool, cx: &Context<Workspace>) -> Div {
+        column()
+            .gap_3()
+            .child(
+                row()
+                    .child(
+                        column()
+                            .flex_1()
+                            .child(tr::server_keepalive())
+                            .child(muted(cx).child(tr::server_keepalive_hint())),
+                    )
+                    .child(
+                        Input::new(&self.keepalive)
+                            .id("server-keepalive")
+                            .aria_label(tr::server_keepalive())
+                            .disabled(busy)
+                            .w(px(90.)),
+                    ),
+            )
+            .child(
+                row().children(
+                    [
+                        ("server-font-default", tr::server_use_default(), false),
+                        ("server-font-custom", tr::server_use_font(), true),
+                    ]
+                    .map(|(id, label, custom)| {
+                        Button::new(id)
+                            .small()
+                            .label(label)
+                            .disabled(busy)
+                            .aria_selected(self.custom_font == custom)
+                            .when(self.custom_font == custom, |b| b.primary())
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                if let Some(editor) = this.form.library.editor.as_mut() {
+                                    editor.custom_font = custom;
+                                    if custom {
+                                        editor.font.get_or_insert_with(|| {
+                                            appearance::FontControls::for_server(
+                                                appearance::typography(cx).clone(),
+                                                w,
+                                                cx,
+                                            )
+                                        });
+                                    }
+                                    cx.notify();
+                                }
+                            }))
+                    }),
+                ),
+            )
+            .when_some(
+                self.font.as_ref().filter(|_| self.custom_font),
+                |panel, font| panel.child(font.render(busy, cx)),
+            )
     }
 
     fn swatches(&self, busy: bool, cx: &Context<Workspace>) -> Div {
@@ -240,6 +355,15 @@ impl Editor {
 }
 
 impl Workspace {
+    pub(in crate::workspace) fn server_font(&mut self) -> Option<&mut appearance::FontControls> {
+        let list = &mut self.form.library;
+        let editor = list
+            .editor
+            .as_mut()
+            .filter(|e| !list.busy && e.custom_font)?;
+        editor.font.as_mut()
+    }
+
     pub(in crate::workspace::connect) fn edit_server(
         &mut self,
         w: &mut Window,
@@ -280,7 +404,16 @@ impl Workspace {
                 .default_value(saved.map(|s| s.tags.join(", ")).unwrap_or_default())
         });
         name.update(cx, |input, cx| input.focus(w, cx));
+        let options = saved.map(|s| s.options.clone()).unwrap_or_default();
+        let keepalive =
+            cx.new(|cx| InputState::new(w, cx).default_value(options.keepalive.to_string()));
         list.editor = Some(Editor {
+            options_page: false,
+            keepalive,
+            custom_font: options.typography.is_some(),
+            font: options
+                .typography
+                .map(|draft| appearance::FontControls::for_server(draft, w, cx)),
             profile,
             name,
             folder,
@@ -303,7 +436,7 @@ impl Workspace {
             && editor.confirm
         {
             editor.confirm = false;
-            editor.name.update(cx, |input, cx| input.focus(w, cx));
+            editor.focus(w, cx);
         } else {
             list.editor = None;
             self.form.host.update(cx, |input, cx| input.focus(w, cx));
@@ -312,15 +445,26 @@ impl Workspace {
     }
 
     fn save_server(&mut self, duplicate: bool, cx: &mut Context<Self>) {
-        let list = &self.form.library;
-        let Some(editor) = list.editor.as_ref() else {
+        let list = &mut self.form.library;
+        let Some(editor) = list.editor.as_mut() else {
             return;
         };
         let id = if duplicate { None } else { list.selected };
-        self.queue_edit(ServerChange::Save(id, editor.server(cx)), cx);
+        match editor.server(cx) {
+            Ok(server) => self.queue_edit(ServerChange::Save(id, server), cx),
+            Err(error) => {
+                editor.options_page = true;
+                self.form.error = Some(error.to_string());
+                cx.notify();
+            }
+        }
     }
 
-    fn queue_edit(&mut self, change: ServerChange, cx: &mut Context<Self>) {
+    pub(in crate::workspace::connect) fn queue_edit(
+        &mut self,
+        change: ServerChange,
+        cx: &mut Context<Self>,
+    ) {
         if self.form.library.busy {
             return;
         }
@@ -341,6 +485,21 @@ impl Workspace {
     ) {
         let list = &mut self.form.library;
         list.busy = false;
+        if let Some(super::transfer::Notice::Importing(count)) = list.notice {
+            match result {
+                Err(error) => list.notice = Some(super::transfer::Notice::Error(error.to_string())),
+                Ok((profiles, _)) => {
+                    list.notice = Some(super::transfer::Notice::Imported(count));
+                    list.index.filter = Filter::Saved;
+                    list.index.folder.clear();
+                    list.search
+                        .update(cx, |input, cx| input.set_value("", w, cx));
+                    self.show_profiles(profiles, cx);
+                }
+            }
+            cx.notify();
+            return;
+        }
         match result {
             Err(error) => self.form.error = Some(tr::save_profile(error)),
             Ok((profiles, id)) => {

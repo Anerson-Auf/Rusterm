@@ -10,6 +10,7 @@ calamine = "0.40"
 zip = { version = "9", default-features = false }
 encoding_rs = "0.8"
 zeroize = "1"
+uuid = { version = "1", features = ["v4"] }
 tracing.workspace = true
 rusterm-ssh-engine.workspace = true
 rusterm-sftp-engine.workspace = true
@@ -24,6 +25,9 @@ serde = {version="1", features=["derive"]}
 serde_json = "1"
 dirs = "6"
 tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security_Credentials", "Win32_Foundation"] }
 
 [dev-dependencies]
 russh = "0.66.2"

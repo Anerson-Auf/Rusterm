@@ -16,6 +16,8 @@ pub enum SshError {
     AgentKeyMissing,
     #[error("the SSH agent could not sign the login request")]
     AgentSigningFailed,
+    #[error("saved password unavailable for this login")]
+    PasswordUnavailable,
     #[error("Private key reader stopped")]
     KeyReaderStopped,
 

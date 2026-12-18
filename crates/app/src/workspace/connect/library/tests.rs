@@ -10,6 +10,7 @@ fn sample(n: usize) -> SavedServer {
     SavedServer {
         id: n as i64 + 1,
         server: Server {
+            options: Default::default(),
             name: format!("Database {n:05}"),
             folder: if n % 2 == 0 { "Production/SQL" } else { "Lab" }.into(),
             tags: vec!["реплика".into()],
@@ -23,6 +24,73 @@ fn sample(n: usize) -> SavedServer {
             },
         },
     }
+}
+
+#[gpui_kit::test]
+fn import_review_and_export_stay_local_until_confirmed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let json = dir.path().join("servers.json");
+    let data: String = (0..5000)
+        .map(|i| format!("Host db-{i:04}\n User ops\n"))
+        .collect();
+    std::fs::write(&config, data).unwrap();
+    let (_runtime, view, handle) = workspace(cx, Profiles::open(dir.path()).unwrap());
+    for accept in [false, true] {
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click("import-servers", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.simulate_path_prompt_response(|_| Some(vec![config.clone()]));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            assert!(view.read(cx).profiles.saved.is_empty());
+            assert!(w.find(("import-server", 0usize)).visible());
+            assert!(w.find_all(("import-server", 4900usize)).is_empty());
+            if !accept {
+                w.press("escape", cx);
+                assert!(view.read(cx).form.library.review.is_none());
+                return;
+            }
+            w.click("select-servers", cx);
+            w.render_frame(cx);
+            w.click(("import-server", 1usize), cx);
+            for _ in 0..15 {
+                w.press("down", cx);
+            }
+            w.press("space", cx);
+            w.render_frame(cx);
+            assert!(w.find(("import-server", 16usize)).visible());
+            w.click("confirm-import", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let saved = &view.read(cx).profiles.saved;
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].server.name, "db-0001");
+        assert_eq!(saved[1].server.name, "db-0016");
+        assert!(view.read(cx).profiles.recent.is_empty());
+        assert!(view.read(cx).tabs.is_empty());
+        w.click("export-servers", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!json.exists());
+    cx.simulate_new_path_selection(|_| Some(json.clone()));
+    cx.run_until_parked();
+    let file = rusterm_session::server_file::preview(&json, &[], "").unwrap();
+    assert_eq!(file.entries.len(), 2);
+    assert_eq!(file.entries[1].profile.host, "db-0016");
+    cx.update_window(handle, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(view);
+    cx.run_until_parked();
 }
 
 #[test]
@@ -253,6 +321,210 @@ fn double_click_does_not_reuse_the_previous_password(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppContext) {
+    use rusterm_session::{
+        ServerChange, SessionState,
+        credentials::{CredentialData, CredentialId, CredentialStore},
+    };
+    use std::{
+        io,
+        sync::{Arc, Mutex},
+    };
+
+    #[derive(Default)]
+    struct Vault(Mutex<Option<CredentialData>>);
+
+    impl CredentialStore for Vault {
+        fn get(&self, _: CredentialId) -> io::Result<Option<CredentialData>> {
+            panic!("a parked SSH task must never read a password")
+        }
+        fn save(&self, _: CredentialId, data: &[u8]) -> io::Result<()> {
+            *self.0.lock().unwrap() = Some(data.to_vec().into());
+            Ok(())
+        }
+        fn remove(&self, _: CredentialId) -> io::Result<()> {
+            self.0.lock().unwrap().take();
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Arc::new(Vault::default());
+    let open = || Profiles::open_with_store(dir.path(), Some(vault.clone())).unwrap();
+    let mut server = sample(0).server;
+    server.folder.clear();
+    let mut writer = open().writer.unwrap();
+    writer.trust(&server.profile, "pin").unwrap();
+    writer.edit(ServerChange::Save(None, server)).unwrap();
+    drop(writer);
+    let (_runtime, view, handle) = workspace(cx, open());
+    for (button, remember, ready) in [
+        ("connect", false, false),
+        ("save-password", true, false),
+        ("save-password", true, true),
+    ] {
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click(("saved-server", 1usize), cx);
+            w.render_frame(cx);
+            w.click("secret", cx);
+            w.input("local sample", cx);
+            w.render_frame(cx);
+            w.click(button, cx);
+            assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+            assert!(vault.0.lock().unwrap().is_none());
+            view.update(cx, |v, cx| {
+                let tab = &mut v.tabs[0];
+                assert_eq!(tab.save_password.is_some(), remember);
+                if ready {
+                    tab.state = SessionState::Ready;
+                    v.store.save(tab, None);
+                }
+                let id = tab.id;
+                v.remove(id, w, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(vault.0.lock().unwrap().is_some(), ready);
+    }
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(("saved-server", 1usize), cx);
+        w.render_frame(cx);
+        assert!(w.find("use-password").visible());
+        assert!(
+            w.find("use-password").bounds().right() <= w.find("forget-password").bounds().left()
+        );
+        w.click("host", cx);
+        w.input("changed", cx);
+        w.render_frame(cx);
+        assert!(w.find_all("use-password").is_empty());
+        w.click(("saved-server", 1usize), cx);
+        w.render_frame(cx);
+        w.click("use-password", cx);
+        assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+        assert!(view.read(cx).current().unwrap().save_password.is_none());
+        view.update(cx, |v, cx| v.remove(v.tabs[0].id, w, cx));
+    })
+    .unwrap();
+    for answer in [rusterm_i18n::cancel(), rusterm_i18n::forget_password()] {
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click("forget-password", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(vault.0.lock().unwrap().is_some());
+        cx.simulate_prompt_answer(answer);
+        cx.run_until_parked();
+    }
+    assert!(vault.0.lock().unwrap().is_none());
+    assert!(open().password_reference(1).is_none());
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("save-password").visible());
+        w.remove_window();
+    })
+    .unwrap();
+    drop(view);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn session_options_follow_only_the_selected_saved_login(cx: &mut TestAppContext) {
+    use crate::workspace::appearance;
+    use rusterm_session::{DisconnectReason, ServerOptions, SessionState, appearance::Cursor};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_runtime, view, handle) = workspace(cx, Profiles::open(tmp.path()).unwrap());
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        for (field, text) in [("host", "mail.example"), ("user", "ops"), ("key", "id_rsa")] {
+            w.click(field, cx);
+            w.input(text, cx);
+        }
+        w.click("save-server", cx);
+        w.render_frame(cx);
+        w.click("server-options", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("server-keepalive").value(), Some("20"));
+        w.click("server-keepalive", cx);
+        w.press("ctrl-a", cx);
+        w.input("65536", cx);
+        w.click("commit-server", cx);
+        w.render_frame(cx);
+        assert_eq!(
+            view.read(cx).form.error.as_deref(),
+            Some(rusterm_i18n::invalid_keepalive())
+        );
+        assert!(view.read(cx).profiles.saved.is_empty());
+        w.click("server-keepalive", cx);
+        w.press("ctrl-a", cx);
+        w.input("0", cx);
+        w.click("server-font-custom", cx);
+        w.render_frame(cx);
+        w.click(("increase", 1usize), cx);
+        w.click("cursor-beam", cx);
+        w.click("server-font-default", cx);
+        w.render_frame(cx);
+        assert!(w.find_all("cursor-beam").is_empty());
+        w.click("server-font-custom", cx);
+        w.render_frame(cx);
+        w.click("server-general", cx);
+        w.render_frame(cx);
+        w.click("commit-server", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let reopened = Profiles::open(tmp.path()).unwrap();
+    let settings = &reopened.saved[0].server.options;
+    assert_eq!(settings.keepalive, 0);
+    let font = settings.typography.as_ref().unwrap();
+    assert_eq!((font.size, font.cursor), (17, Cursor::Beam));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.double_click(("saved-server", 1usize), cx);
+        view.update(cx, |this, cx| {
+            this.current_mut().unwrap().state = SessionState::Ready;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let tab = view.read(cx).current().unwrap();
+        assert_eq!(tab.options, *settings);
+        assert_eq!(tab.server_id, Some(1));
+        assert_eq!(appearance::typography(cx).size, 16);
+        assert!(
+            tab.screen
+                .runs(true)
+                .iter()
+                .any(|r| r.style.cursor == Some(rusterm_terminal::CursorShape::Beam))
+        );
+        view.update(cx, |this, cx| {
+            this.current_mut().unwrap().state = SessionState::Disconnected(DisconnectReason::User);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("retry", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).form.library.selected, Some(1));
+        w.click("host", cx);
+        w.press("ctrl-a", cx);
+        w.input("other.example", cx);
+        w.click("connect", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).tabs.len(), 2);
+        let tab = view.read(cx).current().unwrap();
+        assert_eq!(tab.server_id, None);
+        assert_eq!(tab.options, ServerOptions::default());
+        w.remove_window();
+    })
+    .unwrap();
+    drop(view);
+    cx.run_until_parked();
 }
 
 #[gpui_kit::test]
