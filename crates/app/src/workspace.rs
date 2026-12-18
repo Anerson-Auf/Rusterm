@@ -301,6 +301,7 @@ impl Workspace {
                                 tab.files.failed(error);
                             }
                             Event::Progress(n, total) => tab.files.progress = Some((n, total)),
+                            Event::FilePage(page) => tab.files.page(page),
                         }
                     }
                     if reload_local {

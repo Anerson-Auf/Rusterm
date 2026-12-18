@@ -41,6 +41,7 @@ pub enum Target {
 
 pub enum FileAction {
     List,
+    Refresh,
     CreateDirectory(String),
     Upload(PathBuf),
     Download(String, PathBuf),
@@ -56,6 +57,7 @@ pub enum Event {
     Verify(String, oneshot::Sender<()>),
     State(SessionState),
     Output(Bytes),
+    FilePage(Listing),
     Files(Listing),
     Progress(u64, u64),
     FileError(String),

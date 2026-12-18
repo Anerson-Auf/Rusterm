@@ -190,6 +190,93 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn shell_responds_while_the_folder_is_loading() -> anyhow::Result<()> {
+    timeout(Duration::from_secs(30), exercise_directory()).await?
+}
+
+async fn exercise_directory() -> anyhow::Result<()> {
+    let endpoint = Endpoint::bind().await?;
+    let resume = Arc::new(Notify::new());
+    let server = endpoint.accept(Some(resume.clone()));
+    let manager = SessionManager::new(tokio::runtime::Handle::current());
+    let (tab, events) = manager.start(
+        Target::Ssh {
+            profile: Profile {
+                host: "127.0.0.1".into(),
+                port: endpoint.port,
+                user: "test".into(),
+                key: None,
+            },
+            secret: "test".into(),
+            pin: Some(endpoint.pin.clone()),
+        },
+        Default::default(),
+    );
+    loop {
+        match events.recv().await? {
+            Event::State(SessionState::Ready) => break,
+            Event::State(s) if !s.closed() => (),
+            _ => anyhow::bail!("shell not ready"),
+        }
+    }
+    let started = std::time::Instant::now();
+    tab.files
+        .send(Job {
+            directory: "/large".into(),
+            action: FileAction::List,
+            cancel: CancellationToken::new(),
+        })
+        .await
+        .unwrap();
+    let Event::FilePage(first) = events.recv().await? else {
+        anyhow::bail!("missing first page")
+    };
+    let elapsed = started.elapsed();
+    assert_eq!(first.path, "/large");
+    assert_eq!(first.entries.len(), 256);
+    assert_eq!(first.entries[0].name, "dir-100000");
+    tab.write(b"echo".to_vec()).unwrap();
+    assert!(matches!(events.recv().await?,Event::Output(data) if data.as_ref()==b"echo"));
+    resume.notify_one();
+    let mut pages = 1;
+    loop {
+        match events.recv().await? {
+            Event::FilePage(_) => pages += 1,
+            Event::Files(list) => {
+                let total = started.elapsed();
+                assert_eq!(list.entries.len(), 100_000);
+                assert!(
+                    list.entries
+                        .windows(2)
+                        .all(|entries| entries[0].name < entries[1].name)
+                );
+                assert_eq!(list.entries[0].name, "dir-000001");
+                assert_eq!(list.entries.last().unwrap().name, "dir-100000");
+                assert!(pages > 1);
+                eprintln!(
+                    "100000 folders, first 256 in {elapsed:?}, sorted in {total:?}, {pages} previews"
+                );
+                break;
+            }
+            Event::FileError(error) => anyhow::bail!("listing failed: {error}"),
+            _ => anyhow::bail!("incomplete listing"),
+        }
+    }
+    tab.files
+        .send(Job {
+            directory: "/large".into(),
+            action: FileAction::Refresh,
+            cancel: CancellationToken::new(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(events.recv().await?,Event::Files(list) if list.entries.len()==100_000));
+    manager.shutdown().await;
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
 async fn transport_loss_during_download_then_reconnect() -> anyhow::Result<()> {
     timeout(
         Duration::from_secs(20),

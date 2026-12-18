@@ -133,6 +133,10 @@ labels! {
     together: "Split", "Вместе";
     files: "Files", "Файлы";
     transfer: "Transfer", "Передача";
+    stop_folder: "Stop reading folder", "Остановить чтение папки";
+    folder_stopped: "Stopped reading the folder.", "Чтение папки остановлено.";
+    folder_too_large: "The folder listing exceeds 64 MiB.", "Размер списка файлов превышает 64 МиБ.";
+    folder_empty_packet: "The server returned an empty directory packet.", "Сервер вернул пустой пакет вместо списка файлов.";
     cached_folder: "Cached folder, checking for changes", "Папка из кэша, проверяю изменения";
     reading_folder: "Reading folder", "Чтение папки";
     stop_queue: "Stop queue", "Остановить очередь";

@@ -18,6 +18,7 @@ use rusterm_sftp_engine::{Entry, Listing, join};
 use tokio_util::sync::CancellationToken;
 
 struct Preview {
+    cached: bool,
     listing: Listing,
     scroll: UniformListScrollHandle,
 }
@@ -25,6 +26,7 @@ struct Preview {
 pub(super) struct Browser {
     cache: cache::Cache,
     cacheable: bool,
+    reading: bool,
     preview: Option<Preview>,
     pub layout: Layout,
     split: f32,
@@ -80,6 +82,7 @@ impl Browser {
         Self {
             cache: cache::Cache::default(),
             cacheable: false,
+            reading: false,
             preview: None,
             layout: Layout::Terminal,
             split: 0.52,
@@ -125,6 +128,7 @@ impl Browser {
 
     fn prepare(&mut self, path: &str, action: &FileAction) {
         self.preview = None;
+        self.reading = matches!(action, FileAction::List | FileAction::Refresh);
         match action {
             FileAction::List => {
                 if let Some(listing) = self.cache.take(path) {
@@ -133,10 +137,14 @@ impl Browser {
                         self.navigation,
                         &listing.entries,
                     );
-                    self.preview = Some(Preview { listing, scroll });
+                    self.preview = Some(Preview {
+                        cached: true,
+                        listing,
+                        scroll,
+                    });
                 }
             }
-            FileAction::Download(..) => {}
+            FileAction::Refresh | FileAction::Download(..) => {}
             FileAction::CreateDirectory(_) | FileAction::Upload(_) => {
                 // A failed refresh can still follow a successful remote write.
                 self.cache = cache::Cache::default();
@@ -162,7 +170,42 @@ impl Browser {
             token.cancel();
         }
     }
+    pub(super) fn page(&mut self, mut page: Listing) {
+        if !self.reading
+            || !self.pending.as_ref().is_some_and(|t| !t.is_cancelled())
+            || self
+                .list
+                .as_ref()
+                .is_some_and(|list| list.path == page.path)
+        {
+            return;
+        }
+        match &mut self.preview {
+            Some(preview) if !preview.cached && preview.listing.path == page.path => {
+                preview.listing.entries.append(&mut page.entries);
+            }
+            None => {
+                self.preview = Some(Preview {
+                    cached: false,
+                    listing: page,
+                    scroll: UniformListScrollHandle::default(),
+                });
+            }
+            _ => {}
+        }
+    }
+
     pub fn loaded(&mut self, list: Listing) {
+        if self.reading
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|token| token.is_cancelled())
+        {
+            self.failed(tr::folder_stopped().into());
+            return;
+        }
+        self.reading = false;
         self.status = if self.transfer {
             Some(Notice::Complete)
         } else if list.skipped > 0 {
@@ -183,7 +226,10 @@ impl Browser {
                 self.cache.remember(previous);
             }
         }
-        if let Some(preview) = self.preview.take().filter(|p| p.listing.path == list.path) {
+        if let Some(preview) = self.preview.take().filter(|p| {
+            p.listing.path == list.path
+                && (p.cached || p.scroll.0.borrow().base_handle.offset().y < px(0.))
+        }) {
             self.history
                 .adopt_preview(&preview.scroll, &preview.listing.entries, &list.entries);
         }
@@ -194,6 +240,7 @@ impl Browser {
         self.pending = None;
     }
     pub fn failed(&mut self, error: String) {
+        self.reading = false;
         self.preview = None;
         self.navigation = Navigation::Open;
         self.queue = Queue::default();
@@ -229,6 +276,16 @@ impl Tab {
         self.files.location = None;
         let cancel = CancellationToken::new();
         self.files.prepare(&directory, &action);
+        let action = if self.files.reading
+            && self
+                .files
+                .displayed()
+                .is_some_and(|list| list.path == directory)
+        {
+            FileAction::Refresh
+        } else {
+            action
+        };
         self.files.refresh_local = matches!(action, FileAction::Download(..));
         self.files.transfer = matches!(action, FileAction::Upload(_) | FileAction::Download(..));
         self.files.status = None;

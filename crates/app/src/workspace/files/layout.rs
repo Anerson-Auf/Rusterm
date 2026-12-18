@@ -115,7 +115,7 @@ impl Workspace {
         if files.pending.is_some() {
             let name = files.queue.current.as_deref().unwrap_or(if files.transfer {
                 tr::transfer()
-            } else if files.preview.is_some() {
+            } else if files.preview.as_ref().is_some_and(|p| p.cached) {
                 tr::cached_folder()
             } else {
                 tr::reading_folder()
@@ -135,6 +135,16 @@ impl Workspace {
                     .child(muted(cx).min_w_0().flex_1().truncate().child(label))
                     .when_some(files.progress, |d, (n, total)| {
                         d.child(muted(cx).child(format!("{} / {}", pretty(n), pretty(total))))
+                    })
+                    .when(files.reading, |d| {
+                        d.child(
+                            icon("stop-reading-folder", IconName::Close, tr::stop_folder())
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    if let Some(tab) = this.current() {
+                                        tab.files.cancel();
+                                    }
+                                })),
+                        )
                     })
                     .when(files.transfer, |d| {
                         d.child(icon("stop", IconName::Close, tr::stop_queue()).on_click(
