@@ -10,6 +10,7 @@ mod panes;
 mod paste;
 pub(crate) mod shortcuts;
 use shortcuts::{Binding, binding};
+mod startup;
 mod store;
 mod tabs;
 mod terminal;
@@ -73,9 +74,39 @@ struct Tab {
     error: Option<String>,
     trust: Option<(String, tokio::sync::oneshot::Sender<()>)>,
     files: files::Browser,
+    restore_files: Option<(files::Layout, f32)>,
 }
 
 impl Tab {
+    fn new(
+        id: usize,
+        profile: Option<Profile>,
+        session: Session,
+        state: SessionState,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) -> Self {
+        let mut screen = Screen::default();
+        screen.set_colors(appearance::terminal(colors(cx).palette));
+        Self {
+            id,
+            profile,
+            session,
+            state,
+            server_id: None,
+            options: Default::default(),
+            save_password: None,
+            terminal: terminal::FrameCache::default(),
+            screen: terminal::Worker::new(screen),
+            had_shell: false,
+            saving: false,
+            error: None,
+            trust: None,
+            files: files::Browser::new(window, cx),
+            restore_files: None,
+        }
+    }
+
     fn label(&self) -> String {
         self.profile
             .as_ref()
@@ -108,6 +139,7 @@ pub struct Workspace {
     editor: Option<appearance::Editor>,
     commands: Option<commands::Palette>,
     shortcuts: Option<shortcuts::Editor>,
+    startup: startup::Startup,
     form: connect::Form,
     profiles: Profiles,
     storage_error: Option<String>,
@@ -133,7 +165,7 @@ impl Workspace {
             Ok(p) => (p, None),
             Err(error) => (Profiles::default(), Some(error.to_string())),
         };
-        let this = Self {
+        let mut this = Self {
             manager: SessionManager::new(runtime.clone()),
             store: store::Store::new(profiles.writer.take(), window, cx),
             retry: None,
@@ -145,6 +177,7 @@ impl Workspace {
             editor: None,
             commands: None,
             shortcuts: None,
+            startup: Default::default(),
             runtime,
             form: connect::Form::new(&profiles, window, cx),
             profiles,
@@ -199,6 +232,7 @@ impl Workspace {
         this.form
             .host
             .update(cx, |input, cx| input.focus(window, cx));
+        this.restore_startup(window, cx);
         cx.on_next_frame(window, Self::start_updates);
         this
     }
@@ -283,26 +317,11 @@ impl Workspace {
         } else {
             id = self.next_id;
             self.next_id += 1;
-            self.tabs.push(Tab {
-                id,
-                profile,
-                server_id,
-                options,
-                save_password,
-                session,
-                terminal: terminal::FrameCache::default(),
-                screen: {
-                    let mut screen = Screen::default();
-                    screen.set_colors(appearance::terminal(colors(cx).palette));
-                    terminal::Worker::new(screen)
-                },
-                state: SessionState::Connecting,
-                had_shell: false,
-                saving: false,
-                error: None,
-                trust: None,
-                files: files::Browser::new(window, cx),
-            });
+            let mut tab = Tab::new(id, profile, session, SessionState::Connecting, window, cx);
+            tab.server_id = server_id;
+            tab.options = options;
+            tab.save_password = save_password;
+            self.tabs.push(tab);
         }
         self.switch(Some(id), window, cx);
         cx.spawn(async move |view, cx| {
@@ -351,6 +370,12 @@ impl Workspace {
                                 tab.files.cancel();
                             }
                             tab.state = state;
+                            if tab.state.ready()
+                                && let Some((layout, width)) = tab.restore_files.take()
+                            {
+                                tab.files.split = width;
+                                this.apply_file_layout(attempt, layout, cx);
+                            }
                         }
                         Event::Output(bytes) => {
                             let screen = tab.screen.clone();
@@ -703,6 +728,10 @@ impl Render for Workspace {
             .when(self.editor.is_none() && self.language.open, |d| {
                 d.child(self.language_options(cx))
             })
+            .when(
+                self.editor.is_none() && self.commands.is_none() && self.shortcuts.is_none(),
+                |root| root.children(self.layout_notice(cx)),
+            )
             .child(content)
             .when(self.editor.is_none(), |d| d.child(self.footer(cx)))
     }

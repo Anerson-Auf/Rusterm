@@ -1,11 +1,6 @@
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::workspace) enum Layout {
-    Terminal,
-    Together,
-    Files,
-}
+pub(in crate::workspace) use rusterm_session::layout::View as Layout;
 
 #[derive(Clone)]
 pub(in crate::workspace) struct Divider;
@@ -23,8 +18,24 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(id) = self.current().map(|tab| tab.session.id) else {
+            return;
+        };
+        self.apply_file_layout(id, layout, cx);
+        self.focus.focus(w, cx);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn apply_file_layout(
+        &mut self,
+        id: rusterm_session::SessionId,
+        layout: Layout,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self
-            .current_mut()
+            .tabs
+            .iter_mut()
+            .find(|t| t.session.id == id)
             .filter(|t| t.profile.is_some() && t.state.ready())
         else {
             return;
@@ -45,8 +56,6 @@ impl Workspace {
                 self.read_local(id, None, Navigation::Open, cx);
             }
         }
-        self.focus.focus(w, cx);
-        cx.notify();
     }
 
     pub(in crate::workspace) fn file_modes(

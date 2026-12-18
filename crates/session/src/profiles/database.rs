@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+pub mod layout;
 pub(crate) mod passwords;
 mod servers;
 pub use servers::{SavedServer, Server, ServerChange, ServerOptions};
@@ -19,7 +20,7 @@ pub use servers::{SavedServer, Server, ServerChange, ServerOptions};
 mod tests;
 
 const APPLICATION: i32 = i32::from_be_bytes(*b"RSTM");
-const VERSION: i32 = 4;
+const VERSION: i32 = 5;
 
 pub struct ProfileWriter {
     db: Connection,
@@ -67,10 +68,19 @@ impl Profiles {
                     credential_id TEXT NOT NULL UNIQUE CHECK(length(credential_id)=36)
                 ) STRICT;",
             )?;
+        }
+        if version < 5 {
+            tx.execute_batch(
+                "CREATE TABLE workspaces (
+                    slot INTEGER PRIMARY KEY CHECK(slot=1),
+                    payload BLOB NOT NULL CHECK(length(payload)<=262144)
+                ) STRICT;",
+            )?;
             tx.pragma_update(None, "user_version", VERSION)?;
         }
         let mut profiles = snapshot(&tx, &vault)?;
         profiles.saved = servers::read(&tx)?;
+        profiles.startup = layout::read(&tx).transpose();
         tx.commit()?;
         profiles.writer = Some(ProfileWriter {
             db,

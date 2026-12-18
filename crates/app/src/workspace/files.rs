@@ -34,7 +34,7 @@ pub(super) struct Browser {
     reading: bool,
     preview: Option<Preview>,
     pub layout: Layout,
-    split: f32,
+    pub(super) split: f32,
     local: local::Local,
     selected_local: BTreeSet<String>,
     selected_remote: BTreeSet<String>,

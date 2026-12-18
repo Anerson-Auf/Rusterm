@@ -33,7 +33,7 @@ impl Lane {
 }
 
 pub(super) struct Strip {
-    pinned: usize,
+    pub(super) pinned: usize,
     width: Pixels,
     pins: Lane,
     tabs: Lane,
