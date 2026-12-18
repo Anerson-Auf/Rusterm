@@ -120,16 +120,16 @@ impl Workspace {
         };
         let this = Self {
             manager: SessionManager::new(runtime.clone()),
-            store: store::Store::new(&runtime, profiles.writer.take(), cx),
+            store: store::Store::new(profiles.writer.take(), window, cx),
             retry: None,
             shutting_down: false,
             equipment: equipment::Equipment::new(window, cx),
             language,
             editor: None,
             runtime,
+            form: connect::Form::new(&profiles, window, cx),
             profiles,
             storage_error,
-            form: connect::Form::new(window, cx),
             tabs: vec![],
             active: None,
             next_id: 0,
