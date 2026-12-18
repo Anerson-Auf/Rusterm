@@ -13,7 +13,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 
 #[derive(Default)]
-struct Server(HashMap<ChannelId, Channel<Msg>>);
+struct Server(HashMap<ChannelId, Option<Channel<Msg>>>);
 
 impl server::Handler for Server {
     type Error = russh::Error;
@@ -35,7 +35,7 @@ impl server::Handler for Server {
         reply: server::ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
-        self.0.insert(channel.id(), channel);
+        self.0.insert(channel.id(), Some(channel));
         reply.accept().await;
         Ok(())
     }
@@ -59,6 +59,9 @@ impl server::Handler for Server {
         id: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        // Echo uses Handler::data. Keeping the duplicate reader would stall
+        // russh once its bounded channel fills.
+        self.0.insert(id, None);
         session.channel_success(id)
     }
     async fn window_change_request(
@@ -81,7 +84,7 @@ impl server::Handler for Server {
         assert_eq!(name, "sftp");
         session.channel_success(id)?;
         russh_sftp::server::run(
-            self.0.remove(&id).unwrap().into_stream(),
+            self.0.remove(&id).flatten().unwrap().into_stream(),
             Directory::default(),
         )
         .await;
@@ -93,8 +96,13 @@ impl server::Handler for Server {
         command: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if command == b"reject" {
+            return session.channel_failure(id);
+        }
         session.channel_success(id)?;
-        session.exit_status_request(id, if command == b"check" { 0 } else { 1 })?;
+        if command != b"missing-status" {
+            session.exit_status_request(id, if command == b"check" { 0 } else { 1 })?;
+        }
         session.eof(id)?;
         session.close(id)
     }
@@ -107,7 +115,7 @@ impl server::Handler for Server {
         if bytes == b"drop" {
             return session.disconnect(Disconnect::ByApplication, "test", "en");
         }
-        if self.0.contains_key(&id) {
+        if let Some(None) = self.0.get(&id) {
             session.data(id, bytes.to_vec())?;
         }
         Ok(())
@@ -160,13 +168,18 @@ impl russh_sftp::server::Handler for Directory {
             return Err(StatusCode::Eof);
         }
         self.listed = true;
+        let mut home = File::dummy("home");
+        home.attrs.permissions = Some(0o040755);
         Ok(Name {
             id,
-            files: vec![File::dummy("home"), File::dummy("../escape")],
+            files: vec![home, File::dummy("../escape")],
         })
     }
     async fn close(&mut self, id: u32, _: SftpHandle) -> Result<Status, StatusCode> {
         Ok(ok(id))
+    }
+    async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
+        self.attrs(id, path.as_bytes())
     }
     async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
         self.attrs(id, path.as_bytes())
@@ -508,6 +521,11 @@ async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
         }
     }
     assert!(listed && echoed);
+    assert_eq!(
+        tab.folders("/".into()).await,
+        Some(vec!["home".to_string()])
+    );
+    assert!(events.try_recv().is_err());
     drop(tab);
     assert!(matches!(
         events.recv().await?,
@@ -545,12 +563,21 @@ async fn exercise_cancel(port: u16) -> anyhow::Result<()> {
     let Event::Verify(_, answer) = events.recv().await? else {
         anyhow::bail!("missing trust prompt")
     };
+    waiting.write(vec![1; 2 * 1024 * 1024]).unwrap();
+    let pending = waiting.input_stats().pending_bytes;
+    assert_eq!(pending, 2 * 1024 * 1024);
     waiting.disconnect();
+    let stats = waiting.input_stats();
+    assert_eq!(stats.pending_bytes, 0);
+    assert_eq!(stats.discarded_bytes, pending);
+    assert_eq!(stats.batches, 0);
+    assert_eq!(stats.wait_p95_us, None);
     assert!(matches!(
         events.recv().await?,
         Event::State(SessionState::Disconnected(DisconnectReason::User))
     ));
     assert!(answer.send(()).is_err());
+    assert_eq!(waiting.input_stats(), stats);
     manager.shutdown().await;
     assert_eq!(manager.active(), 0);
     Ok(())
@@ -558,10 +585,16 @@ async fn exercise_cancel(port: u16) -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn reconnect_keeps_thirty_sessions_isolated() -> anyhow::Result<()> {
-    timeout(Duration::from_secs(45), exercise_reconnect()).await?
+    timeout(Duration::from_secs(45), exercise_reconnect(0)).await?
 }
 
-async fn exercise_reconnect() -> anyhow::Result<()> {
+#[tokio::test]
+#[ignore = "measures 256 input batches on each of 30 SSH sessions"]
+async fn measure_input_wait_under_load() -> anyhow::Result<()> {
+    timeout(Duration::from_secs(120), exercise_reconnect(256)).await?
+}
+
+async fn exercise_reconnect(extra_batches: usize) -> anyhow::Result<()> {
     use rusterm_session::{
         DisconnectReason, Event, InputError, SessionManager, SessionState, Target,
     };
@@ -611,6 +644,9 @@ async fn exercise_reconnect() -> anyhow::Result<()> {
             assert_eq!(bytes.as_ref(), [round * COUNT as u8 + i as u8], "tab {i}");
         }
         if round == 0 {
+            if extra_batches > 0 {
+                measure_input(&tabs, extra_batches).await?;
+            }
             let (lost, events) = &tabs[LOST];
             lost.write(b"drop".to_vec()).unwrap();
             assert!(matches!(
@@ -630,6 +666,39 @@ async fn exercise_reconnect() -> anyhow::Result<()> {
     for (_, _, server) in servers {
         server.abort();
     }
+    Ok(())
+}
+
+async fn measure_input(
+    tabs: &[(rusterm_session::Session, rusterm_session::SessionEvents)],
+    batches: usize,
+) -> anyhow::Result<()> {
+    for round in 0..batches {
+        let marker = |i: usize| [(round + i) as u8];
+        for (i, (tab, _)) in tabs.iter().enumerate() {
+            tab.write(marker(i).to_vec()).unwrap();
+        }
+        for (i, (_, events)) in tabs.iter().enumerate() {
+            let rusterm_session::Event::Output(bytes) = events.recv().await? else {
+                anyhow::bail!("missing echo on tab {i} in round {round}");
+            };
+            assert_eq!(bytes.as_ref(), marker(i), "tab {i} in round {round}");
+        }
+    }
+    let mut waits = Vec::new();
+    for (tab, _) in tabs {
+        let stats = tab.input_stats();
+        assert_eq!(stats.batches, batches as u64 + 1);
+        assert_eq!(stats.pending_bytes, 0);
+        assert_eq!(stats.discarded_bytes, 0);
+        waits.push(stats.wait_p95_us.unwrap());
+    }
+    waits.sort_unstable();
+    eprintln!(
+        "Input wait p95 per session in us, min {}, max {}",
+        waits[0],
+        waits.last().unwrap()
+    );
     Ok(())
 }
 
@@ -661,6 +730,18 @@ async fn exercise_equipment(port: u16, pin: &str) -> anyhow::Result<()> {
             pin,
             "test",
             "fail",
+            vec![Connecting, Executing(1), CommandFailed(1, 1)],
+        ),
+        (
+            pin,
+            "test",
+            "reject",
+            vec![Connecting, Executing(1), ExecRejected(1)],
+        ),
+        (
+            pin,
+            "test",
+            "missing-status",
             vec![Connecting, Executing(1), Uncertain(1)],
         ),
         ("other", "test", "check", vec![Connecting, ChangedKey]),
