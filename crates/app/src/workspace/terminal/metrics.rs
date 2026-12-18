@@ -48,7 +48,7 @@ impl Metrics {
 impl FrameCache {
     pub(super) fn configure(
         &mut self,
-        screen: &mut Screen,
+        screen: &Worker,
         settings: &Typography,
         bounds: Size<Pixels>,
         w: &Window,
@@ -61,7 +61,7 @@ impl FrameCache {
                 Cursor::Beam => CursorShape::Beam,
                 Cursor::Underline => CursorShape::Underline,
             };
-            screen.set_display(self.metrics.physical(), shape);
+            screen.with(|screen| screen.set_display(self.metrics.physical(), shape));
         }
         GridSize {
             cols: ((f32::from(bounds.width) / self.metrics.cell) as u16).clamp(2, 1000),
