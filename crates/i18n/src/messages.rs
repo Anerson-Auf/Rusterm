@@ -44,6 +44,8 @@ labels! {
     end_session: "End this session?", "Завершить сеанс?";
     end_transfer: "The current file transfer will stop.", "Текущая передача файлов будет прервана.";
     end: "End session", "Завершить";
+    pin_tab: "Pin tab", "Закрепить вкладку";
+    unpin_tab: "Unpin tab", "Открепить вкладку";
     close_tab: "Close tab", "Закрыть вкладку";
     palette: "Color palette", "Цветовая палитра";
     equipment: "Devices", "Оборудование";
