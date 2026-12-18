@@ -78,10 +78,13 @@ fn server_settings_upgrade_preserves_existing_entries_and_validates_edits() -> R
         server.options,
         ServerOptions {
             keepalive: 20,
+            tmux: None,
             via: vec![],
             typography: None
         }
     );
+    assert!(serde_json::from_str::<ServerOptions>(r#"{"tmux":"one;two"}"#).is_err());
+    server.options.tmux = crate::TmuxSession::new("mail");
     server.options.keepalive = 0;
     server.options.typography = Some(crate::appearance::Typography {
         gap: 13,
@@ -116,6 +119,7 @@ fn upgrading_history_keeps_trust_separate_from_saved_servers() -> Result<()> {
     let mut server = Server {
         options: ServerOptions {
             keepalive: 55,
+            tmux: crate::TmuxSession::new("prod_mail"),
             via: vec![crate::Hop::from(&login("bastion"))],
             typography: Some(crate::appearance::Typography::default()),
         },

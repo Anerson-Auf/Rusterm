@@ -11,15 +11,42 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct ServerOptions {
     /// Seconds between keepalive messages. Zero disables them.
     pub keepalive: u16,
+    #[serde(with = "tmux", skip_serializing_if = "Option::is_none")]
+    pub tmux: Option<crate::TmuxSession>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub via: Vec<crate::Hop>,
     pub typography: Option<Typography>,
+}
+
+mod tmux {
+    use crate::TmuxSession;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        session: &Option<TmuxSession>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        match session {
+            Some(tmux) => s.serialize_str(tmux.name()),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<TmuxSession>, D::Error> {
+        Option::<String>::deserialize(d)?
+            .map(|s| {
+                TmuxSession::new(&s)
+                    .ok_or_else(|| serde::de::Error::custom(rusterm_i18n::tmux_invalid()))
+            })
+            .transpose()
+    }
 }
 
 impl Default for ServerOptions {
     fn default() -> Self {
         Self {
             keepalive: 20,
+            tmux: None,
             via: vec![],
             typography: None,
         }

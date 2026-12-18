@@ -11,6 +11,7 @@ static TRANSFERS: LazyLock<TransferManager> = LazyLock::new(TransferManager::def
 pub(super) struct Login {
     profile: Profile,
     via: Option<Gateway>,
+    tmux: Option<TmuxSession>,
     secret: zeroize::Zeroizing<String>,
     password: Option<SavedLogin>,
     pin: Option<String>,
@@ -18,7 +19,8 @@ pub(super) struct Login {
 }
 
 impl Login {
-    pub fn through(mut self, via: Option<Gateway>) -> Self {
+    pub fn with_session(mut self, via: Option<Gateway>, tmux: Option<TmuxSession>) -> Self {
+        self.tmux = tmux;
         self.via = via;
         self
     }
@@ -26,6 +28,7 @@ impl Login {
     pub fn manual(profile: Profile, secret: String, pin: Option<String>, keepalive: u16) -> Self {
         Self {
             via: None,
+            tmux: None,
             profile,
             secret: secret.into(),
             pin,
@@ -37,6 +40,7 @@ impl Login {
     pub fn saved(login: SavedLogin, keepalive: u16) -> Self {
         Self {
             via: None,
+            tmux: None,
             profile: login.profile().clone(),
             pin: Some(login.pin().to_owned()),
             password: Some(login),
@@ -54,6 +58,7 @@ async fn connect(
         password,
         pin,
         keepalive,
+        ..
     }: Login,
     tx: &Sender<Event>,
 ) -> Result<SshSession> {
@@ -147,7 +152,7 @@ async fn measure_latency(
 }
 
 pub(super) async fn run(
-    login: Login,
+    mut login: Login,
     mut rx: InputReader,
     jobs: Receiver<Job>,
     tx: Sender<Event>,
@@ -156,6 +161,7 @@ pub(super) async fn run(
     link: forwarding::Link,
 ) -> Result<DisconnectReason> {
     let interval = login.keepalive;
+    let tmux = login.tmux.take();
     let mut path = login
         .via
         .as_ref()
@@ -179,7 +185,7 @@ pub(super) async fn run(
     let mut shell = tokio::select! {
         _=stop.cancelled()=>return Ok(DisconnectReason::User),
         _=parent.cancelled()=>return Err(SshError::JumpClosed.into()),
-        result=session.open_shell(size.cols,size.rows)=>result?,
+        result=session.open_terminal(size.cols,size.rows,tmux.as_ref())=>result?,
     };
     tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64,"ssh_ready");
     let session = Arc::new(session);
@@ -196,6 +202,7 @@ pub(super) async fn run(
                     }
                 }
                 Ok(None) => return DisconnectReason::ShellExited,
+                Err(SshError::RequestRejected("tmux")) => return DisconnectReason::TmuxFailed,
                 Err(_) => return DisconnectReason::TransportLost,
             }
         }

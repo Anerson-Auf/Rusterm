@@ -362,9 +362,13 @@ impl Workspace {
             })
         });
         let size = reuse.as_ref().map(|t| t.screen.size()).unwrap_or_default();
-        let (session, events) = self
-            .manager
-            .start_routed(target, size, options.keepalive, gateway);
+        let (session, events) = self.manager.start_routed(
+            target,
+            size,
+            options.keepalive,
+            gateway,
+            options.tmux.clone(),
+        );
         let attempt = session.id;
         let id;
         if let Some(tab) = reuse {

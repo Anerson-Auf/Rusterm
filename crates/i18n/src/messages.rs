@@ -125,6 +125,10 @@ labels! {
     server_favorite: "Favorite", "В избранное";
     server_options: "Session options", "Параметры сеанса";
     server_general: "General", "Основное";
+    tmux_session: "tmux session", "Сеанс tmux";
+    tmux_hint: "Leave blank for the default shell. A name starts or attaches to a session on the server.", "Оставь пустым для обычной оболочки. Имя создаёт сеанс на сервере или подключает к существующему.";
+    tmux_invalid: "Start with a letter or digit. Use up to 48 ASCII letters, digits, hyphens or underscores.", "Начни с буквы или цифры. До 48 знаков, только латиница, цифры, дефис и подчёркивание.";
+    tmux_failed: "tmux failed. Check that the server has tmux and allows SSH commands, or clear the session name in the server settings.", "Ошибка tmux. Проверь установку tmux и разрешение SSH-команд на сервере или убери имя сеанса в настройках сервера.";
     server_keepalive: "Keepalive interval in seconds", "Интервал keepalive в секундах";
     server_keepalive_hint: "Enter 0 to turn off keepalive.", "Укажи 0, чтобы отключить keepalive.";
     invalid_keepalive: "Enter a whole number from 0 to 65535.", "Укажи целое число от 0 до 65535.";
