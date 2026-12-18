@@ -5,8 +5,8 @@ pub use events::SessionEvents;
 mod input;
 mod local;
 mod state;
-pub use input::InputError;
 use input::InputReader;
+pub use input::{InputError, InputStats};
 use rusterm_terminal::Size;
 pub use state::{DisconnectReason, Failure, SessionError, SessionState};
 use std::{
@@ -103,6 +103,7 @@ impl SessionManager {
         let id = SessionId(NEXT.fetch_add(1, Ordering::Relaxed));
         let stop = self.shutdown.child_token();
         let (input, rx) = input::channel(stop.clone(), size);
+        let queue = input.queue.clone();
         let (files, jobs) = bounded(1);
         let (tx, finish, events) = SessionEvents::channel();
         let cancel = stop.clone();
@@ -120,6 +121,7 @@ impl SessionManager {
                 Target::Ssh{profile,secret,pin}=>remote::run(profile,secret,pin,rx,jobs,tx.clone(),cancel.clone()).await,
             };
             cancel.cancel();
+            queue.close();
             let state=if saturated.load(Ordering::Acquire) {
                 SessionState::Failed(SessionError{kind:Failure::InputOverflow,detail:"Input limit: 2 MiB".into()})
             }else{
@@ -133,7 +135,18 @@ impl SessionManager {
                 SessionState::Disconnected(reason)=>format!("{reason:?}"),
                 _=>unreachable!(),
             };
-            tracing::info!(target:"rusterm",session=id.0,elapsed_ms=started.elapsed().as_millis() as u64,reason,"session_finished");
+            let stats = queue.stats();
+            tracing::info!(target: "rusterm",
+                session = id.0,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                reason,
+                input_peak_bytes = stats.peak_bytes,
+                input_discarded_bytes = stats.discarded_bytes,
+                input_batches = stats.batches,
+                input_wait_p95_us = stats.wait_p95_us,
+                pending_events = tx.len(),
+                "session_finished"
+            );
             finish(state);
         });
         (
@@ -162,15 +175,19 @@ impl Session {
         let result = self.input.write(data);
         if matches!(result, Err(InputError::Full)) {
             self.overflow.store(true, Ordering::Release);
-            self.stop.cancel();
+            self.disconnect();
         }
         result
     }
     pub fn resize(&self, size: Size) {
         self.input.resize(size);
     }
+    pub fn input_stats(&self) -> InputStats {
+        self.input.queue.stats()
+    }
     pub fn disconnect(&self) {
         self.stop.cancel();
+        self.input.queue.close();
     }
 }
 

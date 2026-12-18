@@ -16,6 +16,10 @@ use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
+pub mod report;
+
+pub const RETRY_INTERVAL: Duration = Duration::from_secs(30);
+
 #[derive(Clone, Debug)]
 pub struct Device {
     pub ip: IpAddr,
@@ -339,7 +343,7 @@ pub async fn run(
             }
             jobs = retry;
             if !jobs.is_empty() {
-                sleep(Duration::from_secs(30)).await;
+                sleep(RETRY_INTERVAL).await;
             }
         }
     };

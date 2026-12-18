@@ -1,5 +1,8 @@
 use rusterm_terminal::{Input, Size};
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -11,14 +14,82 @@ pub enum InputError {
     Full,
 }
 
+const SAMPLES: usize = 256;
+
+/// Input waiting for the session writer. Handing off a batch does not confirm delivery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputStats {
+    pub pending_bytes: usize,
+    pub peak_bytes: usize,
+    pub discarded_bytes: usize,
+    pub batches: u64,
+    /// Time from the oldest write to handoff, over the last 256 batches.
+    pub wait_p95_us: Option<u64>,
+}
+
 #[derive(Default)]
-struct Queue {
-    bytes: Mutex<Vec<u8>>,
+struct Pending {
+    bytes: Vec<u8>,
+    closed: bool,
+    first_write: Option<Instant>,
+    peak: usize,
+    discarded: usize,
+    batches: u64,
+    waits: Vec<u64>,
+}
+
+impl Pending {
+    fn record(&mut self, micros: u64) {
+        if self.waits.len() < SAMPLES {
+            self.waits.push(micros);
+        } else {
+            self.waits[self.batches as usize % SAMPLES] = micros;
+        }
+        self.batches += 1;
+    }
+
+    fn take(&mut self) -> Option<Vec<u8>> {
+        let start = self.first_write.take()?;
+        self.record(start.elapsed().as_micros() as u64);
+        Some(std::mem::take(&mut self.bytes))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Queue {
+    pending: Mutex<Pending>,
     wake: Notify,
 }
 
+impl Queue {
+    pub(super) fn close(&self) {
+        let mut pending = self.pending.lock().unwrap();
+        pending.closed = true;
+        pending.first_write = None;
+        pending.discarded += std::mem::take(&mut pending.bytes).len();
+    }
+
+    pub(super) fn stats(&self) -> InputStats {
+        let pending = self.pending.lock().unwrap();
+        let mut waits = pending.waits.clone();
+        let mut stats = InputStats {
+            pending_bytes: pending.bytes.len(),
+            peak_bytes: pending.peak,
+            discarded_bytes: pending.discarded,
+            batches: pending.batches,
+            wait_p95_us: None,
+        };
+        drop(pending);
+        if !waits.is_empty() {
+            let rank = (waits.len() * 95).div_ceil(100);
+            stats.wait_p95_us = Some(*waits.select_nth_unstable(rank - 1).1);
+        }
+        stats
+    }
+}
+
 pub(crate) struct InputSender {
-    queue: Arc<Queue>,
+    pub(super) queue: Arc<Queue>,
     size: watch::Sender<Size>,
     stop: CancellationToken,
 }
@@ -48,22 +119,24 @@ pub(crate) fn channel(stop: CancellationToken, size: Size) -> (InputSender, Inpu
 
 impl InputSender {
     pub fn write(&self, data: Vec<u8>) -> Result<(), InputError> {
-        if self.stop.is_cancelled() {
+        let mut pending = self.queue.pending.lock().unwrap();
+        if pending.closed || self.stop.is_cancelled() {
             return Err(InputError::Closed);
         }
         if data.is_empty() {
             return Ok(());
         }
-        let mut bytes = self.queue.bytes.lock().unwrap();
-        if data.len() > CAPACITY - bytes.len() {
+        if data.len() > CAPACITY - pending.bytes.len() {
             return Err(InputError::Full);
         }
-        if bytes.is_empty() {
-            *bytes = data;
+        if pending.bytes.is_empty() {
+            pending.first_write = Some(Instant::now());
+            pending.bytes = data;
         } else {
-            bytes.extend_from_slice(&data);
+            pending.bytes.extend_from_slice(&data);
         }
-        drop(bytes);
+        pending.peak = pending.peak.max(pending.bytes.len());
+        drop(pending);
         self.queue.wake.notify_one();
         Ok(())
     }
@@ -76,6 +149,12 @@ impl InputSender {
             *old = size;
             true
         });
+    }
+}
+
+impl Drop for InputReader {
+    fn drop(&mut self) {
+        self.queue.close();
     }
 }
 
@@ -94,9 +173,9 @@ impl InputReader {
                     return Some(Input::Resize(self.initial_size()));
                 }
                 _=self.queue.wake.notified()=>{
-                    if self.stop.is_cancelled(){return None;}
-                    let bytes=std::mem::take(&mut *self.queue.bytes.lock().unwrap());
-                    if !bytes.is_empty(){return Some(Input::Data(bytes));}
+                    let mut pending = self.queue.pending.lock().unwrap();
+                    if pending.closed || self.stop.is_cancelled() { return None; }
+                    if let Some(bytes) = pending.take() { return Some(Input::Data(bytes)); }
                 }
             }
         }
@@ -106,6 +185,76 @@ impl InputReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_during_a_write_never_leaves_pending_input() {
+        let (tx, rx) = channel(CancellationToken::new(), Size::default());
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                start.wait();
+                tx.write(vec![1; 1024])
+            });
+            start.wait();
+            drop(rx);
+            let accepted = match writer.join().unwrap() {
+                Ok(()) => 1024,
+                Err(InputError::Closed) => 0,
+                Err(InputError::Full) => panic!("a single write fits"),
+            };
+            let stats = tx.queue.stats();
+            assert_eq!(stats.discarded_bytes, accepted);
+            assert_eq!(stats.pending_bytes, 0);
+        });
+    }
+
+    #[tokio::test]
+    async fn disconnected_tab_releases_pending_input() {
+        let stop = CancellationToken::new();
+        let (tx, mut rx) = channel(stop.clone(), Size::default());
+        tx.write(vec![1; CAPACITY]).unwrap();
+        stop.cancel();
+        assert!(rx.next().await.is_none());
+        drop(rx);
+        assert_eq!(tx.queue.pending.lock().unwrap().bytes.capacity(), 0);
+        assert_eq!(tx.queue.stats().discarded_bytes, CAPACITY);
+        assert_eq!(tx.write(vec![1]), Err(InputError::Closed));
+    }
+
+    #[test]
+    fn dropping_the_only_reader_rejects_late_writes_without_cancelling_the_session() {
+        let stop = CancellationToken::new();
+        let (tx, rx) = channel(stop.clone(), Size::default());
+        tx.write(vec![7; 8]).unwrap();
+        drop(rx);
+        assert!(!stop.is_cancelled());
+        assert_eq!(tx.write(vec![2]), Err(InputError::Closed));
+        tx.queue.close();
+        assert_eq!(
+            tx.queue.stats(),
+            InputStats {
+                peak_bytes: 8,
+                discarded_bytes: 8,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn wait_percentile_uses_the_most_recent_batches() {
+        let queue = Queue::default();
+        assert_eq!(queue.stats().wait_p95_us, None);
+        for n in 1..=20 {
+            queue.pending.lock().unwrap().record(n);
+        }
+        assert_eq!(queue.stats().wait_p95_us, Some(19));
+        for _ in 0..SAMPLES {
+            queue.pending.lock().unwrap().record(3);
+        }
+        assert_eq!(queue.stats().wait_p95_us, Some(3));
+        assert_eq!(queue.pending.lock().unwrap().waits.len(), SAMPLES);
+    }
+
     #[tokio::test]
     async fn burst_preserves_fifo_and_coalesces_resize() {
         let (tx, mut rx) = channel(CancellationToken::new(), Size::default());
@@ -126,6 +275,11 @@ mod tests {
         }
         assert_eq!(cols, 4096);
         assert_eq!(bytes, expected);
+        let stats = tx.queue.stats();
+        assert_eq!(stats.peak_bytes, expected.len());
+        assert_eq!(stats.pending_bytes, 0);
+        assert_eq!(stats.batches, 1);
+        assert!(stats.wait_p95_us.is_some());
     }
     #[tokio::test]
     async fn overflow_is_atomic_and_cancellation_discards_pending_input() {
