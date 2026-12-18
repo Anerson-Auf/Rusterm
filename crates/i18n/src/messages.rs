@@ -78,6 +78,12 @@ labels! {
     copy_action: "Copy", "Копировать";
     paste_action: "Paste", "Вставить";
     select_all: "Select all", "Выделить всё";
+    open_find: "Find in terminal (Ctrl+Shift+F)", "Поиск в терминале (Ctrl+Shift+F)";
+    find_hint: "Find text, match case", "Найти текст с учётом регистра";
+    find_next: "Next match (Enter)", "Следующее совпадение (Enter)";
+    find_previous: "Previous match (Shift+Enter)", "Предыдущее совпадение (Shift+Enter)";
+    find_none: "No matches", "Нет совпадений";
+    find_limit: "Up to 1024 characters", "До 1024 символов";
     paste_content: "Clipboard preview", "Предпросмотр вставки";
     details: "Details", "Детали";
     session_error: "Session error", "Ошибка сеанса";

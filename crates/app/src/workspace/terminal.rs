@@ -3,6 +3,7 @@ use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use rusterm_terminal::{Key, Size as GridSize, Style};
 use rusterm_terminal::{Mouse, SelectionUnit};
 
+pub(super) mod find;
 #[cfg(test)]
 mod tests;
 
@@ -212,6 +213,7 @@ impl Workspace {
     }
 
     fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let find_open = self.find.is_some();
         let Some(tab) = self.current_mut() else {
             return;
         };
@@ -221,7 +223,11 @@ impl Workspace {
             return;
         }
         let chord = m.control && m.shift;
-        if chord && key.key == "c" {
+        if chord && key.key == "f" {
+            self.open_find(w, cx);
+        } else if key.key == "escape" && find_open {
+            self.close_find(w, cx);
+        } else if chord && key.key == "c" {
             self.edit_terminal(Edit::Copy, w, cx);
         } else if (chord && key.key == "v") || (m.shift && key.key == "insert") {
             self.edit_terminal(Edit::Paste, w, cx);
@@ -297,6 +303,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    this.find = None;
                     this.focus.focus(w, cx);
                     this.mouse(e.position, Mouse::Press, e.click_count, e.modifiers, cx);
                 }),
@@ -368,6 +375,12 @@ impl Workspace {
                 tab.screen.size().cols,
                 tab.screen.size().rows
             )));
+        if tab.files.layout != files::Layout::Files {
+            top = top.child(
+                icon("terminal-find", IconName::Search, tr::open_find())
+                    .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
+            );
+        }
         if tab.state.closed() {
             if let SessionState::Failed(error) = &tab.state {
                 let detail = error.detail.clone();
@@ -416,7 +429,10 @@ impl Workspace {
         }
         column()
             .flex_1()
-            .child(top)
+            .child(match &self.find {
+                Some(find) => find.render(cx),
+                None => top,
+            })
             .when_some(tab.error.clone(), |d, e| {
                 d.child(
                     row()
