@@ -1,6 +1,6 @@
 # SSH agent authentication
 
-Enter your host and username, then choose OpenSSH or Pageant. Search by algorithm or part of the fingerprint. Select a key and check the full fingerprint below the list before choosing Connect. Switching to an agent clears the password and key path fields.
+New connections start with OpenSSH. Enter your host and username, then stay with OpenSSH, switch to Pageant or select password or key file login. Search by algorithm or part of the fingerprint. Select a key and check the full fingerprint below the list before choosing Connect. Switching to an agent clears the password and key path fields.
 
 Recent connections remember the provider and your key fingerprint. Refresh the list to pick a different key. Refresh keeps the selected key if it is still available, even when the agent returns the keys in a different order. No other key is selected automatically.
 

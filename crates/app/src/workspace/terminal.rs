@@ -338,7 +338,10 @@ impl Workspace {
                     };
                     let size = tab.terminal.configure(
                         &tab.screen,
-                        appearance::typography(cx),
+                        tab.options
+                            .typography
+                            .as_ref()
+                            .unwrap_or_else(|| appearance::typography(cx)),
                         bounds.size,
                         w,
                     );
@@ -466,10 +469,12 @@ impl Workspace {
                 );
             }
             let profile = tab.profile.clone();
+            let server_id = tab.server_id;
             top = top.child(Button::new("retry").small().label(tr::reopen()).on_click(
                 cx.listener(move |this, _, w, cx| {
                     if let Some(p) = &profile {
                         this.load_profile(p, w, cx);
+                        this.restore_server(server_id, p);
                         this.retry = Some(id);
                     } else {
                         this.retry = Some(id);

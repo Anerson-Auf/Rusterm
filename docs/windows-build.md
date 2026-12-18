@@ -8,6 +8,10 @@ The Windows version resource carries the identifier. The package check compares 
 
 This catches accidental reuse of an old executable. It assumes a trusted local build environment. The identifier does not authenticate a third-party binary or cover the compiler, external environment or dependency cache.
 
+## Window icons
+
+The Windows build embeds `crates/app/assets/rusterm.ico` as icon group 1. Each window uses the small and large images from that group. From the repository root, run `cargo test --locked -p app --bin app window_icons::` to check both sizes on two message-only windows.
+
 ## Regression check
 
 Run `.\tests\build-inputs.ps1 -Binary <path-to-stamped-exe> -Fixture <new-scratch-directory>`. The test uses an isolated Git repository and does not sign, publish or launch the supplied binary.

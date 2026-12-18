@@ -2,6 +2,10 @@
 
 On Windows the data directory is `%LOCALAPPDATA%\Rusterm`. Close Rusterm before copying it. Keep the directory private. Server names, account names and key paths can identify your infrastructure.
 
+## Saved servers
+
+[Saved servers](servers.md) keep names, folders, tags, favorites and login methods independently of the 20 most recent connections. Opening Rusterm upgrades the profile database to schema version 4. Older builds that support only an earlier schema cannot use the upgraded database.
+
 ## Moving from profiles.json
 
 Rusterm imports the recent connections in their original order, the pin for each host and port, and the accounts previously used for equipment checks. File keys stay as paths. Agent keys keep the selected provider and public fingerprint. A saved agent identity cannot confirm a server key.

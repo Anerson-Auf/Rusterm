@@ -40,7 +40,8 @@ impl SshSession {
         let (sender, receiver) = watch::channel(SessionState::Connecting);
 
         let ssh_config = Arc::new(client::Config {
-            keepalive_interval: Some(cfg.keep_alive_cfg.interval),
+            keepalive_interval: (!cfg.keep_alive_cfg.interval.is_zero())
+                .then_some(cfg.keep_alive_cfg.interval),
             keepalive_max: cfg.keep_alive_cfg.max_attempts,
             ..Default::default()
         });
