@@ -199,7 +199,8 @@ impl Workspace {
         let name = entry.name.clone();
         let id = tab.session.id;
         let local = side == Side::Local;
-        let selected = tab.files.selection(side).contains(&name);
+        let selected =
+            (local || tab.files.preview.is_none()) && tab.files.selection(side).contains(&name);
         let mut item = row()
             .id(SharedString::from(format!(
                 "{}-{}-{name}",

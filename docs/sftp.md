@@ -18,6 +18,12 @@ Uploads go to a temporary file. Rusterm checks the destination name with `LSTAT`
 
 Directories open for browsing. Directory trees and symbolic links are excluded from drag and drop.
 
+## Cached folders
+
+Returning to a recently opened remote folder shows the last listing while Rusterm checks the server. Scroll through the preview while it refreshes. Copy, drag and folder actions wait for a fresh listing. A failed refresh returns you to the previous folder without changing Back or Forward.
+
+Each SSH tab keeps up to eight previous listings in memory with an 8 MiB limit on their entry and name buffers. Uploads and folder creation clear the cache. Nothing is written to disk.
+
 ## Folder history
 
 Each pane in each SSH tab has its own folder history. Back returns to the last folder you opened, even if it is in another part of the tree. Forward retraces that path. Up opens the parent directory.

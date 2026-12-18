@@ -133,6 +133,7 @@ labels! {
     together: "Split", "Вместе";
     files: "Files", "Файлы";
     transfer: "Transfer", "Передача";
+    cached_folder: "Cached folder, checking for changes", "Папка из кэша, проверяю изменения";
     reading_folder: "Reading folder", "Чтение папки";
     stop_queue: "Stop queue", "Остановить очередь";
     queue_stopped: "Queue stopped", "Очередь остановлена";

@@ -115,6 +115,8 @@ impl Workspace {
         if files.pending.is_some() {
             let name = files.queue.current.as_deref().unwrap_or(if files.transfer {
                 tr::transfer()
+            } else if files.preview.is_some() {
+                tr::cached_folder()
             } else {
                 tr::reading_folder()
             });
