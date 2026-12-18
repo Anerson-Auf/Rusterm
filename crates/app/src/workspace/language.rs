@@ -139,6 +139,9 @@ impl Workspace {
                         language.activate();
                         gpui_kit::component::set_locale(language.code());
                         this.form.refresh_language(w, cx);
+                        if let Some(find) = &this.find {
+                            find.refresh_language(w, cx);
+                        }
                         this.equipment.refresh_language(w, cx);
                         for tab in &mut this.tabs {
                             tab.files.refresh_language(w, cx);

@@ -1,0 +1,589 @@
+use super::super::{Profiles, Target, Workspace, appearance};
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Entity, TestAppContext, base::Root, px, size, test::TestWindowExt,
+};
+use std::time::Instant;
+
+fn workspace(
+    cx: &mut TestAppContext,
+) -> (tokio::runtime::Runtime, Entity<Workspace>, AnyWindowHandle) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        appearance::apply(appearance::default_palette(), cx);
+    });
+    // The runtime stays parked. Tests supply VT output directly.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut view = None;
+    let handle = cx.open_window(size(px(1140.), px(744.)), |w, cx| {
+        let workspace = cx.new(|cx| {
+            Workspace::with_profiles(
+                runtime.handle().clone(),
+                Ok(Profiles::default()),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        view = Some(workspace.clone());
+        Root::new(workspace, w, cx)
+    });
+    (runtime, view.unwrap(), handle.into())
+}
+
+#[gpui_kit::test]
+fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            for _ in 0..100 {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+                tab.screen.feed(b"background log");
+            }
+        });
+        w.render_frame(cx);
+        assert!(w.find(("tab", 99usize)).visible());
+        assert!(w.find_all(("tab", 51usize)).is_empty());
+        let mounted = (0..100usize)
+            .filter(|i| !w.find_all(("tab", *i)).is_empty())
+            .count();
+        assert!(mounted < 12, "mounted {mounted} tab buttons");
+        let tabs = &view.read(cx).tabs;
+        assert!(tabs[..99].iter().all(|tab| tab.terminal.rows.is_empty()));
+        assert!(tabs[99].terminal.retained > 0);
+        w.press("ctrl-tab", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(0));
+        assert!(w.find(("tab", 0usize)).visible());
+        assert!(w.find_all(("tab", 99usize)).is_empty());
+        w.press("ctrl-shift-tab", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(99));
+        assert!(w.find(("close", 99usize)).visible());
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(580.), px(530.)));
+    cx.simulate_window_scale_factor_change(handle, 1.25);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let close = w.find(("close", 99usize));
+        assert!(close.visible() && close.bounds().right() <= w.find("new").bounds().left());
+        assert_eq!(view.read(cx).tabs[99].terminal.metrics.scale, 1.25);
+        view.update(cx, |v, _| {
+            v.tabs[99].state = rusterm_session::SessionState::Disconnecting;
+        });
+        w.click(("close", 99usize), cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(98));
+        assert!(w.find(("tab", 98usize)).visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn find_stays_local_and_does_not_resize_the_shell(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.simulate_window_resize(handle, size(px(580.), px(430.)));
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            for _ in 0..2 {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+                tab.screen.feed("error: 1\r\nok\r\nerror: 2".as_bytes());
+            }
+        });
+        w.render_frame(cx);
+        let initial_size = view.read(cx).current().unwrap().screen.size();
+        let matched_row = |cx: &gpui_kit::App| {
+            let screen = &view.read(cx).current().unwrap().screen;
+            screen
+                .runs(false)
+                .iter()
+                .find(|r| r.style.bg == screen.colors().selection)
+                .map(|r| r.row)
+        };
+        w.press("ctrl-shift-f", cx);
+        w.render_frame(cx);
+        assert!(w.find("terminal-query").visible());
+        w.input("error", cx);
+        w.press("enter", cx);
+        assert_eq!(matched_row(cx), Some(0));
+        w.press("shift-enter", cx);
+        assert_eq!(matched_row(cx), Some(2));
+        w.click("next-match", cx);
+        assert_eq!(matched_row(cx), Some(0));
+        w.click("previous-match", cx);
+        assert_eq!(matched_row(cx), Some(2));
+        assert_eq!(view.read(cx).current().unwrap().screen.size(), initial_size);
+        w.press("ctrl-shift-f", cx);
+        w.input("missing", cx);
+        w.press("enter", cx);
+        assert_eq!(matched_row(cx), None);
+        w.press("escape", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).focus.is_focused(w));
+        assert!(view.read(cx).find.is_none());
+        // With the runtime parked, even one stray byte would overflow this write.
+        assert!(
+            view.read(cx)
+                .current()
+                .unwrap()
+                .session
+                .write(vec![0; 2 * 1024 * 1024])
+                .is_ok()
+        );
+        w.click("terminal-find", cx);
+        w.input("separate", cx);
+        w.press("ctrl-tab", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(0));
+        assert!(view.read(cx).find.is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn terminal_clicks_and_menu_share_the_keyboard_clipboard_rules(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        ClipboardItem, InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point,
+    };
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = rusterm_session::SessionState::Ready;
+            tab.screen.feed("  привет мир\r\nsecond".as_bytes());
+        });
+        w.render_frame(cx);
+    })
+    .unwrap();
+    let click = |cx: &mut TestAppContext, button, click_count, shift| {
+        cx.update_window(handle, |_, w, cx| {
+            let position = view.read(cx).origin + point(px(28.), px(5.));
+            let modifiers = Modifiers {
+                shift,
+                ..Default::default()
+            };
+            w.dispatch_event(
+                MouseDownEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.render_frame(cx);
+            w.dispatch_event(
+                MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let press = |cx: &mut TestAppContext, keys: &str| {
+        for key in keys.split_whitespace() {
+            cx.update_window(handle, |_, w, cx| {
+                w.render_frame(cx);
+                w.press(key, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+    };
+    let selection = |cx: &mut TestAppContext| {
+        cx.update(|cx| view.read(cx).current().unwrap().screen.selected())
+    };
+    let clipboard = |cx: &mut TestAppContext| {
+        cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+    click(cx, MouseButton::Left, 2, false);
+    assert_eq!(selection(cx).as_deref(), Some("привет"));
+    click(cx, MouseButton::Right, 1, false);
+    press(cx, "down enter");
+    assert_eq!(clipboard(cx).as_deref(), Some("привет"));
+    click(cx, MouseButton::Left, 3, false);
+    press(cx, "ctrl-shift-c");
+    assert_eq!(clipboard(cx).as_deref(), Some("  привет мир\n"));
+    press(cx, "shift-f10 up enter");
+    assert!(selection(cx).unwrap().contains("second"));
+    click(cx, MouseButton::Right, 1, false);
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("one\ntwo".into())));
+    press(cx, "down down enter");
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("paste-confirm").visible());
+    })
+    .unwrap();
+    press(cx, "escape");
+    view.update(cx, |v, _| {
+        let tab = v.current_mut().unwrap();
+        tab.screen.with(rusterm_terminal::Screen::bottom);
+        tab.screen.feed(b"\x1b[?1002h");
+    });
+    click(cx, MouseButton::Left, 2, false);
+    assert_eq!(selection(cx), None);
+    click(cx, MouseButton::Left, 2, true);
+    assert_eq!(selection(cx).as_deref(), Some("привет"));
+}
+
+#[gpui_kit::test]
+fn paste_preview_requires_the_original_active_session(cx: &mut TestAppContext) {
+    use gpui_kit::ClipboardItem;
+    let (_runtime, view, handle) = workspace(cx);
+    cx.simulate_window_resize(handle, size(px(580.), px(430.)));
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            for _ in 0..2 {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+                tab.screen.feed(b"original");
+            }
+        });
+        w.render_frame(cx);
+        view.update(cx, |v, _| {
+            let tab = v.current_mut().unwrap();
+            tab.screen.with(|screen| {
+                screen.select(0, 0, false, true);
+                screen.select(7, 0, true, false);
+            });
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("one\r\ntwo\t2\n".into()));
+        w.press("ctrl-shift-v", cx);
+        w.render_frame(cx);
+        assert!(w.find("input-state").visible());
+        assert_eq!(w.find("input-state").value(), Some("one↵\ntwo⇥2↵\n"));
+        assert!(w.find("paste-confirm").bounds().bottom() <= px(430.));
+        w.click("input-state", cx);
+        w.input("not inserted", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("input-state").value(), Some("one↵\ntwo⇥2↵\n"));
+        assert_eq!(
+            view.read(cx)
+                .current()
+                .unwrap()
+                .screen
+                .selected()
+                .as_deref(),
+            Some("original")
+        );
+        w.press("escape", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+        assert!(view.read(cx).current().unwrap().screen.selected().is_some());
+        w.press("shift-insert", cx);
+        w.render_frame(cx);
+        view.update(cx, |v, _| v.current_mut().unwrap().session.id.0 += 1000);
+        w.click("paste-confirm", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+        assert!(view.read(cx).current().unwrap().screen.selected().is_some());
+        w.press("ctrl-shift-v", cx);
+        w.render_frame(cx);
+        w.press("ctrl-tab", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(0));
+        assert!(view.read(cx).paste.is_none());
+        w.press("ctrl-tab", cx);
+        w.render_frame(cx);
+        w.press("ctrl-shift-v", cx);
+        w.render_frame(cx);
+        cx.write_to_clipboard(ClipboardItem::new_string("different\n".into()));
+        w.click("paste-confirm", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+        assert!(view.read(cx).current().unwrap().screen.selected().is_none());
+        cx.write_to_clipboard(ClipboardItem::new_string("single line".into()));
+        w.press("ctrl-shift-v", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+        cx.write_to_clipboard(ClipboardItem::new_string("row\n".repeat(10_000)));
+        w.press("ctrl-shift-v", cx);
+        w.render_frame(cx);
+        assert!(w.find("paste-cancel").visible());
+        w.click("paste-cancel", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn fractional_dpi_keeps_selection_and_size_reports_on_the_same_grid(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent, Modifiers, MouseButton, MouseDownEvent, point};
+    use rusterm_session::appearance::{Appearance, Typography};
+
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        appearance::apply(
+            Appearance {
+                palette: appearance::default_palette(),
+                typography: Typography {
+                    size: 23,
+                    gap: 5,
+                    ..Default::default()
+                },
+            },
+            cx,
+        );
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = rusterm_session::SessionState::Ready;
+        });
+    })
+    .unwrap();
+    for scale in [1.0, 1.25, 1.5, 2.] {
+        cx.simulate_window_scale_factor_change(handle, scale);
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            let origin = view.read(cx).origin;
+            let position = view.update(cx, |v, _| {
+                let tab = v.current_mut().unwrap();
+                let metrics = &tab.terminal.metrics;
+                assert_eq!(metrics.scale, scale);
+                assert_eq!(metrics.size, 23.);
+                let cell = metrics.cell * scale;
+                let line = metrics.line * scale;
+                assert!((cell - cell.round()).abs() < 0.001);
+                assert!((line - line.round()).abs() < 0.001);
+                let grid = tab.screen.size();
+                let width = grid.cols * cell.round() as u16;
+                let height = grid.rows * line.round() as u16;
+                assert_eq!(
+                    tab.screen.feed(b"\x1b[14t"),
+                    format!("\x1b[4;{height};{width}t").as_bytes()
+                );
+                tab.screen.feed(b"\x1b[2J\x1b[6;21Htarget");
+                origin + point(px(21.3 * metrics.cell), px(5.5 * metrics.line))
+            });
+            w.render_frame(cx);
+            w.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count: 2,
+                    modifiers: Modifiers::default(),
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx)
+                    .current()
+                    .unwrap()
+                    .screen
+                    .selected()
+                    .as_deref(),
+                Some("target")
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn colored_output_limits_cached_layouts_without_dropping_text(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = rusterm_session::SessionState::Ready;
+        });
+        w.render_frame(cx);
+        view.update(cx, |v, cx| {
+            let screen = &mut v.current_mut().unwrap().screen;
+            let row = "\x1b[31ma\x1b[32mb".repeat(50);
+            for line in 1..=20 {
+                screen.feed(format!("\x1b[{line};1H{row}").as_bytes());
+            }
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let cache = &view.read(cx).current().unwrap().terminal;
+        assert_eq!(cache.retained, super::MAX_LINES);
+        assert_eq!(
+            cache
+                .rows
+                .iter()
+                .flatten()
+                .filter(|s| !matches!(s.text, super::Glyphs::Blank))
+                .count(),
+            2000
+        );
+        view.update(cx, |v, cx| {
+            v.current_mut().unwrap().screen.feed(b"\x1b[2J\x1b[H");
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).current().unwrap().terminal.retained, 0);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn painting_consumes_only_the_latest_worker_rows(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            v.current_mut().unwrap().state = rusterm_session::SessionState::Ready;
+        });
+        w.render_frame(cx);
+        let parser = view.read(cx).current().unwrap().screen.clone();
+        let parse = |bytes: &'static [u8]| {
+            let parser = parser.clone();
+            std::thread::spawn(move || parser.parse(vec![bytes.into()], true))
+                .join()
+                .unwrap()
+        };
+        parse(b"original\r\nsecond");
+        parse(b"\x1b[H\x1b[2Knew");
+        view.update(cx, |_, cx| cx.notify());
+        w.render_frame(cx);
+        let cache = &view.read(cx).current().unwrap().terminal;
+        for (row, expected) in cache.rows.iter().zip(["new", "second"]) {
+            let super::Glyphs::Cached(line) = &row[0].text else {
+                panic!("missing layout for {expected}");
+            };
+            assert_eq!(line.text.trim_end(), expected);
+        }
+        parse(b"\x1b[2J\x1b[H");
+        view.update(cx, |_, cx| cx.notify());
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).current().unwrap().terminal.retained, 0);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+#[ignore = "measures GPUI test frames with 30 populated terminal tabs"]
+fn measure_terminal_frames(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        for i in 0..30 {
+            view.update(cx, |v, cx| {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+            });
+            w.render_frame(cx);
+            view.update(cx, |v, cx| {
+                let tab = v.current_mut().unwrap();
+                let rows = tab.screen.size().rows;
+                for line in 1..=rows {
+                    let prefix = format!("\x1b[{line};1H\x1b[32mOK\x1b[0m");
+                    let text = format!(
+                        "{prefix}  node {i:02}  worker {line:02}  08:14:03  local queue empty"
+                    );
+                    tab.screen.feed(text.as_bytes());
+                }
+                cx.notify();
+            });
+            w.render_frame(cx);
+        }
+
+        let size = view.read(cx).current().unwrap().screen.size();
+        eprintln!(
+            "{}x{} cells, scale {}",
+            size.cols,
+            size.rows,
+            w.scale_factor()
+        );
+        for case in ["unchanged", "cursor row", "switch", "scroll"] {
+            let mut timings = Vec::new();
+            for frame in 0..120 {
+                let start = Instant::now();
+                view.update(cx, |v, cx| {
+                    match case {
+                        "unchanged" => {}
+                        "cursor row" => {
+                            let text = format!("\rprogress {frame:03}");
+                            v.current_mut().unwrap().screen.feed(text.as_bytes());
+                        }
+                        "switch" => {
+                            let id = v.tabs[frame % v.tabs.len()].id;
+                            v.switch(Some(id), w, cx);
+                        }
+                        _ => {
+                            let line = b"\r\n\x1b[32mOK\x1b[0m  next event";
+                            v.current_mut().unwrap().screen.feed(line);
+                        }
+                    }
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                timings.push(start.elapsed().as_micros());
+            }
+            timings.sort_unstable();
+            eprintln!("{case} p95 {} us", timings[113]);
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn command_palette_and_tab_order_preserve_active_sessions(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            for n in 0..3 {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+                tab.profile = Some(rusterm_session::Profile {
+                    host: format!("server-{n}"),
+                    user: "ops".into(),
+                    port: 22,
+                    key: None,
+                });
+            }
+            v.toggle_pin(1, cx);
+            v.move_tab(0, 2, cx);
+            assert_eq!(v.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2, 0]);
+            assert_eq!(v.active, Some(2));
+        });
+        w.render_frame(cx);
+        w.click(("unpin", 1usize), cx);
+        assert!(!view.read(cx).tabs[0].pinned);
+        w.press("ctrl-k", cx);
+        w.render_frame(cx);
+        assert!(w.find("quick-query").visible());
+        w.input("SERVER-0", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find(("quick-result", 0usize)).visible());
+        assert!(w.try_find(("quick-result", 1usize)).is_none());
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).active, Some(0));
+        w.click("quick-open", cx);
+        w.render_frame(cx);
+        assert!(w.find("quick-query").visible());
+        w.press("escape", cx);
+        assert!(view.read(cx).search.is_none());
+        assert_eq!(view.read(cx).tabs.len(), 3);
+    })
+    .unwrap();
+}
