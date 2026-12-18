@@ -429,6 +429,7 @@ impl Workspace {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
+        self.strip.remove(i);
         self.tabs.remove(i);
         if self.active == Some(id) {
             let next = self.tabs.get(i).or_else(|| self.tabs.last()).map(|t| t.id);
@@ -503,6 +504,10 @@ impl Workspace {
             && let Some(id) = self.active
         {
             self.close(id, w, cx);
+        } else if self.tab_shortcut(k, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
         } else if k.modifiers.control && k.key == "tab" && !self.tabs.is_empty() {
             let n = self.tabs.len();
             let i = self
