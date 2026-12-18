@@ -1,5 +1,7 @@
 mod agent;
 mod library;
+mod passwords;
+use passwords::LoginAction;
 
 use super::*;
 use gpui_kit::component::input::InputEvent;
@@ -35,6 +37,10 @@ impl Form {
         };
         for input in [&form.host, &form.port, &form.user, &form.secret, &form.key] {
             cx.subscribe_in(input, w, |this, _, event: &InputEvent, w, cx| {
+                if matches!(event, InputEvent::Change) && this.form.library.selected_id().is_some()
+                {
+                    cx.notify();
+                }
                 if matches!(event, InputEvent::PressEnter { .. })
                     && this.active.is_none()
                     && !this.equipment.visible
@@ -107,6 +113,10 @@ fn labeled(cx: &App, label: &'static str, field: impl IntoElement) -> Div {
 
 impl Workspace {
     fn connect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.login(LoginAction::Manual, w, cx);
+    }
+
+    fn login(&mut self, action: LoginAction, w: &mut Window, cx: &mut Context<Self>) {
         if self.storage_error.is_some() {
             return;
         }
@@ -119,25 +129,19 @@ impl Workspace {
             }
         };
         self.form.error = None;
-        let secret = if self.form.agent.is_some() {
-            String::new()
-        } else {
-            self.form.secret.read(cx).value().to_string()
+        let (target, pending) = match self.login_target(action, profile, cx) {
+            Ok(login) => login,
+            Err(error) => {
+                self.form.error = Some(error.to_string());
+                cx.notify();
+                return;
+            }
         };
         self.form.secret.update(cx, |field, cx| {
             field.set_masked(true, w, cx);
             field.set_value("", w, cx);
         });
-        let pin = self.profiles.fingerprint(&profile);
-        self.start(
-            Target::Ssh {
-                profile,
-                secret,
-                pin,
-            },
-            w,
-            cx,
-        );
+        self.start_login(target, pending, w, cx);
     }
 
     pub(super) fn load_profile(
@@ -283,6 +287,9 @@ impl Workspace {
                             .aria_label(tr::password_or_passphrase())
                             .mask_toggle(),
                     )),
+            })
+            .when_some(self.password_controls(cx), |form, controls| {
+                form.child(controls)
             })
             .when_some(
                 self.storage_error

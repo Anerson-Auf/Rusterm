@@ -144,6 +144,15 @@ labels! {
     reopen: "Reconnect", "Открыть снова";
     dismiss_error: "Dismiss error", "Скрыть ошибку";
     invalid_server: "Check the folder name and tags.", "Проверь название папки и теги.";
+    save_password: "Save password and connect", "Сохранить пароль и подключиться";
+    password_destination: "Save in Windows Credential Manager after a successful login.", "Сохранить в диспетчере учётных данных Windows после успешного входа.";
+    use_saved_password: "Use saved password", "Войти с сохранённым паролем";
+    forget_password: "Forget password", "Забыть пароль";
+    confirm_forget: "Remove the saved password from Windows Credential Manager?", "Удалить сохранённый пароль из диспетчера учётных данных Windows?";
+    password_unavailable: "Cannot read the saved password for this login. Enter it manually.", "Сохранённый пароль для этого подключения недоступен. Введи его вручную.";
+    password_save_failed: "Could not save this password in Windows Credential Manager.", "Не удалось сохранить пароль в диспетчере учётных данных Windows.";
+    password_delete_failed: "Could not remove the password from Windows Credential Manager.", "Не удалось удалить пароль из диспетчера учётных данных Windows.";
+    forget_before_edit: "Forget the saved password before changing the login or removing the entry.", "Сначала удали сохранённый пароль. Затем измени подключение или удали сервер.";
     server_missing: "This saved server no longer exists.", "Сервер уже удалён из списка.";
     database_newer: "This profile database needs a newer version of Rusterm.", "Для этой базы подключений нужна более новая версия Rusterm.";
     database_journal: "Could not enable the SQLite write-ahead log.", "Не удалось включить журнал WAL в SQLite.";

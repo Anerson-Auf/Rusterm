@@ -43,6 +43,7 @@ pub struct SavedServer {
 pub enum ServerChange {
     Save(Option<i64>, Server),
     Remove(i64),
+    ForgetPassword(super::passwords::ForgetPassword),
     Import(Vec<Server>),
 }
 
@@ -137,6 +138,7 @@ fn save(db: &Connection, id: Option<i64>, mut server: Server) -> Result<i64> {
     let profile = serde_json::to_string(&server.profile)?;
     let settings = serde_json::to_string(&server.options)?;
     let id = if let Some(id) = id {
+        super::passwords::check_edit(db, id, Some(&server.profile))?;
         let changed = db.execute(
             "UPDATE saved_servers SET name=?1, folder=?2, profile=?3, favorite=?4, color=?5, settings=?6 WHERE id=?7",
             params![server.name, server.folder, profile, server.favorite, server.color, settings, id],
@@ -189,7 +191,12 @@ impl ProfileWriter {
                 }
                 None
             }
+            ServerChange::ForgetPassword(request) => {
+                request.remove(&tx, self.vault.as_deref())?;
+                None
+            }
             ServerChange::Remove(id) => {
+                super::passwords::check_edit(&tx, id, None)?;
                 let count = tx.execute("DELETE FROM saved_servers WHERE id=?1", [id])?;
                 ensure!(count == 1, tr::server_missing());
                 None
@@ -199,7 +206,7 @@ impl ProfileWriter {
             "DELETE FROM groups WHERE path NOT IN (SELECT folder FROM saved_servers)",
             (),
         )?;
-        let mut next = snapshot(&tx)?;
+        let mut next = snapshot(&tx, &self.vault)?;
         next.saved = read(&tx)?;
         tx.commit()?;
         self.saved = next.saved.clone();

@@ -63,6 +63,14 @@ impl Library {
             && (!self.compact || w.viewport_size().width >= px(820.))
     }
 
+    pub(super) fn selected_id(&self) -> Option<i64> {
+        self.selected
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.busy
+    }
+
     pub fn deselect(&mut self) {
         self.selected = None;
         self.editor = None;

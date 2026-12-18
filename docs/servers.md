@@ -18,6 +18,17 @@ Click the entry, change its connection details and choose Edit server. Save upda
 
 Rusterm saves the path to a key file or the selected agent fingerprint. The [profile database](profile-storage.md) contains no passwords, passphrases or private key material.
 
+## Saved passwords on Windows
+
+1. Save a server with a username and no key. Enter its password and choose Save password and connect. Ordinary Connect and Enter leave the password unsaved.
+2. Check the SSH fingerprint before accepting a new host. Rusterm stores the password in [Windows Credential Manager](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credwritew) after the shell opens. Cancelling the connection first leaves no password behind.
+3. On your next visit select the saved server and choose Use saved password. Rusterm checks the host key before it reads the password. The password field stays empty. You can still enter another password for one connection.
+4. To replace a password, choose Forget password, confirm and then save the new one. Forget the password before deleting the entry or changing the host, port, user or login method. You can rename the server and edit its folder, labels or session options at any time.
+
+A saved password belongs to one entry and Windows account on this computer. Other programs running as that Windows user can access generic credentials. Avoid saving passwords on shared Windows accounts. SQLite keeps a random reference. Duplicating or exporting a server leaves the reference behind. Equipment checks, Recent and key passphrases do not use the store.
+
+If an entry was removed outside Rusterm, forget the stale reference and save the password again. If Windows or Rusterm stops during a save, an unlinked generic credential may remain under `Rusterm/SSH/` in Credential Manager.
+
 ## Session options
 
 Open Session options when saving a server. Rusterm sends an SSH keepalive after 20 seconds of inactivity by default. Enter a whole number of seconds from 1 to 65535, or 0 to turn it off.

@@ -460,7 +460,11 @@ impl Workspace {
         }
     }
 
-    fn queue_edit(&mut self, change: ServerChange, cx: &mut Context<Self>) {
+    pub(in crate::workspace::connect) fn queue_edit(
+        &mut self,
+        change: ServerChange,
+        cx: &mut Context<Self>,
+    ) {
         if self.form.library.busy {
             return;
         }

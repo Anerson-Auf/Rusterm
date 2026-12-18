@@ -6,16 +6,40 @@ use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshErr
 use std::time::Duration;
 
 pub(super) struct Login {
-    pub profile: Profile,
-    pub secret: String,
-    pub pin: Option<String>,
-    pub keepalive: u16,
+    profile: Profile,
+    secret: zeroize::Zeroizing<String>,
+    password: Option<SavedLogin>,
+    pin: Option<String>,
+    keepalive: u16,
+}
+
+impl Login {
+    pub fn manual(profile: Profile, secret: String, pin: Option<String>, keepalive: u16) -> Self {
+        Self {
+            profile,
+            secret: secret.into(),
+            pin,
+            keepalive,
+            password: None,
+        }
+    }
+
+    pub fn saved(login: SavedLogin, keepalive: u16) -> Self {
+        Self {
+            profile: login.profile().clone(),
+            pin: Some(login.pin().to_owned()),
+            password: Some(login),
+            keepalive,
+            secret: Default::default(),
+        }
+    }
 }
 
 async fn connect(
     Login {
         profile,
         secret,
+        password,
         pin,
         keepalive,
     }: Login,
@@ -33,17 +57,21 @@ async fn connect(
             interval: Duration::from_secs(u64::from(keepalive)),
             max_attempts: 3,
         },
-        auth: match &profile.key {
-            None => AuthMethod::WithPassword {
-                password: secret.clone(),
+        auth: match (&profile.key, password.as_ref()) {
+            (None, Some(login)) => {
+                let login = login.clone();
+                AuthMethod::SavedPassword(Box::new(move || login.read()))
+            }
+            (None, None) => AuthMethod::WithPassword {
+                password: secret.to_string(),
             },
-            Some(LoginKey::Agent { agent, fingerprint }) => AuthMethod::Agent {
+            (Some(LoginKey::Agent { agent, fingerprint }), _) => AuthMethod::Agent {
                 agent: agent.agent(),
                 fingerprint: fingerprint.clone(),
             },
-            Some(LoginKey::File(path)) => AuthMethod::PrivateKey {
+            (Some(LoginKey::File(path)), _) => AuthMethod::PrivateKey {
                 path: path.clone(),
-                passphrase: (!secret.is_empty()).then(|| secret.clone()),
+                passphrase: (!secret.is_empty()).then(|| secret.to_string()),
             },
         },
     };
@@ -51,7 +79,7 @@ async fn connect(
         let _ = tx.send(Event::State(SessionState::Authenticating)).await;
     };
     match SshSession::connect_with(config(pin), authenticating).await {
-        Err(SshError::UnknownHost(key)) => {
+        Err(SshError::UnknownHost(key)) if password.is_none() => {
             let (reply, decision) = oneshot::channel();
             tx.send(Event::Verify(key.clone(), reply))
                 .await

@@ -282,6 +282,117 @@ fn double_click_does_not_reuse_the_previous_password(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppContext) {
+    use rusterm_session::{
+        ServerChange, SessionState,
+        credentials::{CredentialData, CredentialId, CredentialStore},
+    };
+    use std::{
+        io,
+        sync::{Arc, Mutex},
+    };
+
+    #[derive(Default)]
+    struct Vault(Mutex<Option<CredentialData>>);
+
+    impl CredentialStore for Vault {
+        fn get(&self, _: CredentialId) -> io::Result<Option<CredentialData>> {
+            panic!("a parked SSH task must never read a password")
+        }
+        fn save(&self, _: CredentialId, data: &[u8]) -> io::Result<()> {
+            *self.0.lock().unwrap() = Some(data.to_vec().into());
+            Ok(())
+        }
+        fn remove(&self, _: CredentialId) -> io::Result<()> {
+            self.0.lock().unwrap().take();
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Arc::new(Vault::default());
+    let open = || Profiles::open_with_store(dir.path(), Some(vault.clone())).unwrap();
+    let mut server = sample(0).server;
+    server.folder.clear();
+    let mut writer = open().writer.unwrap();
+    writer.trust(&server.profile, "pin").unwrap();
+    writer.edit(ServerChange::Save(None, server)).unwrap();
+    drop(writer);
+    let (_runtime, view, handle) = workspace(cx, open());
+    for (button, remember, ready) in [
+        ("connect", false, false),
+        ("save-password", true, false),
+        ("save-password", true, true),
+    ] {
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click(("saved-server", 1usize), cx);
+            w.render_frame(cx);
+            w.click("secret", cx);
+            w.input("local sample", cx);
+            w.render_frame(cx);
+            w.click(button, cx);
+            assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+            assert!(vault.0.lock().unwrap().is_none());
+            view.update(cx, |v, cx| {
+                let tab = &mut v.tabs[0];
+                assert_eq!(tab.save_password.is_some(), remember);
+                if ready {
+                    tab.state = SessionState::Ready;
+                    v.store.save(tab, None);
+                }
+                let id = tab.id;
+                v.remove(id, w, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(vault.0.lock().unwrap().is_some(), ready);
+    }
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(("saved-server", 1usize), cx);
+        w.render_frame(cx);
+        assert!(w.find("use-password").visible());
+        assert!(
+            w.find("use-password").bounds().right() <= w.find("forget-password").bounds().left()
+        );
+        w.click("host", cx);
+        w.input("changed", cx);
+        w.render_frame(cx);
+        assert!(w.find_all("use-password").is_empty());
+        w.click(("saved-server", 1usize), cx);
+        w.render_frame(cx);
+        w.click("use-password", cx);
+        assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+        assert!(view.read(cx).current().unwrap().save_password.is_none());
+        view.update(cx, |v, cx| v.remove(v.tabs[0].id, w, cx));
+    })
+    .unwrap();
+    for answer in [rusterm_i18n::cancel(), rusterm_i18n::forget_password()] {
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click("forget-password", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(vault.0.lock().unwrap().is_some());
+        cx.simulate_prompt_answer(answer);
+        cx.run_until_parked();
+    }
+    assert!(vault.0.lock().unwrap().is_none());
+    assert!(open().password_reference(1).is_none());
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("save-password").visible());
+        w.remove_window();
+    })
+    .unwrap();
+    drop(view);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
 fn session_options_follow_only_the_selected_saved_login(cx: &mut TestAppContext) {
     use crate::workspace::appearance;
     use rusterm_session::{DisconnectReason, ServerOptions, SessionState, appearance::Cursor};
