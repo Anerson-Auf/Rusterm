@@ -2,6 +2,91 @@ use super::{PRESETS, Profiles, Target, Workspace, apply, colors, default_palette
 use gpui_kit::{AppContext, TestAppContext, base::Root, px, size, test::TestWindowExt};
 
 #[gpui_kit::test]
+fn editor_keeps_font_and_cursor_independent_of_color_presets(cx: &mut TestAppContext) {
+    use rusterm_session::appearance::{Appearance, Cursor, Typography};
+    use rusterm_terminal::CursorShape;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply(default_palette(), cx);
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut view = None;
+    let handle = cx.open_window(size(px(850.), px(730.)), |w, cx| {
+        let workspace = cx.new(|cx| {
+            Workspace::with_profiles(
+                runtime.handle().clone(),
+                Ok(Profiles::default()),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        view = Some(workspace.clone());
+        Root::new(workspace, w, cx)
+    });
+    let view = view.unwrap();
+    cx.update_window(handle.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            v.current_mut().unwrap().state = rusterm_session::SessionState::Ready;
+        });
+        w.render_frame(cx);
+        let before = view.read(cx).current().unwrap().screen.size();
+        w.click("colors", cx);
+        w.click("edit-font", cx);
+        w.render_frame(cx);
+        assert!(w.find("terminal-family").visible());
+        w.click(("increase", 1usize), cx);
+        w.click(("increase", 0usize), cx);
+        w.click("cursor-beam", cx);
+        w.click(("preset", 1usize), cx);
+        let text = &view.read(cx).editor.as_ref().unwrap().text.draft;
+        assert_eq!((text.size, text.gap, text.cursor), (17, 1, Cursor::Beam));
+        assert_eq!(super::typography(cx), &Typography::default());
+        w.press("escape", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).editor.is_none());
+        assert_eq!(view.read(cx).current().unwrap().screen.size(), before);
+
+        w.click("colors", cx);
+        w.click("edit-font", cx);
+        w.click("cursor-line", cx);
+        w.click("reset-font", cx);
+        assert_eq!(
+            view.read(cx).editor.as_ref().unwrap().text.draft,
+            Typography::default()
+        );
+        w.click("cursor-beam", cx);
+        for _ in 0..5 {
+            w.click(("increase", 1usize), cx);
+        }
+        w.click(("increase", 0usize), cx);
+        view.update(cx, |v, cx| {
+            let editor = v.editor.as_ref().unwrap();
+            let appearance = Appearance {
+                palette: editor.value(cx).unwrap(),
+                typography: editor.text.draft.clone(),
+            };
+            v.apply_colors(appearance, w, cx);
+        });
+        w.render_frame(cx);
+        let screen = &view.read(cx).current().unwrap().screen;
+        assert!(screen.size().rows < before.rows && screen.size().cols < before.cols);
+        assert!(
+            screen
+                .runs(true)
+                .iter()
+                .any(|r| r.style.cursor == Some(CursorShape::Beam))
+        );
+        assert_eq!(super::typography(cx).size, 21);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn preview_cancel_and_apply_to_open_terminals(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -78,7 +163,7 @@ fn preview_cancel_and_apply_to_open_terminals(cx: &mut TestAppContext) {
                 let editor = this.editor.as_ref().unwrap();
                 assert_eq!(editor.value(cx).unwrap(), custom);
                 assert!(editor.error.is_none());
-                this.apply_colors(custom, w, cx);
+                this.apply_colors(custom.into(), w, cx);
                 this.start(Target::Local, w, cx);
             });
             w.render_frame(cx);

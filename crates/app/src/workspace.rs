@@ -5,7 +5,9 @@ mod connect;
 mod equipment;
 mod files;
 pub(crate) mod language;
+mod paste;
 mod store;
+mod tabs;
 mod terminal;
 #[cfg(test)]
 mod tests;
@@ -56,7 +58,8 @@ struct Tab {
     id: usize,
     profile: Option<Profile>,
     session: Session,
-    screen: Screen,
+    screen: terminal::Worker,
+    terminal: terminal::FrameCache,
     state: SessionState,
     had_shell: bool,
     saving: bool,
@@ -89,6 +92,8 @@ pub struct Workspace {
     runtime: Handle,
     manager: SessionManager,
     retry: Option<usize>,
+    paste: Option<paste::Preview>,
+    find: Option<terminal::find::Bar>,
     shutting_down: bool,
     store: store::Store,
     equipment: equipment::Equipment,
@@ -98,6 +103,7 @@ pub struct Workspace {
     profiles: Profiles,
     storage_error: Option<String>,
     tabs: Vec<Tab>,
+    strip: tabs::Strip,
     active: Option<usize>,
     next_id: usize,
     focus: FocusHandle,
@@ -122,6 +128,8 @@ impl Workspace {
             manager: SessionManager::new(runtime.clone()),
             store: store::Store::new(&runtime, profiles.clone(), cx),
             retry: None,
+            paste: None,
+            find: None,
             shutting_down: false,
             equipment: equipment::Equipment::new(window, cx),
             language,
@@ -131,6 +139,7 @@ impl Workspace {
             storage_error,
             form: connect::Form::new(window, cx),
             tabs: vec![],
+            strip: tabs::Strip::new(),
             active: None,
             next_id: 0,
             focus: cx.focus_handle(),
@@ -197,9 +206,12 @@ impl Workspace {
 
     fn switch(&mut self, id: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.retry = None;
+        self.paste = None;
+        self.find = None;
         self.equipment.visible = false;
         self.language.open = false;
         self.active = id;
+        self.reveal_active_tab();
         if id.is_none() {
             self.form
                 .host
@@ -242,10 +254,11 @@ impl Workspace {
                 id,
                 profile,
                 session,
+                terminal: terminal::FrameCache::default(),
                 screen: {
                     let mut screen = Screen::default();
                     screen.set_colors(appearance::terminal(colors(cx).palette));
-                    screen
+                    terminal::Worker::new(screen)
                 },
                 state: SessionState::Connecting,
                 had_shell: false,
@@ -257,53 +270,73 @@ impl Workspace {
         }
         self.switch(Some(id), window, cx);
         cx.spawn(async move |view, cx| {
-            while let Ok(first) = events.recv().await {
-                let output = matches!(first, Event::Output(_));
+            let mut pending = None;
+            loop {
+                let event = match pending.take() {
+                    Some(event) => event,
+                    None => match events.recv().await {
+                        Ok(event) => event,
+                        Err(_) => break,
+                    },
+                };
+                let mut parse = None;
                 let exists = view.update(cx, |this, cx| {
                     let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == attempt) else {
                         return false;
                     };
-                    let mut redraw = this.active == Some(id);
+                    let redraw = this.active == Some(id)
+                        || matches!(event, Event::State(_) | Event::Verify(..));
                     let mut reload_local = false;
-                    for event in std::iter::once(first)
-                        .chain(std::iter::from_fn(|| events.try_recv().ok()).take(31))
-                    {
-                        redraw |= matches!(event, Event::State(_) | Event::Verify(..));
-                        match event {
-                            Event::Verify(key, answer) => {
-                                tab.state = SessionState::VerifyingHost;
-                                tab.trust = Some((key, answer));
-                            }
-                            Event::State(state) => {
-                                if state.ready() {
-                                    if tab.had_shell {
-                                        tab.screen.new_shell();
-                                    }
-                                    tab.had_shell = true;
-                                    if this.storage_error.is_none() {
-                                        this.store.save(tab, None);
-                                    }
-                                } else if state.closed() {
-                                    tab.trust = None;
-                                    tab.error = state.message().map(String::from);
-                                    tab.files.layout = files::Layout::Terminal;
-                                    tab.files.cancel();
-                                }
-                                tab.state = state;
-                            }
-                            Event::Output(bytes) => {
-                                let response = tab.screen.feed(&bytes);
-                                tab.send(response);
-                            }
-                            Event::Files(list) => reload_local |= tab.finish_file(list),
-                            Event::FileError(error) => {
-                                reload_local |= tab.files.was_downloading();
-                                tab.files.failed(error);
-                            }
-                            Event::Progress(n, total) => tab.files.progress = Some((n, total)),
-                            Event::FilePage(page) => tab.files.page(page),
+                    match event {
+                        Event::Verify(key, answer) => {
+                            tab.state = SessionState::VerifyingHost;
+                            tab.trust = Some((key, answer));
                         }
+                        Event::State(state) => {
+                            if !state.ready()
+                                && this.paste.as_ref().is_some_and(|p| p.session == attempt)
+                            {
+                                this.paste = None;
+                            }
+                            if state.ready() {
+                                if tab.had_shell {
+                                    tab.screen.with(Screen::new_shell);
+                                }
+                                tab.had_shell = true;
+                                if this.storage_error.is_none() {
+                                    this.store.save(tab, None);
+                                }
+                            } else if state.closed() {
+                                tab.trust = None;
+                                tab.error = state.message().map(String::from);
+                                tab.files.layout = files::Layout::Terminal;
+                                tab.files.cancel();
+                            }
+                            tab.state = state;
+                        }
+                        Event::Output(bytes) => {
+                            let screen = tab.screen.clone();
+                            let visible = redraw && tab.files.layout != files::Layout::Files;
+                            let packets = terminal::output_batch(
+                                bytes,
+                                || events.try_recv().ok(),
+                                &mut pending,
+                            );
+                            parse = Some(
+                                cx.background_executor()
+                                    .spawn(async move { screen.parse(packets, visible) }),
+                            );
+                            return true;
+                        }
+                        Event::FilePage(page) => tab.files.page(page),
+                        Event::Files(list) => reload_local |= tab.finish_file(list),
+                        Event::FileError(error) => {
+                            reload_local |= tab.files.was_downloading();
+                            tab.files.failed(error);
+                        }
+                        Event::Progress(n, total) => tab.files.progress = Some((n, total)),
                     }
+
                     if reload_local {
                         this.refresh_downloads(attempt, cx);
                     }
@@ -315,10 +348,27 @@ impl Workspace {
                 if !matches!(exists, Ok(true)) {
                     break;
                 }
-                if output {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(8))
-                        .await;
+                if let Some(task) = parse {
+                    let reply = task.await;
+                    let exists = view.update(cx, |this, cx| {
+                        let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == attempt)
+                        else {
+                            return false;
+                        };
+                        tab.send(reply);
+                        if this.active == Some(id) && tab.files.layout != files::Layout::Files {
+                            cx.notify();
+                        }
+                        true
+                    });
+                    if !matches!(exists, Ok(true)) {
+                        break;
+                    }
+                    if pending.is_none() || matches!(pending, Some(Event::Output(_))) {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(8))
+                            .await;
+                    }
                 }
             }
             let _ = view.update(cx, |this, cx| {
@@ -384,51 +434,14 @@ impl Workspace {
         if self.active == Some(id) {
             let next = self.tabs.get(i).or_else(|| self.tabs.last()).map(|t| t.id);
             self.switch(next, w, cx);
+        } else {
+            self.reveal_active_tab();
         }
         cx.notify();
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut tabs = row().id("tabs").flex_1().min_w_0().overflow_x_scroll();
-        for tab in &self.tabs {
-            let id = tab.id;
-            let active = self.active == Some(id);
-            let name = tab.label();
-            let short = if name.chars().count() > 23 {
-                format!("{}…", name.chars().take(22).collect::<String>())
-            } else {
-                name.clone()
-            };
-            tabs = tabs.child(
-                row()
-                    .gap_0()
-                    .flex_shrink_0()
-                    .rounded_md()
-                    .when(active, |r| r.bg(rgb(colors(cx).selection)))
-                    .child(
-                        Button::new(("tab", id))
-                            .ghost()
-                            .small()
-                            .label(short)
-                            .tooltip(name)
-                            .aria_selected(active)
-                            .icon(if tab.state.closed() {
-                                IconName::CircleX
-                            } else if tab.state.ready() {
-                                IconName::SquareTerminal
-                            } else {
-                                IconName::Loader
-                            })
-                            .on_click(
-                                cx.listener(move |this, _, w, cx| this.switch(Some(id), w, cx)),
-                            ),
-                    )
-                    .child(
-                        icon(("close", id), IconName::Close, tr::close_tab())
-                            .on_click(cx.listener(move |this, _, w, cx| this.close(id, w, cx))),
-                    ),
-            );
-        }
+    fn header(&mut self, w: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tabs = self.tab_strip(w, cx);
         row()
             .h(px(40.))
             .flex_shrink_0()
@@ -439,7 +452,7 @@ impl Workspace {
             .child(tabs)
             .child(self.language_button(cx))
             .child(
-                icon("colors", IconName::Palette, tr::palette())
+                icon("colors", IconName::Palette, tr::appearance())
                     .on_click(cx.listener(|this, _, w, cx| this.open_colors(w, cx))),
             )
             .child(
@@ -481,6 +494,8 @@ impl Workspace {
         if self.language.open && k.key == "escape" {
             self.language.open = false;
             cx.notify();
+        } else if k.key == "escape" && self.paste.is_some() {
+            self.finish_paste(false, w, cx);
         } else if k.modifiers.control && k.modifiers.shift && k.key == "t" {
             self.switch(None, w, cx);
         } else if k.modifiers.control
@@ -531,6 +546,15 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = if self.editor.is_some() {
             self.appearance_page(cx).into_any_element()
+        } else if let Some(paste) = &self.paste {
+            div()
+                .track_focus(&self.focus)
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(paste.render(cx))
+                .into_any_element()
         } else {
             match self.current() {
                 None if self.equipment.visible => self.equipment_page(cx).into_any_element(),
@@ -579,7 +603,7 @@ impl Render for Workspace {
                         .child("Rusterm"),
                 ),
             )
-            .when(self.editor.is_none(), |d| d.child(self.header(cx)))
+            .when(self.editor.is_none(), |d| d.child(self.header(window, cx)))
             .when(self.editor.is_none() && self.language.open, |d| {
                 d.child(self.language_options(cx))
             })
