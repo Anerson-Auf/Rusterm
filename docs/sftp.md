@@ -4,6 +4,12 @@ Use the controls above the shell to switch between the terminal, a split workspa
 
 The computer pane opens in Downloads or your home directory. Use the folder button to choose another location or drive. The server pane starts in the SSH account's working directory.
 
+## Open a folder by path
+
+Click the path in either pane to select it. Enter a full path such as `D:\Releases` on your computer or `/var/log` on the server. Press Enter to open it or Esc to cancel. The copy button copies the full path, even if the pane is narrow.
+
+The mouse Back and Forward buttons act on the pane under the pointer. To return to a folder after a jump, use Back. Up opens the parent instead.
+
 ## Copy files
 
 Drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. The queue handles one file at a time and stops on an error or cancellation. Files already copied stay at the destination.

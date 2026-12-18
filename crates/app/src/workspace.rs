@@ -504,7 +504,7 @@ impl Workspace {
         } else if k.key == "escape"
             && self
                 .current()
-                .is_some_and(|t| t.files.layout == files::Layout::Files && !t.files.creating())
+                .is_some_and(|t| t.files.layout == files::Layout::Files && !t.files.editing())
         {
             self.set_layout(files::Layout::Together, w, cx);
         } else if k.key == "escape" && self.equipment.visible {

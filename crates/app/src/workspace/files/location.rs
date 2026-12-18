@@ -1,0 +1,350 @@
+use super::*;
+use std::path::Path;
+
+pub(super) struct Location {
+    side: Side,
+    input: Entity<InputState>,
+    error: Option<&'static str>,
+}
+
+fn validate_path(side: Side, path: &str) -> Result<(), &'static str> {
+    if path.chars().any(char::is_control) {
+        return Err("В пути есть управляющие символы");
+    }
+    match side {
+        Side::Remote if !path.starts_with('/') => {
+            Err("Укажи путь от корня сервера, например /var/log")
+        }
+        Side::Local if !local_path(Path::new(path)) => Err("Укажи полный путь к папке на диске"),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(windows)]
+fn local_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    path.is_absolute()
+        && matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+}
+
+#[cfg(not(windows))]
+fn local_path(path: &Path) -> bool {
+    path.is_absolute()
+}
+
+impl Workspace {
+    fn path_button(
+        &self,
+        side: Side,
+        path: SharedString,
+        busy: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (id, label) = match side {
+            Side::Local => ("local-path", "Открыть папку на компьютере по пути"),
+            Side::Remote => ("remote-path", "Открыть папку на сервере по пути"),
+        };
+        let display = if path.is_empty() {
+            "Путь…".into()
+        } else {
+            path.clone()
+        };
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(format!("{label} {display}"))
+            .flex_1()
+            .min_w_0()
+            .px_1()
+            .py_1()
+            .child(div().truncate().text_ellipsis_start().child(display))
+            .when(!busy, |d| {
+                d.focusable()
+                    .tab_stop(true)
+                    .cursor(CursorStyle::IBeam)
+                    .hover(|s| s.underline())
+                    .focus_visible(|s| s.underline())
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        let Some(tab) = this.current_mut().filter(|t| !t.files.busy()) else {
+                            return;
+                        };
+                        let input = field(w, cx, label);
+                        input.update(cx, |f, cx| {
+                            f.set_value(path.clone(), w, cx);
+                            f.focus(w, cx);
+                            f.select_all(w, cx);
+                        });
+                        tab.files.create = false;
+                        tab.files.location = Some(Location {
+                            side,
+                            input,
+                            error: None,
+                        });
+                        cx.notify();
+                    }))
+            })
+            .test_support()
+    }
+
+    fn finish_location(&mut self, open: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.current_mut() else {
+            return;
+        };
+        let Some(mut location) = tab.files.location.take() else {
+            return;
+        };
+        if open && !tab.files.busy() {
+            let path = location.input.read(cx).value().to_string();
+            if let Err(message) = validate_path(location.side, &path) {
+                location.error = Some(message);
+                location.input.update(cx, |f, cx| f.focus(w, cx));
+                tab.files.location = Some(location);
+                cx.notify();
+                return;
+            }
+            match location.side {
+                Side::Remote => tab.request(path, FileAction::List),
+                Side::Local => {
+                    let id = tab.session.id;
+                    self.read_local(id, Some(path.into()), Navigation::Open, cx);
+                }
+            }
+        }
+        self.focus.focus(w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn location_row(&self, browser: &Browser, side: Side, cx: &Context<Self>) -> Div {
+        if let Some(editor) = browser.location.as_ref().filter(|e| e.side == side) {
+            return self.path_editor(editor, cx);
+        }
+        let busy = browser.busy();
+        let local = side == Side::Local;
+        let (path, parent, [back, forward, up, copy_path, refresh]) = if local {
+            let path = browser.local.path.as_deref();
+            (
+                path.map(|p| p.display().to_string()).unwrap_or_default(),
+                path.and_then(Path::parent).is_some(),
+                [
+                    "local-back",
+                    "local-forward",
+                    "local-up",
+                    "copy-local-path",
+                    "refresh-local",
+                ],
+            )
+        } else {
+            let path = browser
+                .list
+                .as_ref()
+                .map(|list| list.path.clone())
+                .unwrap_or_default();
+            let parent = !path.is_empty() && path != "/";
+            (
+                path,
+                parent,
+                [
+                    "remote-back",
+                    "remote-forward",
+                    "up",
+                    "copy-path",
+                    "refresh",
+                ],
+            )
+        };
+        let path = SharedString::from(path);
+        let copy = path.clone();
+        row()
+            .gap_1()
+            .children(
+                [
+                    (back, IconName::ChevronLeft, "Назад", Navigation::Back),
+                    (
+                        forward,
+                        IconName::ChevronRight,
+                        "Вперёд",
+                        Navigation::Forward,
+                    ),
+                ]
+                .map(|(id, glyph, label, direction)| {
+                    let available = if local {
+                        browser.local.history.target(direction).is_some()
+                    } else {
+                        browser.history.target(direction).is_some()
+                    };
+                    icon(id, glyph, label)
+                        .disabled(busy || !available)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.follow_history(side, direction, cx)
+                        }))
+                }),
+            )
+            .child(
+                icon(up, IconName::ArrowUp, "На уровень выше")
+                    .disabled(busy || !parent)
+                    .on_click(cx.listener(move |this, _, _, cx| this.load_folder(side, true, cx))),
+            )
+            .child(self.path_button(side, path, busy, cx))
+            .child(
+                icon(copy_path, IconName::Copy, "Скопировать путь")
+                    .disabled(copy.is_empty())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.to_string()));
+                        if let Some(t) = this.current_mut() {
+                            t.files.status = Some("Путь скопирован".into());
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                icon(refresh, IconName::RefreshCw, "Обновить")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| this.load_folder(side, false, cx))),
+            )
+    }
+
+    fn load_folder(&mut self, side: Side, up: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.current_mut().filter(|t| !t.files.busy()) else {
+            return;
+        };
+        match side {
+            Side::Local => {
+                let id = tab.session.id;
+                let mut path = tab.files.local.path.clone();
+                if up && !path.as_mut().is_some_and(|p| p.pop()) {
+                    return;
+                }
+                self.read_local(id, path, Navigation::Open, cx);
+            }
+            Side::Remote => {
+                let mut path = tab.files.path();
+                if up {
+                    let Some(end) = path.rfind('/') else { return };
+                    path.truncate(end.max(1));
+                }
+                tab.request(path, FileAction::List);
+                cx.notify();
+            }
+        }
+    }
+
+    fn path_editor(&self, editor: &Location, cx: &Context<Self>) -> Div {
+        let label = if editor.side == Side::Remote {
+            "Путь на сервере"
+        } else {
+            "Путь на компьютере"
+        };
+        column()
+            .gap_1()
+            .child(
+                row()
+                    .gap_1()
+                    .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                        let open = match e.keystroke.key.as_str() {
+                            "enter" => true,
+                            "escape" => false,
+                            _ => return,
+                        };
+                        this.finish_location(open, w, cx);
+                        cx.stop_propagation();
+                        w.prevent_default();
+                    }))
+                    .child(
+                        div().min_w_0().flex_1().child(
+                            Input::new(&editor.input)
+                                .id("location-input")
+                                .aria_label(label)
+                                .small(),
+                        ),
+                    )
+                    .child(
+                        icon("location-open", IconName::ArrowRight, "Открыть папку").on_click(
+                            cx.listener(|this, _, w, cx| this.finish_location(true, w, cx)),
+                        ),
+                    )
+                    .child(icon("location-cancel", IconName::Close, "Отмена").on_click(
+                        cx.listener(|this, _, w, cx| this.finish_location(false, w, cx)),
+                    )),
+            )
+            .when_some(editor.error, |d, error| {
+                d.child(div().text_size(px(12.)).child(error))
+            })
+    }
+
+    fn follow_history(&mut self, side: Side, direction: Navigation, cx: &mut Context<Self>) {
+        let Some(tab) = self.current_mut().filter(|tab| !tab.files.busy()) else {
+            return;
+        };
+        match side {
+            Side::Remote => {
+                tab.navigate_remote(direction);
+                cx.notify();
+            }
+            Side::Local => {
+                if let Some(target) = tab.files.local.history.target(direction).cloned() {
+                    let id = tab.session.id;
+                    self.read_local(id, Some(target), direction, cx);
+                }
+            }
+        }
+    }
+
+    pub(super) fn navigation_buttons(
+        mut pane: Stateful<Div>,
+        side: Side,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        for (button, direction) in [
+            (NavigationDirection::Back, Navigation::Back),
+            (NavigationDirection::Forward, Navigation::Forward),
+        ] {
+            pane = pane.on_mouse_down(
+                MouseButton::Navigate(button),
+                cx.listener(move |this, _, _, cx| {
+                    this.follow_history(side, direction, cx);
+                    cx.stop_propagation();
+                }),
+            );
+        }
+        pane
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Side, validate_path};
+
+    #[test]
+    fn local_and_remote_paths_must_be_absolute() {
+        for path in ["/", "/srv/agent releases", "/var/журнал"] {
+            assert!(validate_path(Side::Remote, path).is_ok());
+        }
+        for path in [
+            "",
+            "folder",
+            "sftp://node/home",
+            "/var/log\0",
+            "D:\\Build",
+            "/\n",
+        ] {
+            assert!(validate_path(Side::Remote, path).is_err());
+        }
+        assert!(validate_path(Side::Local, env!("CARGO_MANIFEST_DIR")).is_ok());
+        assert!(validate_path(Side::Local, "Downloads").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_location_bar_accepts_drive_paths_only() {
+        assert!(validate_path(Side::Local, r"C:\Release files").is_ok());
+        for path in [
+            r"D:files",
+            r"\logs",
+            r"\\server\share",
+            r"\\.\PIPE\path",
+            r"\\?\C:\temp",
+        ] {
+            assert!(validate_path(Side::Local, path).is_err());
+        }
+    }
+}
