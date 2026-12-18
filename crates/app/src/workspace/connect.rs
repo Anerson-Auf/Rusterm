@@ -1,5 +1,7 @@
 mod agent;
 mod library;
+#[cfg(windows)]
+mod vault;
 
 use super::*;
 use gpui_kit::component::input::InputEvent;
@@ -18,6 +20,12 @@ pub(super) struct Form {
     key: Entity<InputState>,
     secret: Entity<InputState>,
     agent: Option<agent::Picker>,
+    #[cfg(windows)]
+    remember: bool,
+    #[cfg(windows)]
+    vault_busy: bool,
+    #[cfg(windows)]
+    vault_notice: bool,
     error: Option<String>,
 }
 
@@ -35,8 +43,25 @@ impl Form {
                     .placeholder(tr::secret_hint())
             }),
             agent: None,
+            #[cfg(windows)]
+            remember: false,
+            #[cfg(windows)]
+            vault_busy: false,
+            #[cfg(windows)]
+            vault_notice: false,
             error: None,
         };
+        #[cfg(windows)]
+        for field in [&form.host, &form.port, &form.user, &form.key] {
+            cx.subscribe(field, |v, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    v.form.remember = false;
+                    v.form.vault_notice = false;
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         for input in [&form.host, &form.port, &form.user, &form.secret, &form.key] {
             cx.subscribe_in(input, w, |this, _, event: &InputEvent, w, cx| {
                 if matches!(event, InputEvent::PressEnter { .. })
@@ -111,7 +136,11 @@ fn labeled(cx: &App, label: &'static str, field: impl IntoElement) -> Div {
 
 impl Workspace {
     fn connect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.storage_error.is_some() {
+        #[cfg(windows)]
+        if self.form.vault_busy {
+            return;
+        }
+        if self.shutting_down || self.storage_error.is_some() {
             return;
         }
         let profile = match self.form.profile(cx) {
@@ -132,6 +161,11 @@ impl Workspace {
             field.set_masked(true, w, cx);
             field.set_value("", w, cx);
         });
+        #[cfg(windows)]
+        let remember = (std::mem::take(&mut self.form.remember)
+            && profile.key.is_none()
+            && !secret.is_empty())
+        .then(|| zeroize::Zeroizing::new(secret.clone()));
         let pin = self.profiles.fingerprint(&profile);
         self.start(
             Target::Ssh {
@@ -142,6 +176,10 @@ impl Workspace {
             w,
             cx,
         );
+        #[cfg(windows)]
+        if let Some(tab) = self.current_mut() {
+            tab.pending_password = remember;
+        }
     }
 
     pub(super) fn load_profile(
@@ -153,6 +191,11 @@ impl Workspace {
         self.switch(None, w, cx);
         self.form.library.deselect();
         self.form.error = None;
+        #[cfg(windows)]
+        {
+            self.form.remember = false;
+            self.form.vault_notice = false;
+        }
         self.form.agent = agent::Picker::restore(profile);
         for (input, value) in [
             (&self.form.host, profile.host.clone()),
@@ -287,6 +330,17 @@ impl Workspace {
                             .aria_label(tr::password_or_passphrase())
                             .mask_toggle(),
                     )),
+            })
+            .map(|form| {
+                #[cfg(windows)]
+                if self.form.agent.is_none() && self.form.key.read(cx).value().trim().is_empty() {
+                    return form
+                        .child(self.vault_controls(cx))
+                        .when(self.form.vault_notice, |form| {
+                            form.child(muted(cx).child(tr::vault_forgotten()))
+                        });
+                }
+                form
             })
             .when_some(
                 self.storage_error

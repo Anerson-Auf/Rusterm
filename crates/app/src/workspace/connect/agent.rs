@@ -157,6 +157,11 @@ impl Workspace {
     }
 
     fn scan_agent(&mut self, provider: AgentProvider, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        {
+            self.form.remember = false;
+            self.form.vault_notice = false;
+        }
         let previous = self
             .form
             .agent

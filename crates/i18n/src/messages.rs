@@ -69,6 +69,14 @@ labels! {
     server: "Server", "Сервер";
     port: "Port", "Порт";
     user: "Username", "Пользователь";
+    vault_save: "Save in Windows", "Запомнить в Windows";
+    vault_save_hint: "Save or replace the password after successful login", "Сохранить или заменить пароль после успешного входа";
+    vault_login: "Use saved password", "Войти из Windows";
+    vault_forget: "Forget saved password", "Удалить сохранённый пароль";
+    vault_forgotten: "Password removed", "Пароль удалён";
+    vault_unverified: "Connect manually and verify the host first.", "Сначала подключись вручную и проверь ключ сервера.";
+    vault_write_error: "Connected, but Windows could not save the password.", "Подключено, но Windows не удалось сохранить пароль.";
+    vault_unavailable: "Password not found or Windows Credential Manager unavailable.", "Пароль не найден или диспетчер учётных данных Windows недоступен.";
     manual_login: "Password or file", "Пароль или файл";
     agent_choose: "Select an agent key", "Выбери ключ агента";
     agent_loading: "Reading keys from the agent…", "Получаем ключи агента…";

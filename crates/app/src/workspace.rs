@@ -64,6 +64,8 @@ struct Tab {
     screen: terminal::Worker,
     terminal: terminal::FrameCache,
     state: SessionState,
+    #[cfg(windows)]
+    pending_password: Option<zeroize::Zeroizing<String>>,
     had_shell: bool,
     pinned: bool,
     saving: bool,
@@ -254,6 +256,10 @@ impl Workspace {
         if let Some(tab) = reuse {
             id = tab.id;
             tab.session = session;
+            #[cfg(windows)]
+            {
+                tab.pending_password = None;
+            }
             tab.state = SessionState::Connecting;
             tab.trust = None;
             tab.saving = false;
@@ -273,6 +279,8 @@ impl Workspace {
                     terminal::Worker::new(screen)
                 },
                 state: SessionState::Connecting,
+                #[cfg(windows)]
+                pending_password: None,
                 had_shell: false,
                 pinned: false,
                 saving: false,
@@ -316,10 +324,16 @@ impl Workspace {
                                     tab.screen.with(Screen::new_shell);
                                 }
                                 tab.had_shell = true;
+                                #[cfg(windows)]
+                                tab.store_password(&this.profiles, cx);
                                 if this.storage_error.is_none() {
                                     this.store.save(tab, None);
                                 }
                             } else if state.closed() {
+                                #[cfg(windows)]
+                                {
+                                    tab.pending_password = None;
+                                }
                                 tab.trust = None;
                                 tab.error = state.message().map(String::from);
                                 tab.files.layout = files::Layout::Terminal;
