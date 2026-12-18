@@ -1,6 +1,7 @@
 use super::*;
-use rusterm_terminal::Mouse;
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use rusterm_terminal::{Key, Size as GridSize, Style};
+use rusterm_terminal::{Mouse, SelectionUnit};
 
 #[cfg(test)]
 mod tests;
@@ -134,11 +135,40 @@ impl FrameCache {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Edit {
+    Copy,
+    Paste,
+    SelectAll,
+}
+
 impl Workspace {
+    fn edit_terminal(&mut self, action: Edit, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.current_mut() else {
+            return;
+        };
+        match action {
+            Edit::Copy => {
+                if let Some(text) = tab.screen.selected() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
+            Edit::Paste if tab.state.ready() => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.paste_text(text, w, cx);
+                }
+            }
+            Edit::Paste => return,
+            Edit::SelectAll => tab.screen.select_all(),
+        }
+        cx.notify();
+    }
+
     fn mouse(
         &mut self,
         position: Point<Pixels>,
         action: Mouse,
+        clicks: usize,
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) {
@@ -163,12 +193,19 @@ impl Workspace {
                     tab.send(bytes);
                 }
             }
-            Mouse::Press | Mouse::Drag => tab.screen.select(
-                col as usize,
-                row,
-                col.fract() >= 0.5,
-                action == Mouse::Press,
-            ),
+            Mouse::Press | Mouse::Drag => {
+                tab.screen.select(
+                    col as usize,
+                    row,
+                    col.fract() >= 0.5,
+                    action == Mouse::Press,
+                );
+                match clicks {
+                    2 => tab.screen.expand_selection(SelectionUnit::Word),
+                    3.. => tab.screen.expand_selection(SelectionUnit::Line),
+                    _ => {}
+                }
+            }
             Mouse::Release => return,
         }
         cx.notify();
@@ -185,13 +222,9 @@ impl Workspace {
         }
         let chord = m.control && m.shift;
         if chord && key.key == "c" {
-            if let Some(text) = tab.screen.selected() {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-            }
+            self.edit_terminal(Edit::Copy, w, cx);
         } else if (chord && key.key == "v") || (m.shift && key.key == "insert") {
-            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                self.paste_text(text, w, cx);
-            }
+            self.edit_terminal(Edit::Paste, w, cx);
         } else if m.shift && matches!(key.key.as_str(), "pageup" | "pagedown") {
             let delta = if key.key == "pageup" { 1 } else { -1 };
             let _ = tab.screen.scroll(delta * i32::from(tab.screen.size().rows));
@@ -244,7 +277,12 @@ impl Workspace {
             },
         )
         .size_full();
+        let owner = cx.weak_entity();
+        let session = tab.session.id;
+        let can_copy = tab.screen.has_selection();
+        let can_paste = tab.state.ready();
         let terminal = div()
+            .id(("terminal", id))
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -260,29 +298,48 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
                     this.focus.focus(w, cx);
-                    this.mouse(e.position, Mouse::Press, e.modifiers, cx);
+                    this.mouse(e.position, Mouse::Press, e.click_count, e.modifiers, cx);
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseUpEvent, _, cx| {
-                    this.mouse(e.position, Mouse::Release, e.modifiers, cx);
+                    this.mouse(e.position, Mouse::Release, 0, e.modifiers, cx);
                 }),
             )
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
                 if e.pressed_button == Some(MouseButton::Left) {
-                    this.mouse(e.position, Mouse::Drag, e.modifiers, cx);
+                    this.mouse(e.position, Mouse::Drag, 0, e.modifiers, cx);
                 }
             }))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 let delta = f32::from(e.delta.pixel_delta(px(LINE)).y) / LINE;
                 if delta != 0. {
                     let lines = (delta.abs().ceil() * delta.signum()) as i32;
-                    this.mouse(e.position, Mouse::Wheel(lines), e.modifiers, cx);
+                    this.mouse(e.position, Mouse::Wheel(lines), 0, e.modifiers, cx);
                 }
                 cx.stop_propagation();
             }))
-            .child(surface);
+            .child(surface)
+            .context_menu(move |menu, _, _| {
+                let item = |label, action, enabled: bool| {
+                    let owner = owner.clone();
+                    PopupMenuItem::new(label)
+                        .disabled(!enabled)
+                        .on_click(move |_, w, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                if this.current().is_some_and(|tab| tab.session.id == session) {
+                                    this.edit_terminal(action, w, cx);
+                                }
+                            });
+                        })
+                };
+                menu.item(item(tr::copy_action(), Edit::Copy, can_copy))
+                    .item(item(tr::paste_action(), Edit::Paste, can_paste))
+                    .separator()
+                    .item(item(tr::select_all(), Edit::SelectAll, true))
+            })
+            .occlude(true);
         let mut top = row()
             .flex_shrink_0()
             .h(px(38.))

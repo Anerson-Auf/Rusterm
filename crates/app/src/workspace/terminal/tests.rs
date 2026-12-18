@@ -84,6 +84,102 @@ fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn terminal_clicks_and_menu_share_the_keyboard_clipboard_rules(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        ClipboardItem, InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point,
+    };
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = rusterm_session::SessionState::Ready;
+            tab.screen.feed("  привет мир\r\nsecond".as_bytes());
+        });
+        w.render_frame(cx);
+    })
+    .unwrap();
+    let click = |cx: &mut TestAppContext, button, click_count, shift| {
+        cx.update_window(handle, |_, w, cx| {
+            let position = view.read(cx).origin + point(px(28.), px(5.));
+            let modifiers = Modifiers {
+                shift,
+                ..Default::default()
+            };
+            w.dispatch_event(
+                MouseDownEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.render_frame(cx);
+            w.dispatch_event(
+                MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let press = |cx: &mut TestAppContext, keys: &str| {
+        for key in keys.split_whitespace() {
+            cx.update_window(handle, |_, w, cx| {
+                w.render_frame(cx);
+                w.press(key, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+    };
+    let selection = |cx: &mut TestAppContext| {
+        cx.update(|cx| view.read(cx).current().unwrap().screen.selected())
+    };
+    let clipboard = |cx: &mut TestAppContext| {
+        cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+    click(cx, MouseButton::Left, 2, false);
+    assert_eq!(selection(cx).as_deref(), Some("привет"));
+    click(cx, MouseButton::Right, 1, false);
+    press(cx, "down enter");
+    assert_eq!(clipboard(cx).as_deref(), Some("привет"));
+    click(cx, MouseButton::Left, 3, false);
+    press(cx, "ctrl-shift-c");
+    assert_eq!(clipboard(cx).as_deref(), Some("  привет мир\n"));
+    press(cx, "shift-f10 up enter");
+    assert!(selection(cx).unwrap().contains("second"));
+    click(cx, MouseButton::Right, 1, false);
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("one\ntwo".into())));
+    press(cx, "down down enter");
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("paste-confirm").visible());
+    })
+    .unwrap();
+    press(cx, "escape");
+    view.update(cx, |v, _| {
+        let tab = v.current_mut().unwrap();
+        tab.screen.bottom();
+        tab.screen.feed(b"\x1b[?1002h");
+    });
+    click(cx, MouseButton::Left, 2, false);
+    assert_eq!(selection(cx), None);
+    click(cx, MouseButton::Left, 2, true);
+    assert_eq!(selection(cx).as_deref(), Some("привет"));
+}
+
+#[gpui_kit::test]
 fn paste_preview_requires_the_original_active_session(cx: &mut TestAppContext) {
     use gpui_kit::ClipboardItem;
     let (_runtime, view, handle) = workspace(cx);
