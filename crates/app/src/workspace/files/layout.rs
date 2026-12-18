@@ -52,35 +52,44 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let small = w.viewport_size().width < px(760.);
-        row().gap_1().children(
-            [
-                (
-                    "terminal-only",
-                    Layout::Terminal,
-                    tr::terminal(),
-                    IconName::SquareTerminal,
-                ),
-                (
-                    "together",
-                    Layout::Together,
-                    tr::together(),
-                    IconName::PanelRight,
-                ),
-                ("files", Layout::Files, tr::files(), IconName::FolderOpen),
-            ]
-            .map(|(key, mode, label, glyph)| {
-                let active = tab.files.layout == mode;
-                Button::new(key)
-                    .small()
-                    .icon(glyph)
-                    .accessibility_label(label)
-                    .tooltip(label)
-                    .when(!small, |b| b.label(label))
-                    .when(active, |b| b.primary())
-                    .when(!active, |b| b.ghost())
-                    .on_click(cx.listener(move |this, _, w, cx| this.set_layout(mode, w, cx)))
-            }),
-        )
+        row()
+            .gap_0()
+            .p_0p5()
+            .rounded_md()
+            .bg(rgb(colors(cx).palette.background))
+            .children(
+                [
+                    (
+                        "terminal-only",
+                        Layout::Terminal,
+                        tr::terminal(),
+                        IconName::SquareTerminal,
+                    ),
+                    (
+                        "together",
+                        Layout::Together,
+                        tr::together(),
+                        IconName::PanelRight,
+                    ),
+                    ("files", Layout::Files, tr::files(), IconName::FolderOpen),
+                ]
+                .map(|(key, mode, label, glyph)| {
+                    let active = tab.files.layout == mode;
+                    Button::new(key)
+                        .small()
+                        .icon(glyph)
+                        .accessibility_label(label)
+                        .tooltip(label)
+                        .when(!small, |b| b.label(label))
+                        .aria_selected(active)
+                        .ghost()
+                        .when(active, |b| {
+                            b.bg(rgb(colors(cx).selection))
+                                .text_color(rgb(colors(cx).palette.accent))
+                        })
+                        .on_click(cx.listener(move |this, _, w, cx| this.set_layout(mode, w, cx)))
+                }),
+            )
     }
 
     pub(in crate::workspace) fn workspace_files(
@@ -89,13 +98,13 @@ impl Workspace {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let width = f32::from(w.viewport_size().width);
+        let width = f32::from(w.viewport_size().width) - navigation::RAIL;
         let full = tab.files.layout == Layout::Files;
         let paired = full || width >= 832.;
         let space = if full {
             width
         } else if paired {
-            (width * tab.files.split).clamp(526., width - 298.)
+            (width * self.file_layout.split()).clamp(526., width - 298.)
         } else {
             258.
         };
@@ -112,37 +121,30 @@ impl Workspace {
             panes = panes.child(self.change_panel(files, draft, cx));
         } else {
             if paired {
-                panes = panes.child(self.local_panel(tab, width, cx));
+                panes = panes
+                    .child(self.local_panel(tab, width, cx))
+                    .child(div().w(px(1.)).bg(rgb(colors(cx).border)));
             }
             panes = panes.child(self.file_panel(tab, width, cx));
         }
         group = group.child(panes);
-        if files.pending.is_some() {
-            let name = files.queue.current.as_deref().unwrap_or(if files.transfer {
-                tr::transfer()
-            } else if !files.reading {
+        if files.has_transfers() {
+            group =
+                group.child(self.activity(tab, !paired, w.viewport_size().height < px(570.), cx));
+        }
+        if files.pending.is_some() && !files.transfer {
+            let status = if !files.reading {
                 tr::changing_item()
             } else if files.preview.as_ref().is_some_and(|p| p.cached) {
                 tr::cached_folder()
             } else {
                 tr::reading_folder()
-            });
-            let left = files.remaining();
-            let label = if left > 0 {
-                tr::queued(name, left)
-            } else {
-                name.to_string()
             };
             group = group.child(
                 row()
-                    .border_t_1()
-                    .border_color(rgb(colors(cx).border))
                     .px_2()
                     .py_1()
-                    .child(muted(cx).min_w_0().flex_1().truncate().child(label))
-                    .when_some(files.progress, |d, (n, total)| {
-                        d.child(muted(cx).child(format!("{} / {}", pretty(n), pretty(total))))
-                    })
+                    .child(muted(cx).min_w_0().flex_1().truncate().child(status))
                     .when(files.reading, |d| {
                         d.child(
                             icon("stop-reading-folder", IconName::Close, tr::stop_folder())
@@ -152,25 +154,8 @@ impl Workspace {
                                     }
                                 })),
                         )
-                    })
-                    .when(files.transfer, |d| {
-                        d.child(icon("stop", IconName::Close, tr::stop_queue()).on_click(
-                            cx.listener(|this, _, _, _| {
-                                if let Some(t) = this.current() {
-                                    t.files.cancel();
-                                }
-                            }),
-                        ))
                     }),
             );
-            if let Some((n, total)) = files.progress {
-                group = group.child(
-                    div()
-                        .h(px(3.))
-                        .w(relative((n as f32 / total.max(1) as f32).min(1.)))
-                        .bg(rgb(colors(cx).palette.accent)),
-                );
-            }
         }
         group = group.when_some(files.status.as_ref().map(Notice::text), |d, status| {
             d.child(
@@ -212,14 +197,17 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let width = f32::from(w.viewport_size().width);
+        let width = f32::from(w.viewport_size().width) - navigation::RAIL;
         if width >= 832.
-            && let Some(tab) = self
-                .current_mut()
-                .filter(|t| t.files.layout == Layout::Together)
+            && self
+                .current()
+                .is_some_and(|t| t.files.layout == Layout::Together)
         {
-            tab.files.split =
-                ((width - f32::from(e.event.position.x)).clamp(526., width - 298.)) / width;
+            self.file_layout.set_split(
+                ((width + navigation::RAIL - f32::from(e.event.position.x))
+                    .clamp(526., width - 298.))
+                    / width,
+            );
             cx.notify();
         }
     }
