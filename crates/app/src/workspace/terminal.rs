@@ -1,6 +1,6 @@
 use super::*;
 use rusterm_terminal::Mouse;
-use rusterm_terminal::{BACKGROUND, Key, Size as GridSize};
+use rusterm_terminal::{Key, Size as GridSize};
 
 const CELL: f32 = 9.;
 const LINE: f32 = 19.;
@@ -13,11 +13,12 @@ fn rect(window: &mut Window, origin: Point<Pixels>, width: f32, height: f32, col
 }
 
 fn paint(screen: &Screen, origin: Point<Pixels>, focused: bool, window: &mut Window, cx: &mut App) {
+    let background = screen.colors().background;
     for run in screen.runs(focused) {
         let start = origin + point(px(run.col as f32 * CELL), px(run.row as f32 * LINE));
         let style = run.style;
         let width = run.width as f32 * CELL;
-        if style.bg != BACKGROUND {
+        if style.bg != background {
             rect(window, start, width, LINE, style.bg);
         }
         if style.underline {
@@ -181,7 +182,7 @@ impl Workspace {
             .min_h_0()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(BACKGROUND))
+            .bg(rgb(tab.screen.colors().background))
             .p_2()
             .track_focus(&self.focus)
             .key_context("Terminal")
@@ -219,11 +220,15 @@ impl Workspace {
             .h(px(38.))
             .px_3()
             .border_b_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(colors(cx).border))
             .child(
                 div()
                     .text_size(px(12.))
-                    .text_color(rgb(if tab.state.ready() { ACCENT } else { MUTED }))
+                    .text_color(rgb(if tab.state.ready() {
+                        colors(cx).palette.accent
+                    } else {
+                        colors(cx).muted
+                    }))
                     .child(if tab.state.closed() {
                         tab.state.label()
                     } else if tab.profile.is_some() {
@@ -233,7 +238,7 @@ impl Workspace {
                     }),
             )
             .child(div().flex_1().min_w_0().truncate().child(tab.label()))
-            .child(muted().child(format!(
+            .child(muted(cx).child(format!(
                 "{} × {}",
                 tab.screen.size().cols,
                 tab.screen.size().rows
@@ -295,12 +300,12 @@ impl Workspace {
                     row()
                         .px_3()
                         .py_2()
-                        .bg(rgb(0x39212c))
+                        .bg(rgb(colors(cx).error_bg))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_color(rgb(ERROR))
+                                .text_color(rgb(colors(cx).error))
                                 .text_size(px(13.))
                                 .child(e),
                         )

@@ -16,15 +16,15 @@ pub(super) struct DragFile {
 }
 
 impl Render for DragFile {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         row()
             .px_3()
             .py_2()
-            .bg(rgb(PANEL))
+            .bg(rgb(colors(cx).palette.panel))
             .border_1()
-            .border_color(rgb(ACCENT))
+            .border_color(rgb(colors(cx).palette.accent))
             .rounded_md()
-            .text_color(rgb(INK))
+            .text_color(rgb(colors(cx).palette.text))
             .max_w(px(280.))
             .child(Icon::new(IconName::File).small())
             .child(div().truncate().child(self.name.clone()))
@@ -152,9 +152,11 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         element
-            .drag_over::<DragFile>(move |style, drag, _, _| {
+            .drag_over::<DragFile>(move |style, drag, _, cx| {
                 if drag.side != side {
-                    style.bg(rgb(0x40382c)).border_color(rgb(ACCENT))
+                    style
+                        .bg(rgb(colors(cx).selection))
+                        .border_color(rgb(colors(cx).palette.accent))
                 } else {
                     style
                 }
@@ -215,24 +217,28 @@ impl Workspace {
                     IconName::File
                 })
                 .small()
-                .text_color(rgb(if entry.directory { ACCENT } else { MUTED })),
+                .text_color(rgb(if entry.directory {
+                    colors(cx).palette.accent
+                } else {
+                    colors(cx).muted
+                })),
             )
             .child(div().min_w_0().flex_1().truncate().child(name.clone()))
-            .when(selected, |d| d.bg(rgb(0x314251)))
+            .when(selected, |d| d.bg(rgb(colors(cx).selection)))
             .when(!busy, |d| {
                 d.role(Role::Button)
                     .aria_label(name.clone())
                     .focusable()
                     .tab_stop(true)
                     .cursor_pointer()
-                    .focus_visible(|d| d.bg(rgb(0x353535)))
-                    .hover(|d| d.bg(rgb(0x292929)))
+                    .focus_visible(|d| d.bg(rgb(colors(cx).selection)))
+                    .hover(|d| d.bg(rgb(colors(cx).hover)))
             });
         if entry.directory {
             item = item.child(
                 Icon::new(IconName::ChevronRight)
                     .small()
-                    .text_color(rgb(MUTED)),
+                    .text_color(rgb(colors(cx).muted)),
             );
             if busy {
                 return item;
@@ -257,7 +263,7 @@ impl Workspace {
         }
         let download = name.clone();
         item.aria_selected(selected)
-            .child(muted().child(pretty(entry.size)))
+            .child(muted(cx).child(pretty(entry.size)))
             .when(!local, |d| {
                 d.child(
                     icon(("download", i), IconName::ArrowDown, "Скачать в папку")
@@ -302,7 +308,7 @@ impl Workspace {
             .h(px(38.))
             .flex_shrink_0()
             .border_b_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(colors(cx).border))
             .child(div().flex_1().text_size(px(13.)).child("SFTP"))
             .children(
                 [

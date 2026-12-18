@@ -158,7 +158,7 @@ impl Workspace {
             .id("local-pane")
             .flex_1()
             .h_full()
-            .bg(rgb(PANEL))
+            .bg(rgb(colors(cx).palette.panel))
             .p_2()
             .gap_2()
             .text_size(px(13.))
@@ -228,12 +228,12 @@ impl Workspace {
                     ),
             );
         if local.loading {
-            pane = pane.child(muted().child("Чтение папки…"));
+            pane = pane.child(muted(cx).child("Чтение папки…"));
         } else if local.entries.is_empty() && local.message.is_none() {
-            pane = pane.child(muted().child("Папка пуста"));
+            pane = pane.child(muted(cx).child("Папка пуста"));
         }
         if let Some(message) = &local.message {
-            pane = pane.child(muted().child(message.clone()));
+            pane = pane.child(muted(cx).child(message.clone()));
         }
         let view = cx.entity();
         let list_id = SharedString::from(format!("local-{}-{:?}", id.0, local.path));

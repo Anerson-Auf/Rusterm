@@ -28,10 +28,10 @@ impl Equipment {
             commands: cx.new(|cx| {
                 TextareaState::new(w, cx)
                     .auto_grow(2, 4)
-                    .placeholder("Команды SSH exec · по одной на строку")
+                    .placeholder("Команды SSH exec, по одной на строку")
             }),
             rows: Vec::new(),
-            message: "XLSX, XLS, TXT, CSV, TSV · два столбца — IP и название".into(),
+            message: "XLSX, XLS, TXT, CSV, TSV. В первом столбце IP, во втором название.".into(),
             importing: false,
             confirming: false,
             stop: None,
@@ -155,7 +155,7 @@ impl Workspace {
             return;
         }
         let detail = format!(
-            "Устройств — {} из {}. Логин — {}. Команд на устройство — {}.\nКаждая строка запускается отдельно. Недоступные адреса повторяются по кругу до остановки. Отменить выполненные команды нельзя.",
+            "Выбрано устройств {} из {}. Вход под именем {}. Команд на устройство {}.\nКаждая строка запускается отдельно. Недоступные адреса повторяются по кругу до остановки. Отменить выполненные команды нельзя.",
             jobs.len(),
             e.rows.len(),
             user,
@@ -183,7 +183,7 @@ impl Workspace {
                 let stop = CancellationToken::new();
                 e.stop = Some(stop.clone());
                 e.message =
-                    "По одному устройству · пауза 2 с · повтор недоступных через 30 с".into();
+                    "По одному устройству, пауза 2 с. Повтор недоступных через 30 с.".into();
                 let (updates, mut recv) = tokio::sync::mpsc::channel(16);
                 let task = this
                     .runtime
@@ -227,10 +227,12 @@ impl Workspace {
                         let (device, state) = e.rows.get(i)?;
                         let profile = device.profile(user.trim());
                         let color = match state {
-                            Status::Checked => 0x98cba4,
-                            Status::ChangedKey | Status::Uncertain(_) | Status::AuthFailed => ERROR,
-                            Status::Offline | Status::Untrusted => ACCENT,
-                            _ => MUTED,
+                            Status::Checked => colors(cx).success,
+                            Status::ChangedKey | Status::Uncertain(_) | Status::AuthFailed => {
+                                colors(cx).error
+                            }
+                            Status::Offline | Status::Untrusted => colors(cx).palette.accent,
+                            _ => colors(cx).muted,
                         };
                         Some(
                             row()
@@ -239,7 +241,7 @@ impl Workspace {
                                 .h(px(32.))
                                 .px_2()
                                 .rounded_md()
-                                .when(i % 2 == 0, |r| r.bg(rgb(PANEL)))
+                                .when(i % 2 == 0, |r| r.bg(rgb(colors(cx).palette.panel)))
                                 .child(
                                     div()
                                         .flex_1()
@@ -254,7 +256,7 @@ impl Workspace {
                                         .truncate()
                                         .child(device.name.clone()),
                                 )
-                                .child(muted().text_color(rgb(color)).child(state.label()))
+                                .child(muted(cx).text_color(rgb(color)).child(state.label()))
                                 .child(
                                     Button::new(("device-ssh", i))
                                         .ghost()
@@ -294,7 +296,7 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, _, cx| this.import_devices(cx))),
                     )
                     .child(
-                        muted()
+                        muted(cx)
                             .flex_1()
                             .truncate()
                             .child(format!("Проверено {done} из {}", e.rows.len())),
@@ -352,7 +354,7 @@ impl Workspace {
                     .aria_label("Команды SSH")
                     .disabled(e.busy()),
             )
-            .child(muted().max_w_full().child(e.message.clone()))
+            .child(muted(cx).max_w_full().child(e.message.clone()))
             .when(!e.rows.is_empty(), |r| r.child(list))
     }
 }

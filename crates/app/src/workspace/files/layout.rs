@@ -98,7 +98,7 @@ impl Workspace {
             .h_full()
             .min_w_0()
             .flex_1()
-            .bg(rgb(PANEL))
+            .bg(rgb(colors(cx).palette.panel))
             .when(paired, |d| d.child(self.transfer_buttons(files, cx)));
         let mut panes = row().flex_1().items_stretch().min_h_0().gap_0();
         if paired {
@@ -121,12 +121,12 @@ impl Workspace {
             group = group.child(
                 row()
                     .border_t_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(colors(cx).border))
                     .px_2()
                     .py_1()
-                    .child(muted().min_w_0().flex_1().truncate().child(label))
+                    .child(muted(cx).min_w_0().flex_1().truncate().child(label))
                     .when_some(files.progress, |d, (n, total)| {
-                        d.child(muted().child(format!("{} / {}", pretty(n), pretty(total))))
+                        d.child(muted(cx).child(format!("{} / {}", pretty(n), pretty(total))))
                     })
                     .when(files.transfer, |d| {
                         d.child(
@@ -145,13 +145,13 @@ impl Workspace {
                     div()
                         .h(px(3.))
                         .w(relative((n as f32 / total.max(1) as f32).min(1.)))
-                        .bg(rgb(ACCENT)),
+                        .bg(rgb(colors(cx).palette.accent)),
                 );
             }
         }
         group = group.when_some(files.status.clone(), |d, status| {
             d.child(
-                muted()
+                muted(cx)
                     .px_2()
                     .py_1()
                     .max_h(px(66.))
@@ -173,9 +173,9 @@ impl Workspace {
                         .h_full()
                         .w(px(6.))
                         .flex_shrink_0()
-                        .bg(rgb(BORDER))
+                        .bg(rgb(colors(cx).border))
                         .cursor(CursorStyle::ResizeLeftRight)
-                        .hover(|s| s.bg(rgb(ACCENT)))
+                        .hover(|s| s.bg(rgb(colors(cx).palette.accent)))
                         .on_drag(Divider, |d, _, _, cx| cx.new(|_| d.clone()))
                         .test_support(),
                 )

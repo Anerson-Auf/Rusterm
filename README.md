@@ -12,14 +12,15 @@ Under Assets, run the file ending in `-windows-x64-setup.exe`. It installs Ruste
 
 - Connect with a password or a private key. Verify the server fingerprint on first use.
 - Switch between SSH sessions and local PowerShell tabs. Reconnect in the same tab and keep the previous output.
-- Browse remote directories, create folders, upload and download files, and cancel a transfer in progress.
+- [Browse local and remote folders](docs/sftp.md) side by side. Drag files between panes and step back through each pane's history.
+- [Choose a color preset](docs/appearance.md) or set your own colors for the workspace and terminal.
 - [Check a list of devices](docs/equipment.md) from Excel or a text file. Rusterm runs commands on one device at a time and retries unreachable hosts.
 
 ## First connection
 
 Choose SSH, enter the host, port and username, then supply a password or select a private key. Confirm the fingerprint with the server administrator before trusting a new host. If a known host presents a different key, check why it changed before reconnecting.
 
-Open SFTP in the connected tab to browse the server. Use the download arrow next to a file to choose a local destination.
+Choose Вместе to keep the terminal beside the files. Choose Файлы to give both directories the full window. Use the download arrow next to a file to choose a local destination.
 
 Rusterm stores recent connections, key paths and trusted host fingerprints in `%LOCALAPPDATA%\Rusterm\profiles.json`. Rusterm does not write passwords or key passphrases to this file.
 

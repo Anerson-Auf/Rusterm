@@ -82,10 +82,10 @@ impl Workspace {
             .h(px(34.))
             .px_3()
             .border_t_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(PANEL))
+            .border_color(rgb(colors(cx).border))
+            .bg(rgb(colors(cx).palette.panel))
             .text_size(px(12.))
-            .text_color(rgb(MUTED))
+            .text_color(rgb(colors(cx).muted))
             .child(format!("Rusterm  v{}", env!("CARGO_PKG_VERSION")));
         match &self.update {
             Update::Idle => {
@@ -141,7 +141,7 @@ impl Workspace {
                         total,
                         bytes_per_second,
                     } => format!(
-                        "{} / {} МиБ   ·   {} КиБ/с",
+                        "{} / {} МиБ, {} КиБ/с",
                         bytes / 1048576,
                         total.map_or_else(|| "…".into(), |n| (n / 1048576).to_string()),
                         bytes_per_second / 1024
