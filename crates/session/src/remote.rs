@@ -69,7 +69,7 @@ async fn connect(
 pub(super) async fn run(
     login: Login,
     mut rx: InputReader,
-    jobs: Receiver<Job>,
+    jobs: (Receiver<Job>, Receiver<FolderQuery>),
     tx: Sender<Event>,
     stop: CancellationToken,
 ) -> Result<DisconnectReason> {
@@ -141,16 +141,36 @@ pub(super) async fn run(
 
 async fn file_worker(
     session: &SshSession,
-    jobs: Receiver<Job>,
+    (jobs, queries): (Receiver<Job>, Receiver<FolderQuery>),
     tx: &Sender<Event>,
     stop: &CancellationToken,
 ) {
-    let mut files = None;
+    let mut files: Option<Files> = None;
     loop {
         let job = tokio::select! {
             biased;
             _ = stop.cancelled()=>return,
             result=jobs.recv()=>match result {Ok(job)=>job,Err(_)=>return},
+            query=queries.recv()=>{
+                let Ok(FolderQuery{path,mut reply})=query else{return};
+                if reply.is_closed(){continue;}
+                let lookup=async{
+                    if files.is_none(){files=Some(Files::connect(session).await?);}
+                    files.as_ref().unwrap().list(&path).await
+                };
+                tokio::select! {
+                    biased;
+                    _=stop.cancelled()=>return,
+                    _=reply.closed()=>{},
+                    result=tokio::time::timeout(Duration::from_secs(5),lookup)=>{
+                        if let Ok(Ok(list))=result{
+                            let names=list.entries.into_iter().filter(|e|e.directory).map(|e|e.name).collect();
+                            let _=reply.send(names);
+                        }
+                    }
+                }
+                continue;
+            }
         };
         let started = Instant::now();
         let result = {

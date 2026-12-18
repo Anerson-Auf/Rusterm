@@ -6,6 +6,10 @@ use gpui_kit::component::input::InputEvent;
 use rusterm_session::LoginKey;
 use std::path::PathBuf;
 
+fn wide_form(w: &Window) -> bool {
+    w.viewport_size().width >= px(820. + navigation::RAIL)
+}
+
 pub(super) struct Form {
     library: library::Library,
     pub host: Entity<InputState>,
@@ -196,7 +200,7 @@ impl Workspace {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let wide = w.viewport_size().width >= px(820.);
+        let wide = wide_form(w);
         let form = column()
             .w(px(440.))
             .max_w_full()
