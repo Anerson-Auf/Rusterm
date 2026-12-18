@@ -1,0 +1,67 @@
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum SshError {
+    #[error("connection timed out")]
+    ConnectionTimeout,
+
+    #[error("connection failed: {0}")]
+    ConnectionFailed(#[source] russh::Error),
+
+    #[error("authentication timed out")]
+    AuthenticationTimeout,
+
+    #[error("authentication rejected")]
+    AuthenticationRejected,
+
+    #[error("authentication failed: {0}")]
+    AuthenticationFailed(#[source] russh::Error),
+
+    #[error("failed to load private key: {0}")]
+    PrivateKeyLoadFailed(#[source] russh::keys::Error),
+
+    #[error("channel opening timed out")]
+    ChannelOpenTimeout,
+
+    #[error("failed to open channel: {0}")]
+    ChannelOpenFailed(#[source] russh::Error),
+
+    #[error("command execution failed: {0}")]
+    CommandExecutionFailed(#[source] russh::Error),
+
+    #[error("server rejected command execution request")]
+    CommandRejected,
+
+    #[error("failed to disconnect: {0}")]
+    DisconnectFailed(#[source] russh::Error),
+
+    #[error("channel closed unexpectedly")]
+    ChannelClosedUnexpectedly,
+
+    #[error("session disconnected")]
+    Disconnected,
+
+    #[error("channel close timeout")]
+    CancelledTimeout,
+
+    #[error("channel close error: {0}")]
+    ChannelCloseFailed(russh::Error),
+
+    #[error("channel closed")]
+    Cancelled,
+
+    #[error("output limit")]
+    OutputLimitExceeded,
+
+    #[error("command execution request timed out")]
+    CommandExecutionTimeout,
+
+    #[error("channel close timed out")]
+    ChannelCloseTimeout,
+
+    #[error("disconnect request timeout")]
+    DisconnectTimeout,
+
+    #[error("session state channel closed")]
+    StateChannelClosed,
+}

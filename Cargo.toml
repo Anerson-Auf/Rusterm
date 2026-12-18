@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/ssh-engine",
+    "crates/sftp-engine",
+    "crates/app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+rusterm-ssh-engine = { path = "crates/ssh-engine" }
+rusterm-sftp-engine = { path = "crates/sftp-engine" }
+
+tokio = { version = "1", features = ["full"] }
+thiserror = "2"
+tracing = "0.1"

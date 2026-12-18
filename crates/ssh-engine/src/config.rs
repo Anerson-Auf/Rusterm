@@ -1,0 +1,17 @@
+use crate::auth::AuthMethod;
+use tokio::time::Duration;
+
+pub struct KeepAliveConfig {
+    pub interval: Duration,
+    pub max_attempts: usize,
+}
+
+pub struct Config {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub connect_timeout: Duration,
+    pub auth_timeout: Duration,
+    pub auth: AuthMethod,
+    pub keep_alive_cfg: KeepAliveConfig,
+}
