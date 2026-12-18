@@ -3,7 +3,9 @@ pub(crate) mod appearance;
 use appearance::colors;
 mod connect;
 mod equipment;
+mod file_layout;
 mod files;
+pub(crate) use file_layout::FileLayout;
 pub(crate) mod language;
 mod navigation;
 mod paste;
@@ -91,6 +93,7 @@ impl Tab {
 }
 
 pub struct Workspace {
+    pub(crate) file_layout: FileLayout,
     runtime: Handle,
     manager: SessionManager,
     retry: Option<usize>,
@@ -127,6 +130,7 @@ impl Workspace {
             Err(error) => (Profiles::default(), Some(error.to_string())),
         };
         let this = Self {
+            file_layout: FileLayout::default(),
             manager: SessionManager::new(runtime.clone()),
             store: store::Store::new(&runtime, profiles.writer.take(), cx),
             retry: None,

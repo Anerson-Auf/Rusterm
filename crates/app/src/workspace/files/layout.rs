@@ -104,7 +104,7 @@ impl Workspace {
         let space = if full {
             width
         } else if paired {
-            (width * tab.files.split).clamp(526., width - 298.)
+            (width * self.file_layout.split()).clamp(526., width - 298.)
         } else {
             258.
         };
@@ -172,13 +172,15 @@ impl Workspace {
     ) {
         let width = f32::from(w.viewport_size().width) - navigation::RAIL;
         if width >= 832.
-            && let Some(tab) = self
-                .current_mut()
-                .filter(|t| t.files.layout == Layout::Together)
+            && self
+                .current()
+                .is_some_and(|t| t.files.layout == Layout::Together)
         {
-            tab.files.split = ((width + navigation::RAIL - f32::from(e.event.position.x))
-                .clamp(526., width - 298.))
-                / width;
+            self.file_layout.set_split(
+                ((width + navigation::RAIL - f32::from(e.event.position.x))
+                    .clamp(526., width - 298.))
+                    / width,
+            );
             cx.notify();
         }
     }

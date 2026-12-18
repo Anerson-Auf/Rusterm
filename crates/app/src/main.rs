@@ -78,6 +78,13 @@ fn main() -> anyhow::Result<()> {
     };
     let _logs = diagnostics();
     let started = std::time::Instant::now();
+    let layout_path = dirs::config_local_dir().map(|d| d.join("Rusterm").join("file-layout.json"));
+    let layout = layout_path
+        .as_deref()
+        .map(workspace::FileLayout::load)
+        .unwrap_or_default();
+    let original = (layout.split(), layout.collapsed());
+    let file_layout = layout.clone();
     let profiles = rusterm_session::Profiles::load();
     let palette = rusterm_session::appearance::Palette::load()
         .unwrap_or_else(|_| workspace::appearance::default_palette());
@@ -113,11 +120,21 @@ fn main() -> anyhow::Result<()> {
             #[cfg(windows)]
             hide_window_border(window);
             window.on_next_frame(move |_,_|tracing::info!(target:"rusterm",elapsed_ms=started.elapsed().as_millis() as u64,"first_frame"));
-            cx.new(|cx| workspace::Workspace::with_profiles(handle, profiles, language, window, cx))
+            cx.new(|cx| {
+                let mut workspace = workspace::Workspace::with_profiles(handle, profiles, language, window, cx);
+                workspace.file_layout = file_layout;
+                workspace
+            })
         })
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+    if let Some(path) = layout_path
+        && original != (layout.split(), layout.collapsed())
+        && layout.save(&path).is_err()
+    {
+        tracing::warn!(target: "rusterm", "file_layout_save_failed");
+    }
     runtime.shutdown_timeout(std::time::Duration::from_secs(3));
     Ok(())
 }

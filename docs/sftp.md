@@ -1,6 +1,6 @@
 # SSH and SFTP in the same tab
 
-Use the controls above the shell to switch between the terminal, a split workspace and a full file browser. Switching views keeps the session and both folders open. Drag the divider to adjust the split. In a narrow window the split shows the remote directory next to the terminal. Use the full file browser to see both directories.
+Use the controls above the shell to switch between the terminal, a split workspace and a full file browser. Switching views keeps the session and both folders open. Drag the divider to adjust the split. The split ratio and collapsed state of the transfer panel apply across tabs and are saved when you exit. In a narrow window the split shows the remote directory next to the terminal. Use the full file browser to see both directories.
 
 The computer pane opens in Downloads or your home directory. Use the folder button to choose another location or drive. The server pane starts in the SSH account's working directory.
 

@@ -261,7 +261,7 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             w.render_frame(cx);
             w.click("toggle-transfers", cx);
             w.render_frame(cx);
-            assert!(view.read(cx).current().unwrap().files.activity.collapsed);
+            assert!(view.read(cx).file_layout.collapsed());
             w.click("stop", cx);
             assert!(
                 view.read(cx)
@@ -290,7 +290,7 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                 w.click("show-transfers", cx);
                 w.render_frame(cx);
                 let files = &view.read(cx).current().unwrap().files;
-                assert!(!files.activity.collapsed && files.activity.history);
+                assert!(!view.read(cx).file_layout.collapsed() && files.activity.history);
                 assert_eq!(files.path(), "/srv/agent");
             }
         })

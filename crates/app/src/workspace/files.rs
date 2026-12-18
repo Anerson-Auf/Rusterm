@@ -19,7 +19,6 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) struct Browser {
     pub layout: Layout,
-    split: f32,
     local: local::Local,
     selected_local: BTreeSet<String>,
     selected_remote: BTreeSet<String>,
@@ -73,7 +72,6 @@ impl Browser {
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         Self {
             layout: Layout::Terminal,
-            split: 0.52,
             local: local::Local::default(),
             selected_local: BTreeSet::new(),
             selected_remote: BTreeSet::new(),

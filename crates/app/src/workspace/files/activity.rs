@@ -6,7 +6,6 @@ use std::time::Instant;
 pub(super) struct Activity {
     current: Option<Transfer>,
     log: VecDeque<(Transfer, Outcome)>,
-    pub collapsed: bool,
     pub history: bool,
 }
 
@@ -76,10 +75,6 @@ impl Browser {
     pub(in crate::workspace) fn has_transfers(&self) -> bool {
         self.transferring() || !self.activity.log.is_empty()
     }
-    pub(in crate::workspace) fn expand_transfers(&mut self) {
-        self.activity.collapsed = false;
-        self.activity.history = !self.transferring();
-    }
 }
 
 impl Workspace {
@@ -89,12 +84,14 @@ impl Workspace {
         let Some(id) = self
             .current()
             .filter(available)
+            .filter(|t| t.files.transferring())
             .or_else(|| {
                 self.tabs
                     .iter()
                     .filter(available)
                     .find(|t| t.files.transferring())
             })
+            .or_else(|| self.current().filter(available))
             .or_else(|| self.tabs.iter().rev().find(available))
             .map(|t| t.id)
         else {
@@ -102,8 +99,9 @@ impl Workspace {
         };
         self.switch(Some(id), w, cx);
         self.set_layout(Layout::Files, w, cx);
+        self.file_layout.set_collapsed(false);
         if let Some(tab) = self.current_mut() {
-            tab.files.expand_transfers();
+            tab.files.activity.history = !tab.files.transferring();
         }
         cx.notify();
     }
@@ -120,7 +118,7 @@ impl Workspace {
         let scheme = colors(cx);
         let count = files.remaining() + usize::from(files.transferring());
         let history = activity.history || !files.transferring();
-        let collapsed = activity.collapsed;
+        let collapsed = self.file_layout.collapsed();
         let mut panel = column()
             .flex_shrink_0()
             .border_t_1()
@@ -142,7 +140,7 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(tab) = this.current_mut() {
                                     tab.files.activity.history = false;
-                                    tab.files.activity.collapsed = false;
+                                    this.file_layout.set_collapsed(false);
                                     cx.notify();
                                 }
                             })),
@@ -158,7 +156,7 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(tab) = this.current_mut() {
                                     tab.files.activity.history = true;
-                                    tab.files.activity.collapsed = false;
+                                    this.file_layout.set_collapsed(false);
                                     cx.notify();
                                 }
                             })),
@@ -186,10 +184,8 @@ impl Workspace {
                         )
                         .aria_expanded(!collapsed)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(tab) = this.current_mut() {
-                                tab.files.activity.collapsed = !collapsed;
-                                cx.notify();
-                            }
+                            this.file_layout.set_collapsed(!collapsed);
+                            cx.notify();
                         })),
                     ),
             );
