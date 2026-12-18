@@ -1,5 +1,13 @@
 # SSH agent authentication
 
+Enter your host and username, then choose OpenSSH or Pageant. Search by algorithm or part of the fingerprint. Select a key and check the full fingerprint below the list before choosing Connect. Switching to an agent clears the password and key path fields.
+
+Recent connections remember the provider and your key fingerprint. Refresh the list to pick a different key. Refresh keeps the selected key if it is still available, even when the agent returns the keys in a different order. No other key is selected automatically.
+
+A server fingerprint identifies the machine you are connecting to. Verify it separately when Rusterm asks you to trust a new host.
+
+## SSH engine
+
 The SSH engine accepts `AuthMethod::Agent` with a provider and the full SHA-256 fingerprint of the user's public key. Keep the server fingerprint in `Config::fingerprint` separate.
 
 Use `Agent::OpenSsh.keys().await` to populate a picker on request. The result contains algorithms and fingerprints for plain keys. Certificates are omitted because they can share a fingerprint with another identity. Set a deadline around interactive discovery.

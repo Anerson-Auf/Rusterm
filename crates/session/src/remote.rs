@@ -27,7 +27,11 @@ async fn connect(
             None => AuthMethod::WithPassword {
                 password: secret.clone(),
             },
-            Some(path) => AuthMethod::PrivateKey {
+            Some(LoginKey::Agent { agent, fingerprint }) => AuthMethod::Agent {
+                agent: agent.agent(),
+                fingerprint: fingerprint.clone(),
+            },
+            Some(LoginKey::File(path)) => AuthMethod::PrivateKey {
                 path: path.clone(),
                 passphrase: (!secret.is_empty()).then(|| secret.clone()),
             },

@@ -23,7 +23,8 @@ mod profiles;
 mod remote;
 
 use async_channel::{Receiver, Sender, bounded};
-pub use profiles::{Profile, Profiles};
+pub use profiles::{AgentProvider, LoginKey, Profile, Profiles};
+pub use rusterm_ssh_engine::AgentKey;
 use rusterm_sftp_engine::Listing;
 use rusterm_terminal::Input;
 use std::path::PathBuf;

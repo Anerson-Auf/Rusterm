@@ -10,7 +10,7 @@ Under Assets, run the file ending in `-windows-x64-setup.exe`. It installs Ruste
 
 ## Features
 
-- Connect with a password or a private key. Verify the server fingerprint on first use.
+- Connect with a password, a private key file or an [SSH agent](docs/ssh-agent.md). Verify the server fingerprint on first use.
 - Switch between SSH sessions and local PowerShell tabs. Reconnect in the same tab and keep the previous output.
 - [Browse local and remote folders](docs/sftp.md) side by side. Drag files between panes and step back through each pane's history.
 - [Choose a color preset](docs/appearance.md) or set your own colors for the workspace and terminal.
@@ -22,11 +22,11 @@ Use the globe in the tab bar to choose English, Russian or System. System follow
 
 ## First connection
 
-Choose SSH, enter the host, port and username, then supply a password or select a private key. Confirm the fingerprint with the server administrator before trusting a new host. If a known host presents a different key, check why it changed before reconnecting.
+Choose SSH, enter the host, port and username, then enter a password, pick a key file or choose an identity in OpenSSH or Pageant. Confirm the fingerprint with the server administrator before trusting a new host. If a known host presents a different key, check why it changed before reconnecting.
 
 Choose Split to keep the terminal beside the files. Choose Files to give both directories the full window. Use the download arrow next to a file to choose a local destination.
 
-Rusterm stores recent connections, key paths and trusted host fingerprints in `%LOCALAPPDATA%\Rusterm\profiles.json`. Rusterm does not write passwords or key passphrases to this file.
+Rusterm stores recent connections, key paths, agent choices and trusted host fingerprints in `%LOCALAPPDATA%\Rusterm\profiles.json`. Rusterm does not write passwords or key passphrases to this file.
 
 ## Shortcuts
 

@@ -58,6 +58,15 @@ labels! {
     server: "Server", "Сервер";
     port: "Port", "Порт";
     user: "Username", "Пользователь";
+    manual_login: "Password or file", "Пароль или файл";
+    agent_choose: "Select an agent key", "Выбери ключ агента";
+    agent_loading: "Reading keys from the agent…", "Получаем ключи агента…";
+    agent_empty: "No public keys. Add a key to the agent and refresh.", "Нет ключей. Добавь ключ в агент и обнови список.";
+    agent_unavailable: "Cannot reach the SSH agent. Start it and try again.", "Агент SSH недоступен. Запусти его и повтори попытку.";
+    agent_missing: "The saved key is missing. Refresh the list and choose a key.", "Сохранённый ключ недоступен. Обнови список и выбери ключ.";
+    agent_declined: "The SSH agent could not sign the login request.", "Агент SSH не смог подписать запрос на вход.";
+    agent_saved: "Saved fingerprint", "Сохранённый отпечаток";
+    agent_search: "Find a fingerprint or algorithm", "Поиск по отпечатку или алгоритму";
     optional_key: "Private key (optional)", "Приватный ключ (необязательно)";
     private_key: "Private key", "Приватный ключ";
     choose_key: "Choose a key", "Выбрать ключ";
