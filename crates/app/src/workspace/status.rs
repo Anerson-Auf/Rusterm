@@ -89,6 +89,13 @@ impl Workspace {
                         .test_support(),
                 )
             })
+            .when(
+                tab.profile.is_some()
+                    && tab.state.ready()
+                    && self.commands.is_none()
+                    && self.commands_allowed(),
+                |row| row.child(self.tunnel_button(tab, wide, cx)),
+            )
             .when(wide, |row| {
                 row.child(div().flex_1().min_w_0().truncate().child(tr::copy_paste()))
             })

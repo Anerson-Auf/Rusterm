@@ -18,6 +18,7 @@ mod tabs;
 mod terminal;
 #[cfg(test)]
 mod tests;
+mod tunnels;
 mod updater;
 mod windows;
 use crate::updates;
@@ -78,6 +79,7 @@ struct Tab {
     error: Option<String>,
     trust: Option<(String, tokio::sync::oneshot::Sender<()>)>,
     challenge: Option<challenge::Form>,
+    tunnels: tunnels::List,
     files: files::Browser,
     restore_files: Option<(files::Layout, f32)>,
 }
@@ -109,6 +111,7 @@ impl Tab {
             error: None,
             trust: None,
             challenge: None,
+            tunnels: Default::default(),
             files: files::Browser::new(window, cx),
             restore_files: None,
         }
@@ -147,6 +150,7 @@ pub struct Workspace {
     language: language::Picker,
     editor: Option<appearance::Editor>,
     commands: Option<commands::Palette>,
+    forwarding: Option<tunnels::Panel>,
     shortcuts: Option<shortcuts::Editor>,
     startup: startup::Startup,
     form: connect::Form,
@@ -213,6 +217,7 @@ impl Workspace {
             language,
             editor: None,
             commands: None,
+            forwarding: None,
             shortcuts: None,
             startup: Default::default(),
             runtime,
@@ -292,6 +297,7 @@ impl Workspace {
 
     fn switch(&mut self, id: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.retry = None;
+        self.forwarding = None;
         self.paste = None;
         self.find = None;
         self.equipment.visible = false;
@@ -353,6 +359,7 @@ impl Workspace {
             tab.options = options;
             tab.save_password = save_password;
             tab.session = session;
+            tab.tunnels = Default::default();
             tab.state = SessionState::Connecting;
             tab.trust = None;
             tab.challenge = None;
@@ -406,6 +413,9 @@ impl Workspace {
                             tab.trust = Some((key, answer));
                         }
                         Event::State(state) => {
+                            if !state.ready() {
+                                tab.tunnels.clear();
+                            }
                             if !state.ready()
                                 && this.paste.as_ref().is_some_and(|p| p.session == attempt)
                             {
@@ -512,6 +522,7 @@ impl Workspace {
                         detail: "Event stream closed".into(),
                     });
                     tab.save_password = None;
+                    tab.tunnels.clear();
                     tab.error = tab.state.message().map(String::from);
                     tab.trust = None;
                     tab.challenge = None;
@@ -630,6 +641,14 @@ impl Workspace {
         if self.editor.is_some() {
             return;
         }
+        if self.forwarding.is_some() {
+            if event.keystroke.key == "escape" {
+                self.back_from_tunnels(w, cx);
+                cx.stop_propagation();
+                w.prevent_default();
+            }
+            return;
+        }
         if self.shortcuts.is_some() {
             self.shortcut_key(event, w, cx);
             return;
@@ -721,7 +740,9 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.filter_commands(cx);
-        let content = if let Some(editor) = &self.shortcuts {
+        let content = if let Some(panel) = &self.forwarding {
+            self.tunnel_page(panel, cx).into_any_element()
+        } else if let Some(editor) = &self.shortcuts {
             self.shortcut_page(editor, cx).into_any_element()
         } else if let Some(menu) = &self.commands {
             self.command_page(menu, cx).into_any_element()
@@ -802,14 +823,20 @@ impl Render for Workspace {
                 ),
             )
             .when(
-                self.commands.is_none() && self.shortcuts.is_none() && self.editor.is_none(),
+                self.forwarding.is_none()
+                    && self.commands.is_none()
+                    && self.shortcuts.is_none()
+                    && self.editor.is_none(),
                 |d| d.child(self.header(window, cx)),
             )
             .when(self.editor.is_none() && self.language.open, |d| {
                 d.child(self.language_options(cx))
             })
             .when(
-                self.editor.is_none() && self.commands.is_none() && self.shortcuts.is_none(),
+                self.forwarding.is_none()
+                    && self.editor.is_none()
+                    && self.commands.is_none()
+                    && self.shortcuts.is_none(),
                 |root| root.children(self.layout_notice(cx)),
             )
             .when_some(self.window_notice, |root, notice| {

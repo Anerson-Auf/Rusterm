@@ -1,5 +1,9 @@
 # SSH port forwarding
 
+In an open SSH tab, choose Port forwarding in the status bar or press `Ctrl+Shift+P` and search for tunnels. Choose the direction, enter the ports and select Review. Check the account, server and destination before choosing Open tunnel. Esc returns to the form without opening a port.
+
+Leave a local or SOCKS5 listening port blank for automatic assignment. The new row shows the assigned port, current connections and failures. Close returns to the terminal with the tunnel running. To release the port, choose Stop on its row. Remove clears a stopped or failed row. Each tab holds eight rows.
+
 An authenticated SSH connection owns each tunnel. The local and SOCKS5 listeners bind to `127.0.0.1` on this computer. The remote listener requests `127.0.0.1` on the server. An SSH server administrator can override the bind address with [GatewayPorts](https://man.openbsd.org/sshd_config#GatewayPorts).
 
 | Mode | Listener | Destination |

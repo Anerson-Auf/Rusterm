@@ -2,6 +2,7 @@ pub mod appearance;
 pub mod credentials;
 pub mod equipment;
 mod events;
+pub mod forwarding;
 pub use events::SessionEvents;
 mod input;
 mod local;
@@ -140,6 +141,8 @@ impl SessionManager {
         let (files, jobs) = bounded(1);
         let (tx, finish, events) = SessionEvents::channel();
         let (timing, latency) = watch::channel(None);
+        let forwarding = forwarding::Link::default();
+        let link = forwarding.clone();
         let cancel = stop.clone();
         let overflow = Arc::new(AtomicBool::new(false));
         let saturated = overflow.clone();
@@ -153,10 +156,10 @@ impl SessionManager {
             let result=match target {
                 Target::Local=>local::run(rx,tx.clone(),cancel.clone()).await,
                 Target::Saved(login)=>remote::run(
-                    remote::Login::saved(login, keepalive), rx, jobs, tx.clone(), cancel.clone(), timing
+                    remote::Login::saved(login, keepalive), rx, jobs, tx.clone(), cancel.clone(), timing, link
                 ).await,
                 Target::Ssh{profile,secret,pin}=>remote::run(
-                    remote::Login::manual(profile, secret, pin, keepalive), rx, jobs, tx.clone(), cancel.clone(), timing
+                    remote::Login::manual(profile, secret, pin, keepalive), rx, jobs, tx.clone(), cancel.clone(), timing, link
                 ).await,
             };
             cancel.cancel();
@@ -196,6 +199,7 @@ impl SessionManager {
                 stop,
                 overflow,
                 latency,
+                forwarding,
             },
             events,
         )
@@ -209,6 +213,7 @@ pub struct Session {
     stop: CancellationToken,
     overflow: Arc<AtomicBool>,
     latency: watch::Receiver<Option<std::time::Duration>>,
+    forwarding: forwarding::Link,
 }
 
 impl Session {
@@ -223,6 +228,7 @@ impl Session {
             stop,
             overflow: Arc::new(AtomicBool::new(false)),
             latency: watch::channel(None).1,
+            forwarding: forwarding::Link::default(),
         }
     }
 
