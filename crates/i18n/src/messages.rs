@@ -125,6 +125,17 @@ labels! {
     accent: "Accent", "Акцент";
     terminal_bg: "Terminal background", "Фон терминала";
     terminal_fg: "Terminal text", "Текст терминала";
+    terminal_font: "Terminal font", "Шрифт терминала";
+    font_size: "Size (px)", "Размер (пкс)";
+    line_gap: "Line gap (px)", "Интервал (пкс)";
+    cursor_shape: "Cursor", "Курсор";
+    cursor_block: "Block", "Блок";
+    cursor_beam: "Bar", "Черта";
+    cursor_underline: "Underline", "Подчёркивание";
+    font_reset: "Reset font and cursor", "Сбросить шрифт и курсор";
+    mono_hint: "Choose a monospaced font for aligned columns.", "Для ровных столбцов выбери моноширинный шрифт.";
+    appearance: "Appearance", "Оформление";
+    invalid_font: "Choose a font, size 10 to 36 and line gap 0 to 12.", "Выбери шрифт, размер от 10 до 36 и интервал от 0 до 12.";
     discard: "Close without saving", "Закрыть без сохранения";
     hex_hint: "HEX, for example #EBBD82", "HEX, например #EBBD82";
     save: "Save", "Сохранить";
