@@ -109,7 +109,7 @@ impl Workspace {
         } else if query.chars().take(1025).count() > 1024 {
             Status::TooLong
         } else {
-            let (index, count) = tab.screen.find(&query, previous);
+            let (index, count) = tab.screen.with(|screen| screen.find(&query, previous));
             Status::Matches(index, count)
         };
         if let Some(bar) = &mut self.find {

@@ -91,7 +91,6 @@ impl Workspace {
             Err(message) => tab.error = Some(message.into()),
             Ok(true) => self.paste = Some(Preview::new(tab, text, w, cx)),
             Ok(false) if !text.is_empty() => {
-                tab.screen.bottom();
                 tab.send(tab.screen.paste(&text));
             }
             Ok(false) => {}
@@ -105,7 +104,6 @@ impl Workspace {
             && tab.state.ready()
             && paste.session == tab.session.id
         {
-            tab.screen.bottom();
             tab.send(tab.screen.paste(&paste.text));
         }
         self.focus.focus(w, cx);

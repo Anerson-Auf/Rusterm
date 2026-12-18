@@ -8,8 +8,10 @@ pub(super) mod find;
 mod tests;
 
 mod metrics;
+mod worker;
 use metrics::Metrics;
 use rusterm_terminal::CursorShape;
+pub(super) use worker::{Worker, output_batch};
 
 fn rect(window: &mut Window, origin: Point<Pixels>, width: f32, height: f32, color: u32) {
     window.paint_quad(fill(
@@ -65,7 +67,7 @@ fn shape(value: SharedString, style: Style, metrics: &Metrics, window: &Window) 
 }
 
 impl FrameCache {
-    fn update(&mut self, screen: &mut Screen, focused: bool, window: &Window) {
+    fn update(&mut self, screen: &Worker, focused: bool, window: &Window) {
         let height = usize::from(screen.size().rows);
         let reset = self.rows.len() != height;
         if reset {
@@ -73,7 +75,7 @@ impl FrameCache {
             self.rows.resize_with(height, Vec::new);
             self.retained = 0;
         }
-        screen.update_rows(focused, reset, |index, runs| {
+        for (index, runs) in screen.snapshot(focused, reset) {
             let row = &mut self.rows[index];
             self.retained -= row
                 .iter()
@@ -101,7 +103,7 @@ impl FrameCache {
                     text,
                 }
             }));
-        });
+        }
     }
 
     fn paint(
@@ -166,7 +168,7 @@ impl FrameCache {
 }
 
 pub(super) struct Preview {
-    screen: Screen,
+    screen: Worker,
     frame: FrameCache,
 }
 
@@ -176,7 +178,7 @@ impl Default for Preview {
         screen.resize(GridSize { cols: 48, rows: 2 });
         screen.feed(b"$ cd /srv/app\r\n$ ls -lh ");
         Self {
-            screen,
+            screen: Worker::new(screen),
             frame: FrameCache::default(),
         }
     }
@@ -191,9 +193,9 @@ impl Preview {
         w: &mut Window,
         cx: &mut App,
     ) {
-        self.screen.set_colors(colors);
-        self.frame.configure(&mut self.screen, text, bounds.size, w);
-        self.frame.update(&mut self.screen, true, w);
+        self.screen.with(|screen| screen.set_colors(colors));
+        self.frame.configure(&self.screen, text, bounds.size, w);
+        self.frame.update(&self.screen, true, w);
         self.frame
             .paint(colors.background, colors.cursor, bounds.origin, w, cx);
     }
@@ -223,7 +225,7 @@ impl Workspace {
                 }
             }
             Edit::Paste => return,
-            Edit::SelectAll => tab.screen.select_all(),
+            Edit::SelectAll => tab.screen.with(Screen::select_all),
         }
         cx.notify();
     }
@@ -243,35 +245,32 @@ impl Workspace {
         let metrics = &tab.terminal.metrics;
         let col = f32::from(offset.x).max(0.) / metrics.cell.max(1.);
         let row = (f32::from(offset.y).max(0.) / metrics.line.max(1.)) as usize;
-        if !modifiers.shift && tab.state.ready() && tab.screen.reports_mouse() {
-            if let Some(bytes) =
-                tab.screen
-                    .mouse(action, col as usize, row, modifiers.control, modifiers.alt)
-            {
-                tab.send(bytes);
+        let ready = tab.state.ready();
+        let data = tab.screen.with(|screen| {
+            if !modifiers.shift && ready && screen.reports_mouse() {
+                return screen.mouse(action, col as usize, row, modifiers.control, modifiers.alt);
             }
-            return;
-        }
-        match action {
-            Mouse::Wheel(lines) => {
-                if let Some(bytes) = tab.screen.scroll(lines) {
-                    tab.send(bytes);
+            match action {
+                Mouse::Wheel(lines) => screen.scroll(lines),
+                Mouse::Press | Mouse::Drag => {
+                    screen.select(
+                        col as usize,
+                        row,
+                        col.fract() >= 0.5,
+                        action == Mouse::Press,
+                    );
+                    match clicks {
+                        2 => screen.expand_selection(SelectionUnit::Word),
+                        3.. => screen.expand_selection(SelectionUnit::Line),
+                        _ => {}
+                    }
+                    None
                 }
+                Mouse::Release => None,
             }
-            Mouse::Press | Mouse::Drag => {
-                tab.screen.select(
-                    col as usize,
-                    row,
-                    col.fract() >= 0.5,
-                    action == Mouse::Press,
-                );
-                match clicks {
-                    2 => tab.screen.expand_selection(SelectionUnit::Word),
-                    3.. => tab.screen.expand_selection(SelectionUnit::Line),
-                    _ => {}
-                }
-            }
-            Mouse::Release => return,
+        });
+        if let Some(bytes) = data {
+            tab.send(bytes);
         }
         cx.notify();
     }
@@ -297,15 +296,20 @@ impl Workspace {
             self.edit_terminal(Edit::Paste, w, cx);
         } else if m.shift && matches!(key.key.as_str(), "pageup" | "pagedown") {
             let delta = if key.key == "pageup" { 1 } else { -1 };
-            let _ = tab.screen.scroll(delta * i32::from(tab.screen.size().rows));
-        } else if let Some(data) = tab.screen.key(Key {
-            name: &key.key,
-            text: key.key_char.as_deref(),
-            ctrl: m.control,
-            shift: m.shift,
-            alt: m.alt,
+            tab.screen.with(|screen| {
+                let _ = screen.scroll(delta * i32::from(screen.size().rows));
+            });
+        } else if let Some(data) = tab.screen.with(|screen| {
+            let data = screen.key(Key {
+                name: &key.key,
+                text: key.key_char.as_deref(),
+                ctrl: m.control,
+                shift: m.shift,
+                alt: m.alt,
+            })?;
+            screen.bottom();
+            Some(data)
         }) {
-            tab.screen.bottom();
             tab.send(data);
         } else {
             return;
@@ -333,16 +337,16 @@ impl Workspace {
                         return;
                     };
                     let size = tab.terminal.configure(
-                        &mut tab.screen,
+                        &tab.screen,
                         appearance::typography(cx),
                         bounds.size,
                         w,
                     );
-                    if tab.state.ready() && tab.screen.resize(size) {
+                    if tab.state.ready() && tab.screen.with(|screen| screen.resize(size)) {
                         tab.session.resize(size);
                         cx.notify();
                     }
-                    tab.terminal.update(&mut tab.screen, focused, w);
+                    tab.terminal.update(&tab.screen, focused, w);
                     let colors = tab.screen.colors();
                     let cursor = if focused {
                         colors.cursor
@@ -357,7 +361,7 @@ impl Workspace {
         .size_full();
         let owner = cx.weak_entity();
         let session = tab.session.id;
-        let can_copy = tab.screen.has_selection();
+        let can_copy = tab.screen.with(|screen| screen.has_selection());
         let can_paste = tab.state.ready();
         let terminal = div()
             .id(("terminal", id))
