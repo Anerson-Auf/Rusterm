@@ -260,6 +260,7 @@ fn busy_window_declines_a_move_and_then_accepts_without_losing_the_tab(cx: &mut 
         .unwrap();
     let (source, handle) = first(cx, Profiles::default(), &runtime);
     cx.update_window(handle, |_, w, cx| {
+        source.read(cx).file_layout.set_split(0.7);
         w.render_frame(cx);
         w.press("ctrl-shift-p", cx);
         w.input("new window", cx);
@@ -270,6 +271,9 @@ fn busy_window_declines_a_move_and_then_accepts_without_losing_the_tab(cx: &mut 
     let peer = cx.update(|cx| source.read(cx).windows.others().pop().unwrap());
     let target = peer.view.upgrade().unwrap();
     cx.update_window(peer.window, |_, w, cx| {
+        assert_eq!(target.read(cx).file_layout.split(), 0.7);
+        target.read(cx).file_layout.set_collapsed(true);
+        assert!(source.read(cx).file_layout.collapsed());
         w.render_frame(cx);
         w.press("ctrl-shift-k", cx);
     })

@@ -2,11 +2,17 @@ mod agent;
 mod library;
 mod passwords;
 use passwords::LoginAction;
+#[cfg(windows)]
+mod vault;
 
 use super::*;
 use gpui_kit::component::input::InputEvent;
 use rusterm_session::LoginKey;
 use std::path::PathBuf;
+
+fn wide_form(w: &Window) -> bool {
+    w.viewport_size().width >= px(820. + navigation::RAIL)
+}
 
 pub(super) struct Form {
     library: library::Library,
@@ -16,6 +22,12 @@ pub(super) struct Form {
     key: Entity<InputState>,
     secret: Entity<InputState>,
     agent: Option<agent::Picker>,
+    #[cfg(windows)]
+    remember: bool,
+    #[cfg(windows)]
+    vault_busy: bool,
+    #[cfg(windows)]
+    vault_notice: bool,
     error: Option<String>,
 }
 
@@ -33,8 +45,25 @@ impl Form {
                     .placeholder(tr::secret_hint())
             }),
             agent: None,
+            #[cfg(windows)]
+            remember: false,
+            #[cfg(windows)]
+            vault_busy: false,
+            #[cfg(windows)]
+            vault_notice: false,
             error: None,
         };
+        #[cfg(windows)]
+        for field in [&form.host, &form.port, &form.user, &form.key] {
+            cx.subscribe(field, |v, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    v.form.remember = false;
+                    v.form.vault_notice = false;
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         for input in [&form.host, &form.port, &form.user, &form.secret, &form.key] {
             cx.subscribe_in(input, w, |this, _, event: &InputEvent, w, cx| {
                 if matches!(event, InputEvent::Change) && this.form.library.selected_id().is_some()
@@ -117,7 +146,11 @@ impl Workspace {
     }
 
     fn login(&mut self, action: LoginAction, w: &mut Window, cx: &mut Context<Self>) {
-        if self.storage_error.is_some() {
+        #[cfg(windows)]
+        if self.form.vault_busy {
+            return;
+        }
+        if self.shutting_down || self.storage_error.is_some() {
             return;
         }
         let profile = match self.form.profile(cx) {
@@ -141,6 +174,11 @@ impl Workspace {
             field.set_masked(true, w, cx);
             field.set_value("", w, cx);
         });
+        #[cfg(windows)]
+        {
+            self.form.remember = false;
+            self.form.vault_notice = false;
+        }
         self.start_login(target, pending, w, cx);
     }
 
@@ -153,6 +191,11 @@ impl Workspace {
         self.switch(None, w, cx);
         self.form.library.deselect();
         self.form.error = None;
+        #[cfg(windows)]
+        {
+            self.form.remember = false;
+            self.form.vault_notice = false;
+        }
         self.form.agent = agent::Picker::restore(profile);
         for (input, value) in [
             (&self.form.host, profile.host.clone()),
@@ -200,7 +243,7 @@ impl Workspace {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let wide = w.viewport_size().width >= px(820.);
+        let wide = wide_form(w);
         let form = column()
             .w(px(440.))
             .max_w_full()
@@ -288,8 +331,21 @@ impl Workspace {
                             .mask_toggle(),
                     )),
             })
-            .when_some(self.password_controls(cx), |form, controls| {
-                form.child(controls)
+            .map(|form| {
+                #[cfg(windows)]
+                if self.form.library.selected_id().is_none()
+                    && self.form.agent.is_none()
+                    && self.form.key.read(cx).value().trim().is_empty()
+                {
+                    return form
+                        .child(self.vault_controls(cx))
+                        .when(self.form.vault_notice, |form| {
+                            form.child(muted(cx).child(tr::vault_forgotten()))
+                        });
+                }
+                form.when_some(self.password_controls(cx), |form, controls| {
+                    form.child(controls)
+                })
             })
             .when_some(
                 self.storage_error

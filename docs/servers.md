@@ -6,7 +6,7 @@ Enter a path such as `Production/Databases` to create nested folders. To move a 
 
 ## Find and connect
 
-Press `Ctrl+F` in the connection form. In a narrow window you can also use the search icon. Search matches names, logins, hosts, ports, folders and tags. For example, `prod sql` can match a folder and a tag on the same server. Use the arrow keys to select a result.
+Choose Servers on the left or press `Ctrl+F` in the connection form. In a narrow window you can also use the search icon. Search matches names, logins, hosts, ports, folders and tags. For example, `prod sql` can match a folder and a tag on the same server. Use the arrow keys to select a result.
 
 - Click a server to load its details and clear the previous password.
 - Press Enter in search, use the arrow on a row or double-click to connect with a saved key. For password login, type the password in the empty field. If a key file needs a passphrase, select the row once, enter the passphrase and choose Connect.
@@ -28,6 +28,8 @@ Rusterm saves the path to a key file or the selected agent fingerprint. The [pro
 A saved password belongs to one entry and Windows account on this computer. Other programs running as that Windows user can access generic credentials. Avoid saving passwords on shared Windows accounts. SQLite keeps a random reference. Duplicating or exporting a server leaves the reference behind. Equipment checks, Recent and key passphrases do not use the store.
 
 If an entry was removed outside Rusterm, forget the stale reference and save the password again. If Windows or Rusterm stops during a save, an unlinked generic credential may remain under `Rusterm/SSH/` in Credential Manager.
+
+For a manual connection without a selected server, use Save in Windows to remember or replace the password for that account, port and host key. To use an existing password, leave the field empty and choose Use saved password. Rusterm checks the host key before reading it. Manual connections keep their existing Windows credentials. Selecting a library entry switches to its own password controls.
 
 ## Session options
 

@@ -79,7 +79,7 @@ impl Workspace {
     pub(super) fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut footer = row()
             .flex_shrink_0()
-            .h(px(34.))
+            .h(px(28.))
             .px_3()
             .border_t_1()
             .border_color(rgb(colors(cx).border))
@@ -89,12 +89,28 @@ impl Workspace {
             .child(format!("Rusterm  v{}", env!("CARGO_PKG_VERSION")));
         match &self.update {
             Update::Idle => {
-                let hint = if self.active.is_some() {
-                    tr::copy_paste().to_owned()
+                if let Some(tab) = self.current() {
+                    let n = self.tabs.iter().filter(|t| t.state.ready()).count();
+                    let grid = tab.screen.size();
+                    footer = footer
+                        .child(
+                            Icon::new(if tab.state.ready() {
+                                IconName::CircleCheck
+                            } else {
+                                IconName::CircleAlert
+                            })
+                            .small(),
+                        )
+                        .child(tr::online_count(n, self.tabs.len()))
+                        .child(div().flex_1().min_w_0().truncate().child(tab.label()))
+                        .child(format!("UTF-8   {} × {}", grid.cols, grid.rows));
                 } else {
-                    format!("{}   {}", Binding::New.hint(cx), tr::new_server())
-                };
-                footer = footer.child(div().flex_1().min_w_0().truncate().child(hint));
+                    footer = footer.child(div().flex_1().min_w_0().truncate().child(format!(
+                        "{}   {}",
+                        Binding::New.hint(cx),
+                        tr::new_server()
+                    )));
+                }
                 if self.installed && self.windows.alone() {
                     footer = footer.child(
                         Button::new("updates")
