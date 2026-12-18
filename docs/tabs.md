@@ -2,7 +2,7 @@
 
 Use the pin beside a tab name to move it to the front. Pinning keeps the current session active. In wide windows the pinned group scrolls separately so you can keep a server in view while working through the other tabs. In a narrow window all tabs share one strip, with pins first.
 
-Drag a tab label onto another tab in the same group to put it in that position. Use the pin button to change groups. Closing a pinned session works the same way as closing any other session.
+Drag a tab label onto another tab in the same group to put it in that position. Use the pin button to change groups. The pin replaces the close button on a pinned tab. Right-click a tab for Pin, Duplicate or Close. Duplicating an SSH tab reopens its connection form with the password field empty.
 
 | Shortcut | Action |
 | --- | --- |
@@ -14,13 +14,13 @@ Drag a tab label onto another tab in the same group to put it in that position. 
 
 ## Read the status bar
 
-The footer shows the selected session's state, transport, encoding and terminal size. SSH RTT is the time to send a request through the authenticated connection and receive a reply. This includes time spent waiting for the SSH client and server. It is separate from the [local input queue](session-input.md).
+The footer shows the selected session's state, transport, encoding and terminal size. Wide windows also show the number of connected tabs and the active tab name. SSH RTT is the time to send a request through the authenticated connection and receive a reply. This includes time spent waiting for the SSH client and server. It is separate from the [local input queue](session-input.md).
 
 When keepalives are enabled Rusterm measures once after the shell opens, then at the configured interval with a minimum of 15 seconds between samples. If a probe takes over five seconds the value disappears. Rusterm waits for that reply before scheduling another probe. Set keepalive to zero to disable both periodic keepalives and latency measurements.
 
 ## Change shortcuts
 
-Open Keyboard shortcuts with Ctrl+Shift+K or find it in the command palette. Click a shortcut, press the replacement combination and choose Save. Esc cancels key capture. Press it again to discard the draft. Restore defaults also waits for Save.
+Open Keyboard shortcuts with Ctrl+Shift+K or find it in the command palette. Click a shortcut, press the replacement combination and choose Save. Esc cancels key capture. Press it again to discard the draft. Restore defaults also waits for Save. Ctrl+K always opens the title bar search, even if you reassign Ctrl+Shift+P.
 
 The nine workspace actions use Ctrl+Shift with a letter, a digit, Enter, Page Up or Page Down. Copy, paste and text editing shortcuts are reserved. To swap two shortcuts, assign one to an unused key first. Ctrl+Tab and Ctrl+Shift+Tab keep their usual navigation behavior.
 
@@ -28,9 +28,9 @@ Rusterm saves the bindings in `%LOCALAPPDATA%\Rusterm\shortcuts.json`. Changes t
 
 ## Find a command, tab or server
 
-Press Ctrl+Shift+P or click the search button in the title bar. Type a command name, part of an open tab label, a host or a server tag. Search covers saved folders even when the sidebar shows only favorites. Use the arrow keys to select a result and Enter to open it. Esc returns focus to the previous input.
+Press Ctrl+K or Ctrl+Shift+P, or click the search field in the title bar. Type a command name, part of an open tab label, a host or a server tag. Search covers saved folders even when the sidebar shows only favorites. Use the arrow keys to select a result and Enter to open it. Esc returns focus to the previous input.
 
-Choosing a tab switches to the running session. Choosing a saved server fills the connection form and clears the password. Review the address and choose Connect when ready.
+Choosing a tab switches to the running session. Choosing a saved or recent server fills the connection form and clears the password. Review the address and choose Connect when ready.
 
 ## Split a terminal
 
@@ -44,7 +44,7 @@ Reordering leaves the session, terminal history and SFTP queue attached to each 
 
 ## Work in several windows
 
-Choose New window from the command palette to open another connection form. Move tab to new window detaches the active tab. To move it to an existing window, search for the number beside Rusterm in the destination title bar, for example `window 2`.
+Choose New window from the command palette to open another connection form. Windows share the SFTP divider and the collapsed state of the transfer panel. A new window queries the selected agent again without copying the current login. Move tab to new window detaches the active tab. To move it to an existing window, search for the number beside Rusterm in the destination title bar, for example `window 2`.
 
 A moved tab keeps its shell, output, pin and SFTP history. It leaves its split group. Wait for login, file operations and profile writes to finish and close open editors before moving a tab. If the destination is busy, the tab stays in its original window.
 
@@ -52,7 +52,7 @@ Windows share saved servers, trusted hosts and appearance settings. Closing one 
 
 ## Save a startup layout
 
-Open the command palette and choose Save current layout for startup. Confirm to replace the saved layout. Rusterm remembers up to 100 tabs, the active tab, pins, 16 levels of splits, divider positions and the terminal or file view. Changes made later stay in this window until you save again.
+Open the command palette and choose Save current layout for startup. Confirm to replace the saved layout. Rusterm remembers up to 100 tabs, the active tab, pins, 16 levels of splits, divider positions and the terminal or file view. Changes made later stay in this window until you save again. Each restored SSH tab uses its saved SFTP width until you drag the divider. New tabs use the last width you set.
 
 Restored tabs are inactive. Choose Open session to start a local shell or review an SSH connection in the login form. A saved server is used only if its ID, host, port and username still match. The SFTP view returns after a successful login and starts at the default folders.
 

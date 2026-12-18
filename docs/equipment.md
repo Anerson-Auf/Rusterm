@@ -22,7 +22,7 @@ Enter the username, password and one command per line. Each line uses a separate
 
 Rusterm waits two seconds between devices. At the end of a pass it waits 30 seconds, then retries only the hosts it could not reach. A device that completed all commands drops out of the queue. Between passes the status line shows the number of offline devices and an estimated countdown to the next pass.
 
-A rejected login, changed host key or uncertain command result stops the run. Check the affected device before starting again. Stopping a run cannot undo a command the server has already received.
+A rejected login, changed host key or SSH negotiation error stops the run. A failed command also stops the run. The list and the XLSX report show the command number and exit code when available. If the device rejects SSH exec or sends no exit status, Rusterm marks that command for review and skips it on subsequent runs. Check the affected device before starting again. Stopping a run cannot undo a command the server has already received.
 
 ## Filter devices
 

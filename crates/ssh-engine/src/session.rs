@@ -25,6 +25,7 @@ pub struct SshSession {
     host_fingerprint: String,
     state_sender: watch::Sender<SessionState>,
     state: watch::Receiver<SessionState>,
+    pub(crate) routes: crate::forwarding::Routes,
 }
 
 impl SshSession {
@@ -53,6 +54,7 @@ impl SshSession {
             ..Default::default()
         });
 
+        let routes = crate::forwarding::Routes::default();
         let rejected = Arc::new(std::sync::OnceLock::new());
         let mut handle = timeout(
             cfg.connect_timeout,
@@ -63,6 +65,7 @@ impl SshSession {
                     expected: cfg.fingerprint.clone(),
                     rejected: rejected.clone(),
                     state_sender: sender.clone(),
+                    routes: routes.clone(),
                 },
             ),
         )
@@ -113,6 +116,7 @@ impl SshSession {
             host_fingerprint: cfg.fingerprint.ok_or(SshError::Disconnected)?,
             state_sender: sender,
             state: receiver,
+            routes,
         })
     }
 

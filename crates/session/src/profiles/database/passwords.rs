@@ -1,5 +1,5 @@
 use super::{Connection, Profile, Profiles};
-use crate::credentials::{CredentialId, CredentialStore};
+use crate::credentials::{Address, CredentialId, CredentialStore};
 use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, Transaction};
 use rusterm_i18n as tr;
@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 mod tests;
 
 pub struct PasswordSave {
-    server: i64,
+    server: Option<i64>,
     profile: Profile,
     pin: Option<String>,
     secret: Zeroizing<String>,
@@ -35,7 +35,7 @@ pub(super) fn references(db: &Connection) -> Result<BTreeMap<i64, CredentialId>>
     while let Some(row) = rows.next()? {
         let server = row.get(0)?;
         let key = Uuid::try_parse(row.get_ref(1)?.as_str()?)?;
-        refs.insert(server, CredentialId { server, key });
+        refs.insert(server, CredentialId(Address::Server(server, key)));
     }
     Ok(refs)
 }
@@ -67,10 +67,37 @@ impl Profiles {
             tr::password_save_failed()
         );
         Ok(PasswordSave {
-            server: id,
+            server: Some(id),
             profile: profile.clone(),
             pin: self.fingerprint(profile),
             secret: Zeroizing::new(secret.to_owned()),
+        })
+    }
+
+    pub fn remember_account(&self, profile: &Profile, secret: &str) -> Result<PasswordSave> {
+        ensure!(
+            self.vault.is_some()
+                && profile.key.is_none()
+                && profile.validate().is_ok()
+                && !secret.is_empty()
+                && secret.len() <= 2560,
+            tr::password_save_failed()
+        );
+        Ok(PasswordSave {
+            server: None,
+            profile: profile.clone(),
+            pin: self.fingerprint(profile),
+            secret: Zeroizing::new(secret.to_owned()),
+        })
+    }
+
+    pub fn account_login(&self, profile: &Profile) -> Option<SavedLogin> {
+        let pin = self.fingerprint(profile)?;
+        Some(SavedLogin {
+            id: CredentialId::account(profile, &pin)?,
+            profile: profile.clone(),
+            pin,
+            vault: self.vault.clone()?,
         })
     }
 
@@ -88,11 +115,11 @@ impl Profiles {
 }
 
 // Bind each blob to the original account and verified host even if SQLite is edited.
-fn binding(id: CredentialId, profile: &Profile, pin: &str) -> Result<Vec<u8>> {
+fn binding(server: i64, key: Uuid, profile: &Profile, pin: &str) -> Result<Vec<u8>> {
     let mut bytes = serde_json::to_vec(&(
         1,
-        id.server,
-        id.key.to_string(),
+        server,
+        key.to_string(),
         &profile.host,
         profile.port,
         &profile.user,
@@ -111,10 +138,31 @@ impl SavedLogin {
         &self.pin
     }
 
+    /// Blocking operation for a manual login. Library passwords require a database transaction.
+    pub fn forget_account(self) -> Result<()> {
+        ensure!(
+            matches!(self.id.0, Address::Account(_)),
+            tr::password_delete_failed()
+        );
+        self.vault
+            .remove(self.id)
+            .map_err(|_| anyhow::anyhow!(tr::password_delete_failed()))
+    }
+
     pub(crate) fn read(self) -> Option<String> {
         let bytes = self.vault.get(self.id).ok()??;
-        let prefix = binding(self.id, &self.profile, &self.pin).ok()?;
-        let password = bytes.strip_prefix(prefix.as_slice())?;
+        let password = match self.id.0 {
+            Address::Account(_) => {
+                if CredentialId::account(&self.profile, &self.pin)? != self.id {
+                    return None;
+                }
+                bytes.as_slice()
+            }
+            Address::Server(server, key) => {
+                let prefix = binding(server, key, &self.profile, &self.pin).ok()?;
+                bytes.strip_prefix(prefix.as_slice())?
+            }
+        };
         if password.is_empty() {
             return None;
         }
@@ -174,14 +222,24 @@ impl PasswordSave {
             )
             .optional()?;
         ensure!(
-            known.as_deref() == Some(pin)
-                && !pin.is_empty()
-                && profile == &self.profile
-                && current_login(db, self.server)? == *profile,
+            known.as_deref() == Some(pin) && !pin.is_empty() && profile == &self.profile,
             tr::password_save_failed()
         );
-        let id = CredentialId::new(self.server);
-        let mut data = Zeroizing::new(binding(id, profile, pin)?);
+        let Some(server) = self.server else {
+            let id = CredentialId::account(profile, pin).ok_or_else(failed)?;
+            return Ok(Write {
+                id,
+                vault,
+                data: Zeroizing::new(self.secret.as_bytes().to_vec()),
+            });
+        };
+        ensure!(
+            current_login(db, server)? == *profile,
+            tr::password_save_failed()
+        );
+        let key = Uuid::new_v4();
+        let id = CredentialId(Address::Server(server, key));
+        let mut data = Zeroizing::new(binding(server, key, profile, pin)?);
         ensure!(
             data.len() + self.secret.len() <= 2560,
             tr::password_save_failed()
@@ -189,7 +247,7 @@ impl PasswordSave {
         data.extend_from_slice(self.secret.as_bytes());
         db.execute(
             "INSERT INTO credential_refs VALUES (?1, ?2)",
-            (self.server, id.key.to_string()),
+            (server, key.to_string()),
         )
         .map_err(|_| failed())?;
         Ok(Write { id, vault, data })
@@ -198,6 +256,14 @@ impl PasswordSave {
 
 impl Write<'_> {
     pub(super) fn save_and_commit(self, tx: Transaction<'_>) -> Result<()> {
+        // Manual logins can replace a password. Commit first so rollback never removes an older value.
+        if matches!(self.id.0, Address::Account(_)) {
+            tx.commit()?;
+            return self
+                .vault
+                .save(self.id, &self.data)
+                .map_err(|_| anyhow::anyhow!(tr::vault_write_error()));
+        }
         self.vault
             .save(self.id, &self.data)
             .map_err(|_| anyhow::anyhow!(tr::password_save_failed()))?;
@@ -216,9 +282,12 @@ impl ForgetPassword {
     pub(super) fn remove(self, db: &Connection, vault: Option<&dyn CredentialStore>) -> Result<()> {
         let failed = || anyhow::anyhow!(tr::password_delete_failed());
         let vault = vault.ok_or_else(failed)?;
+        let Address::Server(server, key) = self.0.0 else {
+            return Err(failed());
+        };
         let count = db.execute(
             "DELETE FROM credential_refs WHERE server_id=?1 AND credential_id=?2",
-            (self.0.server, self.0.key.to_string()),
+            (server, key.to_string()),
         )?;
         ensure!(count == 1, tr::password_delete_failed());
         vault.remove(self.0).map_err(|_| failed())
