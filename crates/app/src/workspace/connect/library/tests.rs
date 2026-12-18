@@ -350,6 +350,32 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
     writer.edit(ServerChange::Save(None, server)).unwrap();
     drop(writer);
     let (_runtime, view, handle) = workspace(cx, open());
+    #[cfg(windows)]
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("remember-password").visible());
+        assert!(w.find_all("save-password").is_empty());
+        w.click("host", cx);
+        w.input("host-0", cx);
+        w.click("user", cx);
+        w.input("ops", cx);
+        w.click("secret", cx);
+        w.input("manual sample", cx);
+        w.render_frame(cx);
+        w.click("remember-password", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).form.remember);
+        w.click("connect", cx);
+        assert!(view.read(cx).current().unwrap().save_password.is_some());
+        assert!(vault.0.lock().unwrap().is_none());
+        view.update(cx, |v, cx| v.remove(v.tabs[0].id, w, cx));
+        w.render_frame(cx);
+        assert!(!view.read(cx).form.remember);
+        w.click("use-account-password", cx);
+        assert!(view.read(cx).current().unwrap().save_password.is_none());
+        view.update(cx, |v, cx| v.remove(v.tabs[0].id, w, cx));
+    })
+    .unwrap();
     for (button, remember, ready) in [
         ("connect", false, false),
         ("save-password", true, false),
@@ -385,6 +411,8 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
         w.click(("saved-server", 1usize), cx);
         w.render_frame(cx);
         assert!(w.find("use-password").visible());
+        assert!(w.find_all("remember-password").is_empty());
+        assert!(w.find_all("use-account-password").is_empty());
         assert!(
             w.find("use-password").bounds().right() <= w.find("forget-password").bounds().left()
         );

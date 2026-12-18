@@ -123,6 +123,7 @@ fn main() -> anyhow::Result<()> {
             cx.new(|cx| {
                 let mut workspace = workspace::Workspace::with_profiles(handle, profiles, language, window, cx);
                 workspace.file_layout = file_layout;
+                workspace.default_agent(window,cx);
                 workspace
             })
         })

@@ -17,6 +17,15 @@ impl Workspace {
         let typed = self.form.secret.read(cx).value();
         let selected = || self.server_for(&profile).map(|s| s.id);
         let pending = match action {
+            #[cfg(windows)]
+            LoginAction::Manual
+                if self.form.remember
+                    && self.form.library.selected_id().is_none()
+                    && profile.key.is_none()
+                    && !typed.is_empty() =>
+            {
+                Some(self.profiles.remember_account(&profile, &typed)?)
+            }
             LoginAction::Manual => None,
             LoginAction::Saved(id, expected) => {
                 anyhow::ensure!(
