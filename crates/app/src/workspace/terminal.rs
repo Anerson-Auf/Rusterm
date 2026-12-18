@@ -2,6 +2,9 @@ use super::*;
 use rusterm_terminal::Mouse;
 use rusterm_terminal::{Key, Size as GridSize};
 
+#[cfg(test)]
+mod tests;
+
 const CELL: f32 = 9.;
 const LINE: f32 = 19.;
 

@@ -1,0 +1,99 @@
+use super::super::{Profiles, Target, Workspace, appearance};
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Entity, TestAppContext, base::Root, px, size, test::TestWindowExt,
+};
+use std::time::Instant;
+
+fn workspace(
+    cx: &mut TestAppContext,
+) -> (tokio::runtime::Runtime, Entity<Workspace>, AnyWindowHandle) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        appearance::apply(appearance::default_palette(), cx);
+    });
+    // The runtime stays parked. Tests supply VT output directly.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut view = None;
+    let handle = cx.open_window(size(px(1140.), px(744.)), |w, cx| {
+        let workspace = cx.new(|cx| {
+            Workspace::with_profiles(
+                runtime.handle().clone(),
+                Ok(Profiles::default()),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        view = Some(workspace.clone());
+        Root::new(workspace, w, cx)
+    });
+    (runtime, view.unwrap(), handle.into())
+}
+
+#[gpui_kit::test]
+#[ignore = "measures GPUI test frames with 30 populated terminal tabs"]
+fn measure_terminal_frames(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        for i in 0..30 {
+            view.update(cx, |v, cx| {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+            });
+            w.render_frame(cx);
+            view.update(cx, |v, cx| {
+                let tab = v.current_mut().unwrap();
+                let rows = tab.screen.size().rows;
+                for line in 1..=rows {
+                    let prefix = format!("\x1b[{line};1H\x1b[32mOK\x1b[0m");
+                    let text = format!(
+                        "{prefix}  node {i:02}  worker {line:02}  08:14:03  local queue empty"
+                    );
+                    tab.screen.feed(text.as_bytes());
+                }
+                cx.notify();
+            });
+            w.render_frame(cx);
+        }
+
+        let size = view.read(cx).current().unwrap().screen.size();
+        eprintln!(
+            "{}x{} cells, scale {}",
+            size.cols,
+            size.rows,
+            w.scale_factor()
+        );
+        for case in ["unchanged", "cursor row", "switch", "scroll"] {
+            let mut timings = Vec::new();
+            for frame in 0..120 {
+                let start = Instant::now();
+                view.update(cx, |v, cx| {
+                    match case {
+                        "unchanged" => {}
+                        "cursor row" => {
+                            let text = format!("\rprogress {frame:03}");
+                            v.current_mut().unwrap().screen.feed(text.as_bytes());
+                        }
+                        "switch" => {
+                            let id = v.tabs[frame % v.tabs.len()].id;
+                            v.switch(Some(id), w, cx);
+                        }
+                        _ => {
+                            let line = b"\r\n\x1b[32mOK\x1b[0m  next event";
+                            v.current_mut().unwrap().screen.feed(line);
+                        }
+                    }
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                timings.push(start.elapsed().as_micros());
+            }
+            timings.sort_unstable();
+            eprintln!("{case} p95 {} us", timings[113]);
+        }
+    })
+    .unwrap();
+}
