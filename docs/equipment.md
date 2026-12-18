@@ -20,6 +20,18 @@ The list can contain up to 5,000 distinct IPv4 or IPv6 addresses. The file size 
 
 Enter the username, password and one command per line. Each line uses a separate SSH exec channel. A directory change on one line has no effect on the next. Review the device and command counts before confirming.
 
-Rusterm waits two seconds between devices. At the end of a pass it waits 30 seconds, then retries only the hosts it could not reach. A device that completed all commands drops out of the queue.
+Rusterm waits two seconds between devices. At the end of a pass it waits 30 seconds, then retries only the hosts it could not reach. A device that completed all commands drops out of the queue. Between passes the status line shows the number of offline devices and an estimated countdown to the next pass.
 
 A rejected login, changed host key or uncertain command result stops the run. Check the affected device before starting again. Stopping a run cannot undo a command the server has already received.
+
+## Filter devices
+
+Choose All, In queue, Offline, Needs attention or Checked. Needs attention includes sign-in problems, changed host keys and commands with an uncertain result.
+
+Check starts a run for eligible devices in the current filter. Review the count in the confirmation dialog. Switching filters after the run starts only changes the view. The queue keeps its original set of devices.
+
+## Save a report
+
+Select a filter and click XLSX. The report captures all matching rows at that moment, including rows outside the visible part of the list. Choose a new file name. Rusterm leaves existing files untouched.
+
+The worksheet contains IP address, device name, time of the last status update in UTC and result. Untouched rows have a blank timestamp. Device names stay text, including leading zeros and names starting with an equals sign. The report excludes credentials, commands and terminal output.
