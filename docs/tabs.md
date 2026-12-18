@@ -2,7 +2,7 @@
 
 Use the pin beside a tab name to move it to the front. Pinning keeps the current session active. In wide windows the pinned group scrolls separately so you can keep a server in view while working through the other tabs. In a narrow window all tabs share one strip, with pins first.
 
-Drag a tab label onto another tab in the same group to put it in that position. Use the pin button to change groups. Closing a pinned session works the same way as closing any other session.
+Drag a tab label onto another tab in the same group to put it in that position. Use the pin button to change groups. The pin replaces the close button on a pinned tab. Right-click a tab for Pin, Duplicate or Close. Duplicating an SSH tab reopens its connection form with the password field empty.
 
 | Shortcut | Action |
 | --- | --- |

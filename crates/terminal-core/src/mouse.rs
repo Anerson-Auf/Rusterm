@@ -42,14 +42,32 @@ impl Screen {
             ),
         };
         let code = button + u8::from(ctrl) * 16 + u8::from(alt) * 8;
+        if repeat == 0 {
+            return None;
+        }
         let bytes = if sgr {
             let end = if action == Mouse::Release { 'm' } else { 'M' };
             format!("\x1b[<{code};{x};{y}{end}").into_bytes()
+        } else if mode.contains(TermMode::UTF8_MOUSE) {
+            // DECSET 1005 encodes each position plus 32 in at most two UTF-8 bytes.
+            if x > 2015 || y > 2015 {
+                return None;
+            }
+            let mut report = String::with_capacity(8);
+            report.push_str("\x1b[M");
+            report.push(char::from(code + 32));
+            report.push(char::from_u32((x + 32) as u32)?);
+            report.push(char::from_u32((y + 32) as u32)?);
+            report.into_bytes()
         } else if x <= 223 && y <= 223 {
             vec![27, b'[', b'M', code + 32, x as u8 + 32, y as u8 + 32]
         } else {
             return None;
         };
-        Some(bytes.repeat(repeat))
+        Some(if repeat == 1 {
+            bytes
+        } else {
+            bytes.repeat(repeat)
+        })
     }
 }

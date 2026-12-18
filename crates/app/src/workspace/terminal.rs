@@ -1,12 +1,17 @@
 use super::*;
-use rusterm_terminal::Mouse;
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use rusterm_terminal::{Key, Size as GridSize, Style};
+use rusterm_terminal::{Mouse, SelectionUnit};
 
+pub(super) mod find;
 #[cfg(test)]
 mod tests;
 
-const CELL: f32 = 9.;
-const LINE: f32 = 19.;
+mod metrics;
+mod worker;
+use metrics::Metrics;
+use rusterm_terminal::CursorShape;
+pub(super) use worker::{Worker, output_batch};
 
 fn rect(window: &mut Window, origin: Point<Pixels>, width: f32, height: f32, color: u32) {
     window.paint_quad(fill(
@@ -23,7 +28,7 @@ const MAX_LINES: usize = 512 * 1024 / size_of::<ShapedLine>();
 pub(super) struct FrameCache {
     rows: Vec<Vec<Span>>,
     retained: usize,
-    scale: f32,
+    metrics: Metrics,
 }
 
 struct Span {
@@ -39,12 +44,8 @@ enum Glyphs {
     Uncached(SharedString),
 }
 
-fn shape(value: SharedString, style: Style, window: &Window) -> ShapedLine {
-    let mut face = font(if cfg!(windows) {
-        "Consolas"
-    } else {
-        "monospace"
-    });
+fn shape(value: SharedString, style: Style, metrics: &Metrics, window: &Window) -> ShapedLine {
+    let mut face = font(metrics.family.clone());
     if style.bold {
         face.weight = FontWeight::BOLD;
     }
@@ -59,23 +60,22 @@ fn shape(value: SharedString, style: Style, window: &Window) -> ShapedLine {
         underline: None,
         strikethrough: None,
     };
-    let force = value.is_ascii().then(|| px(CELL));
+    let force = value.is_ascii().then(|| px(metrics.cell));
     window
         .text_system()
-        .shape_line(value, px(16.), &[text], force)
+        .shape_line(value, px(metrics.size), &[text], force)
 }
 
 impl FrameCache {
-    fn update(&mut self, screen: &mut Screen, focused: bool, window: &Window) {
+    fn update(&mut self, screen: &Worker, focused: bool, window: &Window) {
         let height = usize::from(screen.size().rows);
-        let reset = self.rows.len() != height || window.scale_factor() != self.scale;
+        let reset = self.rows.len() != height;
         if reset {
-            self.scale = window.scale_factor();
             self.rows.clear();
             self.rows.resize_with(height, Vec::new);
             self.retained = 0;
         }
-        screen.update_rows(focused, reset, |index, runs| {
+        for (index, runs) in screen.snapshot(focused, reset) {
             let row = &mut self.rows[index];
             self.retained -= row
                 .iter()
@@ -87,7 +87,12 @@ impl FrameCache {
                     Glyphs::Blank
                 } else if self.retained < MAX_LINES {
                     self.retained += 1;
-                    Glyphs::Cached(Box::new(shape(run.text.into(), run.style, window)))
+                    Glyphs::Cached(Box::new(shape(
+                        run.text.into(),
+                        run.style,
+                        &self.metrics,
+                        window,
+                    )))
                 } else {
                     Glyphs::Uncached(run.text.into())
                 };
@@ -98,83 +103,180 @@ impl FrameCache {
                     text,
                 }
             }));
-        });
+        }
     }
 
-    fn paint(&self, background: u32, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    fn paint(
+        &self,
+        background: u32,
+        cursor: u32,
+        origin: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let cell = self.metrics.cell;
+        let line_height = self.metrics.line;
+        let stroke = (self.metrics.scale * 1.5).round().max(1.) / self.metrics.scale;
         for (index, row) in self.rows.iter().enumerate() {
             for run in row {
-                let start = origin + point(px(run.col as f32 * CELL), px(index as f32 * LINE));
+                let start =
+                    origin + point(px(run.col as f32 * cell), px(index as f32 * line_height));
                 let style = run.style;
-                let width = run.width as f32 * CELL;
+                let width = run.width as f32 * cell;
                 if style.bg != background {
-                    rect(window, start, width, LINE, style.bg);
+                    rect(window, start, width, line_height, style.bg);
                 }
                 if style.underline {
                     rect(
                         window,
-                        start + point(px(0.), px(LINE - 2.)),
+                        start + point(px(0.), px(line_height - 2.)),
                         width,
                         1.,
                         style.fg,
                     );
                 }
                 if style.strike {
-                    rect(window, start + point(px(0.), px(10.)), width, 1., style.fg);
+                    rect(
+                        window,
+                        start + point(px(0.), px(line_height * 0.5)),
+                        width,
+                        1.,
+                        style.fg,
+                    );
                 }
 
+                match style.cursor {
+                    Some(CursorShape::Beam) => rect(window, start, stroke, line_height, cursor),
+                    Some(CursorShape::Underline) => rect(
+                        window,
+                        start + point(px(0.), px(line_height - stroke)),
+                        width,
+                        stroke,
+                        cursor,
+                    ),
+                    _ => {}
+                }
                 let line = match &run.text {
                     Glyphs::Blank => continue,
                     Glyphs::Cached(line) => &**line,
-                    Glyphs::Uncached(value) => &shape(value.clone(), style, window),
+                    Glyphs::Uncached(value) => &shape(value.clone(), style, &self.metrics, window),
                 };
-                let _ = line.paint(start, px(LINE), TextAlign::Left, None, window, cx);
+                let _ = line.paint(start, px(line_height), TextAlign::Left, None, window, cx);
             }
         }
     }
 }
 
+pub(super) struct Preview {
+    screen: Worker,
+    frame: FrameCache,
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        let mut screen = Screen::default();
+        screen.resize(GridSize { cols: 48, rows: 2 });
+        screen.feed(b"$ cd /srv/app\r\n$ ls -lh ");
+        Self {
+            screen: Worker::new(screen),
+            frame: FrameCache::default(),
+        }
+    }
+}
+
+impl Preview {
+    pub(super) fn paint(
+        &mut self,
+        colors: rusterm_terminal::TerminalColors,
+        text: &rusterm_session::appearance::Typography,
+        bounds: Bounds<Pixels>,
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        self.screen.with(|screen| screen.set_colors(colors));
+        self.frame.configure(&self.screen, text, bounds.size, w);
+        self.frame.update(&self.screen, true, w);
+        self.frame
+            .paint(colors.background, colors.cursor, bounds.origin, w, cx);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Edit {
+    Copy,
+    Paste,
+    SelectAll,
+}
+
 impl Workspace {
+    fn edit_terminal(&mut self, action: Edit, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.current_mut() else {
+            return;
+        };
+        match action {
+            Edit::Copy => {
+                if let Some(text) = tab.screen.selected() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
+            Edit::Paste if tab.state.ready() => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.paste_text(text, w, cx);
+                }
+            }
+            Edit::Paste => return,
+            Edit::SelectAll => tab.screen.with(Screen::select_all),
+        }
+        cx.notify();
+    }
+
     fn mouse(
         &mut self,
         position: Point<Pixels>,
         action: Mouse,
+        clicks: usize,
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) {
         let offset = position - self.origin;
-        let col = f32::from(offset.x).max(0.) / CELL;
-        let row = (f32::from(offset.y).max(0.) / LINE) as usize;
         let Some(tab) = self.current_mut() else {
             return;
         };
-        if !modifiers.shift && tab.state.ready() && tab.screen.reports_mouse() {
-            if let Some(bytes) =
-                tab.screen
-                    .mouse(action, col as usize, row, modifiers.control, modifiers.alt)
-            {
-                tab.send(bytes);
+        let metrics = &tab.terminal.metrics;
+        let col = f32::from(offset.x).max(0.) / metrics.cell.max(1.);
+        let row = (f32::from(offset.y).max(0.) / metrics.line.max(1.)) as usize;
+        let ready = tab.state.ready();
+        let data = tab.screen.with(|screen| {
+            if !modifiers.shift && ready && screen.reports_mouse() {
+                return screen.mouse(action, col as usize, row, modifiers.control, modifiers.alt);
             }
-            return;
-        }
-        match action {
-            Mouse::Wheel(lines) => {
-                if let Some(bytes) = tab.screen.scroll(lines) {
-                    tab.send(bytes);
+            match action {
+                Mouse::Wheel(lines) => screen.scroll(lines),
+                Mouse::Press | Mouse::Drag => {
+                    screen.select(
+                        col as usize,
+                        row,
+                        col.fract() >= 0.5,
+                        action == Mouse::Press,
+                    );
+                    match clicks {
+                        2 => screen.expand_selection(SelectionUnit::Word),
+                        3.. => screen.expand_selection(SelectionUnit::Line),
+                        _ => {}
+                    }
+                    None
                 }
+                Mouse::Release => None,
             }
-            Mouse::Press | Mouse::Drag => tab.screen.select(
-                col as usize,
-                row,
-                col.fract() >= 0.5,
-                action == Mouse::Press,
-            ),
-            Mouse::Release => return,
+        });
+        if let Some(bytes) = data {
+            tab.send(bytes);
         }
         cx.notify();
     }
 
     fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let find_open = self.find.is_some();
         let Some(tab) = self.current_mut() else {
             return;
         };
@@ -184,30 +286,30 @@ impl Workspace {
             return;
         }
         let chord = m.control && m.shift;
-        if chord && key.key == "c" {
-            if let Some(text) = tab.screen.selected() {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-            }
+        if chord && key.key == "f" {
+            self.open_find(w, cx);
+        } else if key.key == "escape" && find_open {
+            self.close_find(w, cx);
+        } else if chord && key.key == "c" {
+            self.edit_terminal(Edit::Copy, w, cx);
         } else if (chord && key.key == "v") || (m.shift && key.key == "insert") {
-            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                if text.len() > 1024 * 1024 {
-                    tab.error = Some(tr::paste_limit().into());
-                } else {
-                    tab.screen.bottom();
-                    tab.send(tab.screen.paste(&text));
-                }
-            }
+            self.edit_terminal(Edit::Paste, w, cx);
         } else if m.shift && matches!(key.key.as_str(), "pageup" | "pagedown") {
             let delta = if key.key == "pageup" { 1 } else { -1 };
-            let _ = tab.screen.scroll(delta * i32::from(tab.screen.size().rows));
-        } else if let Some(data) = tab.screen.key(Key {
-            name: &key.key,
-            text: key.key_char.as_deref(),
-            ctrl: m.control,
-            shift: m.shift,
-            alt: m.alt,
+            tab.screen.with(|screen| {
+                let _ = screen.scroll(delta * i32::from(screen.size().rows));
+            });
+        } else if let Some(data) = tab.screen.with(|screen| {
+            let data = screen.key(Key {
+                name: &key.key,
+                text: key.key_char.as_deref(),
+                ctrl: m.control,
+                shift: m.shift,
+                alt: m.alt,
+            })?;
+            screen.bottom();
+            Some(data)
         }) {
-            tab.screen.bottom();
             tab.send(data);
         } else {
             return;
@@ -234,22 +336,38 @@ impl Workspace {
                     let Some(tab) = this.current_mut().filter(|t| t.id == id) else {
                         return;
                     };
-                    let size = GridSize {
-                        cols: ((f32::from(bounds.size.width) / CELL) as u16).clamp(2, 1000),
-                        rows: ((f32::from(bounds.size.height) / LINE) as u16).clamp(1, 500),
-                    };
-                    if tab.state.ready() && tab.screen.resize(size) {
+                    let size = tab.terminal.configure(
+                        &tab.screen,
+                        tab.options
+                            .typography
+                            .as_ref()
+                            .unwrap_or_else(|| appearance::typography(cx)),
+                        bounds.size,
+                        w,
+                    );
+                    if tab.state.ready() && tab.screen.with(|screen| screen.resize(size)) {
                         tab.session.resize(size);
                         cx.notify();
                     }
-                    tab.terminal.update(&mut tab.screen, focused, w);
+                    tab.terminal.update(&tab.screen, focused, w);
+                    let colors = tab.screen.colors();
+                    let cursor = if focused {
+                        colors.cursor
+                    } else {
+                        colors.foreground
+                    };
                     tab.terminal
-                        .paint(tab.screen.colors().background, bounds.origin, w, cx);
+                        .paint(colors.background, cursor, bounds.origin, w, cx);
                 });
             },
         )
         .size_full();
+        let owner = cx.weak_entity();
+        let session = tab.session.id;
+        let can_copy = tab.screen.with(|screen| screen.has_selection());
+        let can_paste = tab.state.ready();
         let terminal = div()
+            .id(("terminal", id))
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -264,30 +382,52 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    this.find = None;
                     this.focus.focus(w, cx);
-                    this.mouse(e.position, Mouse::Press, e.modifiers, cx);
+                    this.mouse(e.position, Mouse::Press, e.click_count, e.modifiers, cx);
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseUpEvent, _, cx| {
-                    this.mouse(e.position, Mouse::Release, e.modifiers, cx);
+                    this.mouse(e.position, Mouse::Release, 0, e.modifiers, cx);
                 }),
             )
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
                 if e.pressed_button == Some(MouseButton::Left) {
-                    this.mouse(e.position, Mouse::Drag, e.modifiers, cx);
+                    this.mouse(e.position, Mouse::Drag, 0, e.modifiers, cx);
                 }
             }))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
-                let delta = f32::from(e.delta.pixel_delta(px(LINE)).y) / LINE;
+                let Some(tab) = this.current() else { return };
+                let line = tab.terminal.metrics.line.max(1.);
+                let delta = f32::from(e.delta.pixel_delta(px(line)).y) / line;
                 if delta != 0. {
                     let lines = (delta.abs().ceil() * delta.signum()) as i32;
-                    this.mouse(e.position, Mouse::Wheel(lines), e.modifiers, cx);
+                    this.mouse(e.position, Mouse::Wheel(lines), 0, e.modifiers, cx);
                 }
                 cx.stop_propagation();
             }))
-            .child(surface);
+            .child(surface)
+            .context_menu(move |menu, _, _| {
+                let item = |label, action, enabled: bool| {
+                    let owner = owner.clone();
+                    PopupMenuItem::new(label)
+                        .disabled(!enabled)
+                        .on_click(move |_, w, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                if this.current().is_some_and(|tab| tab.session.id == session) {
+                                    this.edit_terminal(action, w, cx);
+                                }
+                            });
+                        })
+                };
+                menu.item(item(tr::copy_action(), Edit::Copy, can_copy))
+                    .item(item(tr::paste_action(), Edit::Paste, can_paste))
+                    .separator()
+                    .item(item(tr::select_all(), Edit::SelectAll, true))
+            })
+            .occlude(true);
         let mut top = row()
             .flex_shrink_0()
             .h(px(38.))
@@ -295,27 +435,20 @@ impl Workspace {
             .border_b_1()
             .border_color(rgb(colors(cx).border))
             .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(if tab.state.ready() {
-                        colors(cx).palette.accent
-                    } else {
-                        colors(cx).muted
-                    }))
-                    .child(if tab.state.closed() {
-                        tab.state.label()
-                    } else if tab.profile.is_some() {
-                        "SSH"
-                    } else {
-                        "PTY"
-                    }),
+                Icon::new(IconName::SquareTerminal)
+                    .small()
+                    .text_color(rgb(colors(cx).palette.accent)),
             )
             .child(div().flex_1().min_w_0().truncate().child(tab.label()))
-            .child(muted(cx).child(format!(
-                "{} × {}",
-                tab.screen.size().cols,
-                tab.screen.size().rows
-            )));
+            .when(tab.state.closed(), |r| {
+                r.child(muted(cx).child(tab.state.label()))
+            });
+        if tab.files.layout != files::Layout::Files {
+            top = top.child(
+                icon("terminal-find", IconName::Search, tr::open_find())
+                    .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
+            );
+        }
         if tab.state.closed() {
             if let SessionState::Failed(error) = &tab.state {
                 let detail = error.detail.clone();
@@ -336,10 +469,12 @@ impl Workspace {
                 );
             }
             let profile = tab.profile.clone();
+            let server_id = tab.server_id;
             top = top.child(Button::new("retry").small().label(tr::reopen()).on_click(
                 cx.listener(move |this, _, w, cx| {
                     if let Some(p) = &profile {
                         this.load_profile(p, w, cx);
+                        this.restore_server(server_id, p);
                         this.retry = Some(id);
                     } else {
                         this.retry = Some(id);
@@ -347,8 +482,6 @@ impl Workspace {
                     }
                 }),
             ));
-        } else if tab.profile.is_some() {
-            top = top.child(self.file_modes(tab, w, cx));
         }
         let mut body = row()
             .flex_1()
@@ -357,14 +490,17 @@ impl Workspace {
             .items_stretch()
             .on_drag_move(cx.listener(Self::resize_files));
         if tab.files.layout != files::Layout::Files {
-            body = body.child(terminal);
+            let header = match &self.find {
+                Some(find) => find.render(cx),
+                None => top,
+            };
+            body = body.child(column().flex_1().child(header).child(terminal));
         }
         if tab.files.layout != files::Layout::Terminal {
             body = body.child(self.workspace_files(tab, w, cx));
         }
         column()
             .flex_1()
-            .child(top)
             .when_some(tab.error.clone(), |d, e| {
                 d.child(
                     row()

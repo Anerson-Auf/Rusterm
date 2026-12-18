@@ -95,7 +95,8 @@ impl Screen {
                 bg = palette.selection;
                 fg = palette.foreground;
             }
-            if content.cursor.point == point && content.cursor.shape != CursorShape::Hidden {
+            let cursor = (content.cursor.point == point).then_some(content.cursor.shape);
+            if matches!(cursor, Some(CursorShape::Block | CursorShape::HollowBlock)) {
                 bg = if focused {
                     palette.cursor
                 } else {
@@ -110,6 +111,8 @@ impl Screen {
                 italic: f.contains(Flags::ITALIC),
                 underline: f.intersects(Flags::ALL_UNDERLINES),
                 strike: f.contains(Flags::STRIKEOUT),
+                cursor: cursor
+                    .filter(|shape| matches!(shape, CursorShape::Beam | CursorShape::Underline)),
             };
             let ch = if f.contains(Flags::HIDDEN) || cell.c.is_control() {
                 ' '
@@ -130,7 +133,12 @@ impl Screen {
                 continue;
             }
             merge = simple;
-            if ch == ' ' && bg == palette.background && !style.underline && !style.strike {
+            if ch == ' '
+                && bg == palette.background
+                && !style.underline
+                && !style.strike
+                && style.cursor.is_none()
+            {
                 continue;
             }
             let mut text = ch.to_string();

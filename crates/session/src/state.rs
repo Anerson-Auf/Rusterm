@@ -15,6 +15,10 @@ pub enum Failure {
     HostKeyChanged,
     Authentication,
     PrivateKey,
+    SavedPassword,
+    AgentUnavailable,
+    AgentKeyMissing,
+    AgentSigningFailed,
     Shell,
     Local,
     InputOverflow,
@@ -34,6 +38,10 @@ impl SessionError {
             Some(SshError::AuthenticationRejected | SshError::AuthenticationFailed(_)) => {
                 Failure::Authentication
             }
+            Some(SshError::PasswordUnavailable) => Failure::SavedPassword,
+            Some(SshError::AgentUnavailable) => Failure::AgentUnavailable,
+            Some(SshError::AgentKeyMissing) => Failure::AgentKeyMissing,
+            Some(SshError::AgentSigningFailed) => Failure::AgentSigningFailed,
             Some(SshError::PrivateKeyLoadFailed(_) | SshError::KeyReaderStopped) => {
                 Failure::PrivateKey
             }
@@ -100,6 +108,10 @@ impl SessionState {
                 Failure::HostKeyChanged => tr::host_key_changed(),
                 Failure::Authentication => tr::auth_error(),
                 Failure::PrivateKey => tr::key_error(),
+                Failure::SavedPassword => tr::password_unavailable(),
+                Failure::AgentUnavailable => tr::agent_unavailable(),
+                Failure::AgentKeyMissing => tr::agent_missing(),
+                Failure::AgentSigningFailed => tr::agent_declined(),
                 Failure::Shell => tr::shell_error(),
                 Failure::Local => tr::local_error(),
                 Failure::InputOverflow => tr::input_overflow(),

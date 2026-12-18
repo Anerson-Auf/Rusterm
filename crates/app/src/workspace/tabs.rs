@@ -1,5 +1,6 @@
 use super::*;
 use gpui_kit::base::{VirtualListScrollHandle, h_virtual_list};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use std::rc::Rc;
 
 #[cfg(test)]
@@ -33,7 +34,7 @@ impl Lane {
 }
 
 pub(super) struct Strip {
-    pinned: usize,
+    pub(super) pinned: usize,
     width: Pixels,
     pins: Lane,
     tabs: Lane,
@@ -61,6 +62,7 @@ impl Strip {
 
 #[derive(Clone)]
 struct DragTab {
+    index: usize,
     workspace: EntityId,
     id: usize,
     label: SharedString,
@@ -98,7 +100,7 @@ impl Workspace {
         }
     }
 
-    fn pin_tab(&mut self, id: usize, cx: &mut Context<Self>) {
+    pub(super) fn pin_tab(&mut self, id: usize, cx: &mut Context<Self>) {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
@@ -114,7 +116,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+    pub(super) fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         let (Some(a), Some(b)) = (
             self.tabs.iter().position(|t| t.id == from),
             self.tabs.iter().position(|t| t.id == to),
@@ -213,7 +215,7 @@ impl Workspace {
                     .filter_map(|index| {
                         let i = index + start;
                         let tab = this.tabs.get(i)?;
-                        Some(this.tab_button(tab, i < this.strip.pinned, cx))
+                        Some(this.tab_button(tab, i, cx))
                     })
                     .collect()
             },
@@ -224,7 +226,10 @@ impl Workspace {
         .h(px(32.))
     }
 
-    fn tab_button(&self, tab: &Tab, pinned: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn tab_button(&self, tab: &Tab, index: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let pinned = index < self.strip.pinned;
+        let view = cx.weak_entity();
+        let scheme = colors(cx);
         let id = tab.id;
         let active = self.active == Some(id);
         let name = SharedString::from(tab.label());
@@ -234,9 +239,9 @@ impl Workspace {
             tr::pin_tab()
         };
         let pin_color = if pinned {
-            colors(cx).palette.accent
+            scheme.palette.accent
         } else {
-            colors(cx).muted
+            scheme.muted
         };
         let workspace = cx.entity_id();
         row()
@@ -246,17 +251,25 @@ impl Workspace {
             .h_full()
             .pr_1()
             .min_w_0()
-            .rounded_md()
-            .when(active, |r| r.bg(rgb(colors(cx).selection)))
+            .border_r_1()
+            .border_color(rgb(scheme.border))
+            .when(active, |r| {
+                r.bg(rgb(scheme.palette.background))
+                    .border_t_2()
+                    .border_color(rgb(scheme.palette.accent))
+            })
             .drag_over::<DragTab>(move |style, drag, _, cx| {
-                if drag.workspace == workspace && drag.id != id && drag.pinned == pinned {
-                    style
-                        .bg(rgb(colors(cx).hover))
-                        .border_b_2()
-                        .border_color(rgb(colors(cx).palette.accent))
-                } else {
-                    style
+                if drag.workspace != workspace || drag.id == id || drag.pinned != pinned {
+                    return style;
                 }
+                let scheme = colors(cx);
+                let edge = if drag.index < index {
+                    style.border_r_2()
+                } else {
+                    style.border_l_2()
+                };
+                edge.border_color(rgb(scheme.palette.accent))
+                    .bg(rgb(scheme.selection))
             })
             .on_drop(cx.listener(move |this, drag: &DragTab, _, cx| {
                 if drag.workspace == workspace {
@@ -272,6 +285,7 @@ impl Workspace {
                     .min_w_0()
                     .on_drag(
                         DragTab {
+                            index,
                             workspace,
                             id,
                             label: name.clone(),
@@ -285,15 +299,22 @@ impl Workspace {
                             .small()
                             .flex_1()
                             .min_w_0()
-                            .label(name.clone())
+                            .label(
+                                tab.profile
+                                    .as_ref()
+                                    .map(|p| SharedString::from(p.host.clone()))
+                                    .unwrap_or_else(|| name.clone()),
+                            )
                             .tooltip(name)
                             .aria_selected(active)
-                            .when(!tab.state.ready(), |b| {
-                                b.icon(if tab.state.closed() {
-                                    IconName::CircleX
-                                } else {
-                                    IconName::Loader
-                                })
+                            .icon(if tab.state.closed() {
+                                IconName::CircleX
+                            } else if tab.state.ready() && tab.profile.is_some() {
+                                IconName::HardDrive
+                            } else if tab.state.ready() {
+                                IconName::SquareTerminal
+                            } else {
+                                IconName::Loader
                             })
                             .on_click(
                                 cx.listener(move |this, _, w, cx| this.switch(Some(id), w, cx)),
@@ -301,7 +322,7 @@ impl Workspace {
                     ),
             )
             .child(
-                Button::new(("pin-tab", id))
+                Button::new((if pinned { "unpin" } else { "pin-tab" }, id))
                     .ghost()
                     .small()
                     .icon(self.strip.pin.clone().text_color(rgb(pin_color)))
@@ -310,9 +331,46 @@ impl Workspace {
                     .aria_selected(pinned)
                     .on_click(cx.listener(move |this, _, _, cx| this.pin_tab(id, cx))),
             )
-            .child(
-                icon(("close", id), IconName::Close, tr::close_tab())
-                    .on_click(cx.listener(move |this, _, w, cx| this.close(id, w, cx))),
-            )
+            .when(!pinned, |r| {
+                r.child(
+                    icon(("close", id), IconName::Close, tr::close_tab())
+                        .on_click(cx.listener(move |this, _, w, cx| this.close(id, w, cx))),
+                )
+            })
+            .context_menu(move |menu, _, _| {
+                let pin = view.clone();
+                let duplicate = view.clone();
+                let close = view.clone();
+                menu.item(
+                    PopupMenuItem::new(if pinned {
+                        tr::unpin_tab()
+                    } else {
+                        tr::pin_tab()
+                    })
+                    .on_click(move |_, _, cx| {
+                        let _ = pin.update(cx, |v, cx| v.pin_tab(id, cx));
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new(tr::duplicate_tab()).on_click(move |_, w, cx| {
+                        let _ = duplicate.update(cx, |v, cx| {
+                            let Some(tab) = v.tabs.iter().find(|t| t.id == id) else {
+                                return;
+                            };
+                            if let Some(p) = tab.profile.clone() {
+                                v.load_profile(&p, w, cx);
+                            } else {
+                                v.start(Target::Local, w, cx);
+                            }
+                        });
+                    }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(tr::close_tab()).on_click(move |_, w, cx| {
+                        let _ = close.update(cx, |v, cx| v.close(id, w, cx));
+                    }),
+                )
+            })
     }
 }
