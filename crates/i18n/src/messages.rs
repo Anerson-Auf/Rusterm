@@ -46,6 +46,17 @@ labels! {
     end: "End session", "Завершить";
     close_tab: "Close tab", "Закрыть вкладку";
     palette: "Color palette", "Цветовая палитра";
+    infrastructure: "Infrastructure", "Инфраструктура";
+    servers: "Servers", "Серверы";
+    find_server: "Find a server, tab or action", "Найти сервер, вкладку или действие";
+    no_matches: "No matches", "Совпадений нет";
+    action: "Action", "Действие";
+    open_tab: "Open tab", "Вкладка";
+    previous_tab: "Previous tab · Ctrl+Shift+Tab", "Предыдущая вкладка · Ctrl+Shift+Tab";
+    next_tab: "Next tab · Ctrl+Tab", "Следующая вкладка · Ctrl+Tab";
+    pin_tab: "Pin tab", "Закрепить вкладку";
+    unpin_tab: "Unpin tab", "Открепить вкладку";
+    duplicate_tab: "Duplicate tab", "Дублировать вкладку";
     equipment: "Devices", "Оборудование";
     local: "Local", "Локальный";
     new_connection: "New connection (Ctrl+Shift+T)", "Новое подключение (Ctrl+Shift+T)";
@@ -79,7 +90,6 @@ labels! {
     connect: "Connect", "Подключиться";
     key: "Key", "Ключ";
     password: "Password", "Пароль";
-    servers: "Servers", "Серверы";
     saved_servers: "Saved", "Мои";
     favorites: "Favorites", "Избранное";
     recent: "Recent", "Недавние";
@@ -105,6 +115,13 @@ labels! {
     saving: "Saving…", "Сохранение…";
     trust_connect: "Trust and connect", "Доверять и подключиться";
     paste_limit: "Paste up to 1 MiB of text", "Для вставки выбери текст до 1 МиБ";
+    paste_control: "Paste blocked. Remove control characters from the text.", "Вставка заблокирована. Убери управляющие символы из текста.";
+    paste_warning: "Line breaks can run commands immediately. Check the text and destination before pasting.", "Переносы строк могут сразу запустить команды. Перед вставкой проверь текст и адрес подключения.";
+    paste_marks: "↵ marks a line break, ⇥ marks a tab", "↵ означает перенос строки, ⇥ означает табуляцию";
+    copy_action: "Copy", "Копировать";
+    paste_action: "Paste", "Вставить";
+    select_all: "Select all", "Выделить всё";
+    paste_content: "Clipboard preview", "Предпросмотр вставки";
     details: "Details", "Детали";
     session_error: "Session error", "Ошибка сеанса";
     reopen: "Reconnect", "Открыть снова";
@@ -171,6 +188,11 @@ labels! {
     terminal: "Terminal", "Терминал";
     together: "Split", "Вместе";
     files: "Files", "Файлы";
+    transfers: "Transfers", "Передачи";
+    history: "History", "История";
+    transfer_error: "Transfer failed", "Ошибка передачи";
+    toggle_transfers: "Toggle transfer details", "Свернуть или раскрыть передачи";
+    remove_queued: "Remove from queue", "Убрать из очереди";
     transfer: "Transfer", "Передача";
     reading_folder: "Reading folder", "Чтение папки";
     stop_queue: "Stop queue", "Остановить очередь";
@@ -229,11 +251,27 @@ labels! {
     use_utf8: "Save the list as UTF-8", "Сохрани список в UTF-8";
     inventory_type: "Choose XLSX, XLS, TXT, CSV or TSV", "Выбери XLSX, XLS, TXT, CSV или TSV";
     empty_inventory: "No devices in the file", "В файле нет оборудования";
+    checks_partial: "Run finished. Some devices remain unchecked.", "Запуск завершён. Часть устройств осталась без проверки.";
+    filter_all: "All", "Все";
+    filter_waiting: "In queue", "В очереди";
+    filter_offline: "Offline", "Недоступны";
+    filter_issues: "Needs attention", "Проблемы";
+    filter_checked: "Checked", "Проверены";
+    no_matching_devices: "No devices match this filter.", "Устройств с таким статусом нет.";
+    report_name: "Device", "Устройство";
+    report_time: "Updated (UTC)", "Обновлено (UTC)";
+    report_result: "Result", "Результат";
+    report_export: "Save filtered devices as XLSX", "Сохранить отфильтрованные устройства в XLSX";
+    report_saving: "Saving report…", "Сохранение отчёта…";
+    report_exists: "File already exists. Choose a new name.", "Файл уже существует. Выбери другое имя.";
+    report_extension: "Use the .xlsx extension.", "Укажи расширение .xlsx.";
+    report_failed: "Could not save the report.", "Не удалось сохранить отчёт.";
     pending: "Unchecked", "Не проверен";
     device_connecting: "Connecting…", "Подключение…";
     offline: "Offline", "Недоступен";
     untrusted: "SSH sign-in required", "Нужен вход по SSH";
     key_changed: "Key changed", "Ключ изменился";
+    handshake_failed: "SSH negotiation failed", "Ошибка согласования SSH";
     auth_failed: "Sign-in failed", "Ошибка входа";
     checked: "Checked", "Проверен";
     up_to_date: "Rusterm is up to date", "Установлена последняя версия";
@@ -285,9 +323,11 @@ labels! {
 }
 
 messages! {
+    online_count(ready:usize,total:usize): "Connected {ready} of {total}", "Подключено {ready} из {total}";
     read_profiles(error: impl Display): "Could not open the profile database. {error}", "Не удалось открыть базу подключений. {error}";
     save_profile(error: impl Display): "Could not save the profile. {error}", "Не удалось сохранить профиль. {error}";
     save_palette(error: impl Display): "Could not save the palette. {error}", "Не удалось сохранить палитру. {error}";
+    paste_to(target: &str): "Paste into {target}?", "Вставить в {target}?";
     save_language(error: impl Display): "Could not save the language. {error}", "Не удалось сохранить язык. {error}";
     hex_digits(index: usize): "Enter six hex digits in field {index}", "Укажи шесть цифр HEX в поле {index}";
     bytes(count: u64): "{count} B", "{count} Б";
@@ -295,10 +335,15 @@ messages! {
     mib(count: f64): "{count:.1} MiB", "{count:.1} МиБ";
     skipped_remote(count: usize): "Skipped {count} links or special files", "Пропущено ссылок и особых файлов, {count}";
     skipped_local(count: usize): "Skipped items, {count}", "Пропущено объектов, {count}";
+    per_second(size: &str): "{size}/s", "{size}/с";
+    selected_files(count: usize, size: &str): "Selected {count} · {size}", "Выбрано {count} · {size}";
+    folder_items(count:usize): "Items · {count}", "Элементов · {count}";
     queued(name: &str, left: usize): "{name}, {left} queued", "{name}, в очереди {left}";
     download(name: &str): "Download {name}", "Скачать {name}";
     folder_error(error: impl Display): "Could not open the folder. {error}", "Папка недоступна. {error}";
     import_error(error: impl Display): "The list was not replaced. {error}", "Список не заменён. {error}";
+    retry_seconds(count: usize, seconds: u64): "Next pass in {seconds} s ({count} offline)", "Новая попытка через {seconds} с, недоступных устройств {count}";
+    report_saved(count: usize): "Report saved ({count})", "Отчёт сохранён ({count})";
     device_progress(done: usize, total: usize): "Checked {done} of {total}", "Проверено {done} из {total}";
     run_summary(count: usize, total: usize, user: &str, commands: usize): "Run {commands} commands on each of {count} selected devices out of {total} as {user}.\nEach line runs separately. Offline devices are retried until stopped. Executed commands cannot be undone.", "Выбрано устройств {count} из {total}. Вход под именем {user}. Команд на устройство {commands}.\nКаждая строка запускается отдельно. Недоступные адреса повторяются по кругу до остановки. Отменить выполненные команды нельзя.";
     unclosed_name(row: usize): "Row {row}, missing closing quote in name", "Строка {row}, не закрыты кавычки имени";
@@ -307,6 +352,8 @@ messages! {
     invalid_device_name(row: usize): "Row {row}, enter a name of 1 to 200 characters", "Строка {row}, укажи имя от 1 до 200 символов";
     duplicate_ip(row: usize, ip: std::net::IpAddr): "Row {row}, IP {ip} is already in the list", "Строка {row}, IP {ip} уже есть в списке";
     command_number(index: usize): "Command {index}…", "Команда {index}…";
+    command_failed(index: usize, code: u32): "Command {index} · exit {code}", "Команда {index} · код {code}";
+    command_rejected(index: usize): "Exec {index} rejected", "Exec {index} отклонён";
     check_command(index: usize): "Check command {index}", "Проверь команду {index}";
     download_version(version: &str): "Download v{version}", "Скачать v{version}";
     update_progress(done: u64, total: String, speed: u64): "{done} / {total} MiB, {speed} KiB/s", "{done} / {total} МиБ, {speed} КиБ/с";

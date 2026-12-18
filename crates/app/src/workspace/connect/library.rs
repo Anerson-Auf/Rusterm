@@ -53,7 +53,7 @@ impl Library {
     }
 
     pub fn showing_form(&self, w: &Window) -> bool {
-        self.editor.is_none() && (!self.compact || w.viewport_size().width >= px(820.))
+        self.editor.is_none() && (!self.compact || wide_form(w))
     }
 
     pub fn deselect(&mut self) {
@@ -452,11 +452,16 @@ impl Workspace {
             .child(content)
     }
 
+    pub(in crate::workspace) fn open_library(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.switch(None, w, cx);
+        self.focus_servers(w, cx);
+    }
+
     pub(super) fn focus_servers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.form.library.editor.is_some() {
             return;
         }
-        self.form.library.compact = w.viewport_size().width < px(820.);
+        self.form.library.compact = !wide_form(w);
         self.form
             .library
             .search

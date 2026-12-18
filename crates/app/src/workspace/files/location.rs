@@ -1,9 +1,11 @@
+mod completion;
 use super::*;
 use std::path::Path;
 
 pub(super) struct Location {
     side: Side,
     input: Entity<InputState>,
+    completion: completion::Completion,
     error: Option<&'static str>,
 }
 
@@ -89,6 +91,7 @@ impl Workspace {
                         tab.files.create = false;
                         tab.files.location = Some(Location {
                             side,
+                            completion: completion::Completion::watch(&input, cx),
                             input,
                             error: None,
                         });
@@ -247,20 +250,13 @@ impl Workspace {
             tr::local_path()
         };
         column()
+            .relative()
             .gap_1()
             .child(
                 row()
                     .gap_1()
-                    .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
-                        let open = match e.keystroke.key.as_str() {
-                            "enter" => true,
-                            "escape" => false,
-                            _ => return,
-                        };
-                        this.finish_location(open, w, cx);
-                        cx.stop_propagation();
-                        w.prevent_default();
-                    }))
+                    .on_action(cx.listener(Self::complete_tab))
+                    .capture_key_down(cx.listener(Self::path_key))
                     .child(
                         div().min_w_0().flex_1().child(
                             Input::new(&editor.input)
@@ -280,6 +276,9 @@ impl Workspace {
                         ),
                     ),
             )
+            .when(editor.completion.visible(), |d| {
+                d.child(editor.completion.popup(cx))
+            })
             .when_some(editor.error, |d, error| {
                 d.child(div().text_size(px(12.)).child(error))
             })

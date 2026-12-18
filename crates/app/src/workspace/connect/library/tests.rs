@@ -179,6 +179,35 @@ fn thousands_of_servers_share_a_virtual_list_and_keyboard_selection(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn servers_button_focuses_the_library_beside_the_navigation_rail(cx: &mut TestAppContext) {
+    let mut profiles = Profiles::default();
+    profiles.saved = (0..5).map(sample).collect();
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.simulate_window_resize(handle, size(px(822.), px(610.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("show-servers").visible());
+        w.click("local", cx);
+        w.render_frame(cx);
+        w.click("servers", cx);
+        w.render_frame(cx);
+        assert!(w.find("server-search").visible());
+        w.input("host-3", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find(("saved-server", 4usize)).visible());
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("host").value(), Some("host-3"));
+        assert_eq!(view.read(cx).tabs.len(), 1);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn double_click_does_not_reuse_the_previous_password(cx: &mut TestAppContext) {
     let mut profiles = Profiles::default();
     let mut file = sample(0);
