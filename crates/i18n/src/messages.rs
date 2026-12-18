@@ -201,6 +201,14 @@ labels! {
     plum: "Plum", "Слива";
     day: "Day", "День";
     window: "Window", "Окно";
+    new_window: "New window", "Новое окно";
+    move_window: "Move tab to window", "Перенести вкладку в окно";
+    detach_window: "Move tab to new window", "Перенести вкладку в новое окно";
+    close_window: "Close this window?", "Закрыть это окно?";
+    close_window_detail: "Sessions and transfers in this window will stop. Other windows stay open.", "Сеансы и передачи в этом окне завершатся. Другие окна останутся открытыми.";
+    other_windows: "Close the other windows before updating", "Перед обновлением закройте остальные окна";
+    window_busy: "The destination window is busy or closed. The tab stayed here.", "Выбранное окно занято или закрыто. Вкладка осталась здесь.";
+    window_failed: "Could not open a window", "Не удалось открыть окно";
     panels: "Panels", "Панели";
     text: "Text", "Текст";
     accent: "Accent", "Акцент";

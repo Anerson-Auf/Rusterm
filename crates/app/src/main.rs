@@ -4,6 +4,22 @@ mod updates;
 mod workspace;
 use gpui_kit::{component::TitleBar, *};
 
+fn window_options(cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1140.), px(744.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(580.), px(430.))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Rusterm".into()),
+            ..TitleBar::title_bar_options()
+        }),
+        ..TitleBar::window_options()
+    }
+}
+
 fn diagnostics() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
     let path = dirs::config_local_dir()?.join("Rusterm").join("logs");
@@ -76,19 +92,7 @@ fn main() -> anyhow::Result<()> {
             }
         })
         .detach();
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(1140.), px(744.)),
-                cx,
-            ))),
-            window_min_size: Some(size(px(580.), px(430.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Rusterm".into()),
-                ..TitleBar::title_bar_options()
-            }),
-            ..TitleBar::window_options()
-        };
+        let options = window_options(cx);
         gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_next_frame(move |_,_|tracing::info!(target:"rusterm",elapsed_ms=started.elapsed().as_millis() as u64,"first_frame"));
             cx.new(|cx| workspace::Workspace::with_profiles(handle, profiles, language, window, cx))

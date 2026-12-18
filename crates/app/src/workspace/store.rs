@@ -12,7 +12,7 @@ enum Request {
     Startup(Option<rusterm_session::layout::Layout>),
 }
 
-pub(super) struct Store(tokio::sync::mpsc::Sender<Request>);
+pub(super) struct Store(tokio::sync::mpsc::Sender<(usize, Request)>, usize);
 
 enum Update {
     Session(SessionId, bool, anyhow::Result<Profiles>),
@@ -20,17 +20,50 @@ enum Update {
     Startup(anyhow::Result<bool>),
 }
 
+impl Update {
+    fn apply(self, this: &mut Workspace, w: &mut Window, cx: &mut Context<Workspace>) {
+        let (id, trust, result) = match self {
+            Update::Session(id, trust, result) => (id, trust, result),
+            Update::Startup(result) => {
+                this.finish_layout(result, cx);
+                return;
+            }
+            Update::Library(result) => {
+                this.finish_server_edit(result, w, cx);
+                return;
+            }
+        };
+        let error = match result {
+            Ok(snapshot) => {
+                this.show_profiles(snapshot, cx);
+                None
+            }
+            Err(e) => Some(tr::save_profile(e)),
+        };
+        if let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == id) {
+            tab.saving = false;
+            if let Some(error) = error {
+                tab.error = Some(error);
+            } else if trust && let Some((_, answer)) = tab.trust.take() {
+                tab.error = None;
+                let _ = answer.send(());
+            }
+        }
+        cx.notify();
+    }
+}
+
 impl Store {
     fn start(
         executor: &BackgroundExecutor,
         writer: Option<ProfileWriter>,
-    ) -> (Self, tokio::sync::mpsc::Receiver<Update>) {
-        let (send, mut jobs) = tokio::sync::mpsc::channel::<Request>(64);
+    ) -> (Self, tokio::sync::mpsc::Receiver<(usize, Update)>) {
+        let (send, mut jobs) = tokio::sync::mpsc::channel::<(usize, Request)>(64);
         let (updates, recv) = tokio::sync::mpsc::channel(64);
         if let Some(mut writer) = writer {
             executor
                 .spawn(async move {
-                    while let Some(request) = jobs.recv().await {
+                    while let Some((origin, request)) = jobs.recv().await {
                         let update = match request {
                             Request::Session {
                                 id,
@@ -52,54 +85,48 @@ impl Store {
                                     .map(|()| layout.is_some()),
                             ),
                         };
-                        if updates.send(update).await.is_err() {
+                        if updates.send((origin, update)).await.is_err() {
                             break;
                         }
                     }
                 })
                 .detach();
         }
-        (Self(send), recv)
+        (Self(send, 1), recv)
     }
 
-    pub fn new(writer: Option<ProfileWriter>, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+    pub fn for_window(&self, number: usize) -> Self {
+        Self(self.0.clone(), number)
+    }
+
+    pub fn new(
+        writer: Option<ProfileWriter>,
+        windows: windows::Windows,
+        cx: &mut Context<Workspace>,
+    ) -> Self {
         let (store, mut recv) = Self::start(cx.background_executor(), writer);
-        cx.spawn_in(w, async move |view, cx| {
-            while let Some(update) = recv.recv().await {
-                if view
-                    .update_in(cx, |this, w, cx| {
-                        let (id, trust, result) = match update {
-                            Update::Session(id, trust, result) => (id, trust, result),
-                            Update::Startup(result) => {
-                                this.finish_layout(result, cx);
-                                return;
+        cx.spawn(async move |_, cx| {
+            while let Some((origin, update)) = recv.recv().await {
+                let peers = windows.all();
+                for peer in peers.iter().filter(|p| p.number != origin) {
+                    let _ = peer.view.update(cx, |other, cx| {
+                        match &update {
+                            Update::Session(_, _, Ok(profiles))
+                            | Update::Library(Ok((profiles, _))) => {
+                                other.show_profiles(profiles.snapshot(), cx)
                             }
-                            Update::Library(result) => {
-                                this.finish_server_edit(result, w, cx);
-                                return;
-                            }
-                        };
-                        let error = match result {
-                            Ok(snapshot) => {
-                                this.show_profiles(snapshot, cx);
-                                None
-                            }
-                            Err(e) => Some(tr::save_profile(e)),
-                        };
-                        if let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == id) {
-                            tab.saving = false;
-                            if let Some(error) = error {
-                                tab.error = Some(error);
-                            } else if trust && let Some((_, answer)) = tab.trust.take() {
-                                tab.error = None;
-                                let _ = answer.send(());
-                            }
+                            Update::Startup(Ok(present)) => other.startup.present = *present,
+                            _ => return,
                         }
                         cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
+                    });
+                }
+                if let Some(peer) = peers.iter().find(|p| p.number == origin) {
+                    cx.update(|app| {
+                        peer.update(app, |this, w, cx| {
+                            update.apply(this, w, cx);
+                        });
+                    });
                 }
             }
         })
@@ -107,12 +134,16 @@ impl Store {
         store
     }
 
+    fn enqueue(&self, request: Request) -> bool {
+        self.0.try_send((self.1, request)).is_ok()
+    }
+
     pub fn startup(&self, layout: Option<rusterm_session::layout::Layout>) -> bool {
-        self.0.try_send(Request::Startup(layout)).is_ok()
+        self.enqueue(Request::Startup(layout))
     }
 
     pub fn edit(&self, change: ServerChange) -> bool {
-        self.0.try_send(Request::Library(change)).is_ok()
+        self.enqueue(Request::Library(change))
     }
 
     pub fn save(&self, tab: &mut Tab, fingerprint: Option<String>) {
@@ -130,16 +161,12 @@ impl Store {
         } else {
             tab.save_password.take()
         };
-        if self
-            .0
-            .try_send(Request::Session {
-                id: tab.session.id,
-                profile,
-                fingerprint,
-                password,
-            })
-            .is_ok()
-        {
+        if self.enqueue(Request::Session {
+            id: tab.session.id,
+            profile,
+            fingerprint,
+            password,
+        }) {
             tab.saving = true;
         } else {
             tab.error = Some(tr::store_unavailable().into());
@@ -170,28 +197,31 @@ mod tests {
         {
             store
                 .0
-                .send(Request::Session {
-                    id: SessionId(index as u64),
-                    profile: profile.clone(),
-                    fingerprint: fingerprint.map(String::from),
-                    password: None,
-                })
+                .send((
+                    1,
+                    Request::Session {
+                        id: SessionId(index as u64),
+                        profile: profile.clone(),
+                        fingerprint: fingerprint.map(String::from),
+                        password: None,
+                    },
+                ))
                 .await
                 .unwrap();
         }
         drop(store);
-        let Update::Session(id, trust, first) = updates.recv().await.unwrap() else {
+        let Update::Session(id, trust, first) = updates.recv().await.unwrap().1 else {
             panic!()
         };
         assert_eq!(id, SessionId(0));
         assert!(trust);
         assert!(first.unwrap().recent.is_empty());
-        let Update::Session(id, trust, denied) = updates.recv().await.unwrap() else {
+        let Update::Session(id, trust, denied) = updates.recv().await.unwrap().1 else {
             panic!()
         };
         assert_eq!(id, SessionId(1));
         assert!(trust && denied.is_err());
-        let Update::Session(id, trust, saved) = updates.recv().await.unwrap() else {
+        let Update::Session(id, trust, saved) = updates.recv().await.unwrap().1 else {
             panic!()
         };
         assert_eq!(id, SessionId(2));

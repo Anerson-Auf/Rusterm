@@ -95,7 +95,7 @@ impl Workspace {
                     format!("{}   {}", Binding::New.hint(cx), tr::new_server())
                 };
                 footer = footer.child(div().flex_1().min_w_0().truncate().child(hint));
-                if self.installed {
+                if self.installed && self.windows.alone() {
                     footer = footer.child(
                         Button::new("updates")
                             .ghost()
@@ -127,8 +127,11 @@ impl Workspace {
                             .primary()
                             .xsmall()
                             .label(tr::download_version(v))
+                            .disabled(!self.windows.alone())
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.download(version.clone(), cx)
+                                if this.windows.alone() {
+                                    this.download(version.clone(), cx)
+                                }
                             })),
                     );
             }
@@ -148,39 +151,39 @@ impl Workspace {
                 })
             }
             Update::Ready(_) => {
-                footer = footer
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(if self.has_sessions() {
+                footer =
+                    footer
+                        .child(div().flex_1().min_w_0().truncate().child(
+                            if !self.windows.alone() {
+                                tr::other_windows()
+                            } else if self.has_sessions() {
                                 tr::close_for_update()
                             } else {
                                 tr::verified()
-                            }),
-                    )
-                    .child(
-                        Button::new("apply")
-                            .primary()
-                            .xsmall()
-                            .label(tr::install_restart())
-                            .disabled(self.has_sessions())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if !this.has_sessions()
-                                    && let Update::Ready(apply) = &mut this.update
-                                    && let Some(apply) = apply.take()
-                                {
-                                    match apply() {
-                                        Ok(()) => cx.quit(),
-                                        Err(e) => {
-                                            this.update = Update::Message(e);
-                                            cx.notify();
+                            },
+                        ))
+                        .child(
+                            Button::new("apply")
+                                .primary()
+                                .xsmall()
+                                .label(tr::install_restart())
+                                .disabled(!self.windows.alone() || self.has_sessions())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.windows.alone()
+                                        && !this.has_sessions()
+                                        && let Update::Ready(apply) = &mut this.update
+                                        && let Some(apply) = apply.take()
+                                    {
+                                        match apply() {
+                                            Ok(()) => cx.quit(),
+                                            Err(e) => {
+                                                this.update = Update::Message(e);
+                                                cx.notify();
+                                            }
                                         }
                                     }
-                                }
-                            })),
-                    )
+                                })),
+                        )
             }
             Update::Message(text) => {
                 footer = footer

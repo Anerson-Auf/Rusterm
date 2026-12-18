@@ -155,7 +155,11 @@ impl Browser {
             || self.remote_filter.is_some()
             || self.local_filter.is_some()
     }
-    fn busy(&self) -> bool {
+    pub(super) fn rebind(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {
+        self.name = field(w, cx, tr::folder_name());
+    }
+
+    pub(super) fn busy(&self) -> bool {
         self.drop_review.is_some()
             || self.checking_drop.is_some()
             || self.pending.is_some()

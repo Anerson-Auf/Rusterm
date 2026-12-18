@@ -13,6 +13,13 @@ pub(crate) struct Picker {
 }
 
 impl Picker {
+    pub(super) fn for_window(&self) -> Self {
+        Self {
+            path: self.path.clone(),
+            selection: self.selection,
+            ..Default::default()
+        }
+    }
     pub(crate) fn load() -> Self {
         let path = dirs::config_local_dir().map(|base| base.join("Rusterm").join("language"));
         let selection = path
@@ -112,6 +119,23 @@ impl Workspace {
             })
     }
 
+    fn refresh_text(&mut self, choice: Preference, w: &mut Window, cx: &mut Context<Self>) {
+        self.language.selection = choice;
+        self.form.refresh_language(w, cx);
+        if let Some(find) = &self.find {
+            find.refresh_language(w, cx);
+        }
+        self.equipment.refresh_language(w, cx);
+        for tab in &mut self.tabs {
+            tab.files.refresh_language(w, cx);
+            if tab.error.is_some()
+                && let Some(message) = tab.state.message()
+            {
+                tab.error = Some(message.into());
+            }
+        }
+    }
+
     fn choose_language(&mut self, choice: Preference, w: &mut Window, cx: &mut Context<Self>) {
         if self.language.saving {
             return;
@@ -134,22 +158,15 @@ impl Workspace {
                 this.language.saving = false;
                 match result {
                     Ok(language) => {
-                        this.language.selection = choice;
                         this.language.open = false;
                         language.activate();
                         gpui_kit::component::set_locale(language.code());
-                        this.form.refresh_language(w, cx);
-                        if let Some(find) = &this.find {
-                            find.refresh_language(w, cx);
-                        }
-                        this.equipment.refresh_language(w, cx);
-                        for tab in &mut this.tabs {
-                            tab.files.refresh_language(w, cx);
-                            if tab.error.is_some()
-                                && let Some(message) = tab.state.message()
-                            {
-                                tab.error = Some(message.into());
-                            }
+                        this.refresh_text(choice, w, cx);
+                        for peer in this.windows.others() {
+                            peer.update(cx, |other, w, cx| {
+                                other.refresh_text(choice, w, cx);
+                                cx.notify();
+                            });
                         }
                         cx.refresh_windows();
                     }
