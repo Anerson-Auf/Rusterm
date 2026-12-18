@@ -1,4 +1,6 @@
 pub mod equipment;
+mod events;
+pub use events::SessionEvents;
 mod input;
 mod local;
 mod state;
@@ -95,13 +97,13 @@ impl SessionManager {
         }
     }
 
-    pub fn start(&self, target: Target, size: Size) -> (Session, Receiver<Event>) {
+    pub fn start(&self, target: Target, size: Size) -> (Session, SessionEvents) {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = SessionId(NEXT.fetch_add(1, Ordering::Relaxed));
         let stop = self.shutdown.child_token();
         let (input, rx) = input::channel(stop.clone(), size);
         let (files, jobs) = bounded(1);
-        let (tx, events) = bounded(64);
+        let (tx, finish, events) = SessionEvents::channel();
         let cancel = stop.clone();
         let overflow = Arc::new(AtomicBool::new(false));
         let saturated = overflow.clone();
@@ -131,7 +133,7 @@ impl SessionManager {
                 _=>unreachable!(),
             };
             tracing::info!(target:"rusterm",session=id.0,elapsed_ms=started.elapsed().as_millis() as u64,reason,"session_finished");
-            let _=tokio::time::timeout(std::time::Duration::from_secs(2),tx.send(Event::State(state))).await;
+            finish(state);
         });
         (
             Session {
