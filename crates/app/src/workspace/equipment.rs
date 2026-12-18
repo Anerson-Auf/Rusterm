@@ -3,6 +3,15 @@ use gpui_kit::component::input::{Textarea, TextareaState};
 use rusterm_session::equipment::{self, Check, Device, Status};
 use tokio_util::sync::CancellationToken;
 
+mod export;
+mod results;
+#[cfg(test)]
+mod tests;
+
+use export::Export;
+use results::{Filter, Pass, ROW_HEIGHT, Results, Row};
+use std::time::Instant;
+
 enum Message {
     Label(fn() -> &'static str),
     ImportError(String),
@@ -22,7 +31,10 @@ pub(super) struct Equipment {
     user: Entity<InputState>,
     password: Entity<InputState>,
     commands: Entity<TextareaState>,
-    pub(super) rows: Vec<(Device, Status)>,
+    rows: Vec<Row>,
+    results: Results,
+    pass: Pass,
+    export: Export,
     message: Message,
     importing: bool,
     confirming: bool,
@@ -45,6 +57,9 @@ impl Equipment {
                     .placeholder(tr::commands_hint())
             }),
             rows: Vec::new(),
+            results: Results::default(),
+            pass: Pass::default(),
+            export: Export::default(),
             message: Message::Label(tr::import_hint),
             importing: false,
             confirming: false,
@@ -75,28 +90,53 @@ impl Equipment {
         self.importing || self.confirming || self.running()
     }
 
+    fn prepare_checks(&mut self, user: &str, profiles: &Profiles) -> Vec<Check> {
+        let mut jobs = Vec::new();
+        let mut untrusted = Vec::new();
+        for &i in &self.results.indices {
+            let row = &self.rows[i];
+            if !row.status.eligible() {
+                continue;
+            }
+            if let Some(job) = Check::new(i, row.device.profile(user), profiles) {
+                jobs.push(job);
+            } else {
+                untrusted.push(i);
+            }
+        }
+        for i in untrusted {
+            self.record(i, Status::Untrusted);
+        }
+        self.refresh_filter();
+        jobs
+    }
+
     fn finish(&mut self, failed: bool) {
         let cancelled = self.stop.take().is_some_and(|s| s.is_cancelled());
-        let mut blocked = false;
-        for (_, state) in &mut self.rows {
-            match *state {
-                Status::Connecting => *state = Status::Pending,
-                Status::Executing(i) => *state = Status::Uncertain(i),
+        self.pass = Pass::default();
+        for i in 0..self.rows.len() {
+            match self.rows[i].status {
+                Status::Connecting => self.record(i, Status::Pending),
+                Status::Executing(n) => self.record(i, Status::Uncertain(n)),
                 _ => {}
             }
-            blocked |= matches!(
-                state,
-                Status::AuthFailed | Status::ChangedKey | Status::Uncertain(_)
-            );
         }
+        self.refresh_filter();
         self.message = Message::Label(if failed {
             tr::checks_failed
         } else if cancelled {
             tr::checks_cancelled
-        } else if blocked {
+        } else if self.rows.iter().any(|r| {
+            matches!(
+                r.status,
+                Status::AuthFailed | Status::ChangedKey | Status::Uncertain(_)
+            )
+        }) {
             tr::checks_blocked
-        } else if self.rows.iter().any(|r| r.1 == Status::Untrusted) {
+        } else if self.rows.iter().any(|r| r.status == Status::Untrusted) {
             tr::untrusted_devices
+        } else if self.rows.iter().any(|r| r.status != Status::Checked) {
+            tr::checks_partial
         } else {
             tr::all_checked
         });
@@ -105,7 +145,7 @@ impl Equipment {
 
 impl Workspace {
     fn import_devices(&mut self, cx: &mut Context<Self>) {
-        if self.equipment.busy() {
+        if self.equipment.busy() || self.equipment.export.saving() {
             return;
         }
         self.equipment.importing = true;
@@ -128,7 +168,7 @@ impl Workspace {
                 e.importing = false;
                 match result {
                     Some(Ok(list)) => {
-                        e.rows = list.into_iter().map(|d| (d, Status::Pending)).collect();
+                        e.replace_devices(list.into_iter().map(|d| (d, Status::Pending)));
                         e.message = Message::Label(tr::verify_device);
                     }
                     Some(Err(error)) => e.message = Message::ImportError(error.to_string()),
@@ -160,18 +200,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let mut jobs = Vec::new();
-        for (i, (device, status)) in e.rows.iter_mut().enumerate() {
-            if !status.eligible() {
-                continue;
-            }
-            if let Some(job) = Check::new(i, device.profile(&user), &self.profiles) {
-                *status = Status::Pending;
-                jobs.push(job);
-            } else {
-                *status = Status::Untrusted;
-            }
-        }
+        let jobs = e.prepare_checks(&user, &self.profiles);
         cx.notify();
         if jobs.is_empty() {
             e.message = Message::Label(tr::no_eligible_devices);
@@ -195,6 +224,11 @@ impl Workspace {
                 if !accepted || this.shutting_down {
                     return;
                 }
+                for job in &jobs {
+                    e.record(job.index, Status::Pending);
+                }
+                e.pass = Pass::start(jobs.len());
+                e.refresh_filter();
                 let password = e.password.read(cx).value().to_string();
                 e.password.update(cx, |p, cx| p.set_value("", w, cx));
                 let stop = CancellationToken::new();
@@ -208,10 +242,7 @@ impl Workspace {
                     while let Some((i, state)) = recv.recv().await {
                         if view
                             .update(cx, |this, cx| {
-                                this.equipment.rows[i].1 = state;
-                                if this.equipment.visible {
-                                    cx.notify();
-                                }
+                                this.device_update(i, state, cx);
                             })
                             .is_err()
                         {
@@ -230,17 +261,57 @@ impl Workspace {
         .detach();
     }
 
+    fn device_update(&mut self, i: usize, state: Status, cx: &mut Context<Self>) {
+        let e = &mut self.equipment;
+        e.record(i, state);
+        e.refresh_filter();
+        e.pass.observe(state, Instant::now());
+        if let Some(deadline) = e.pass.deadline {
+            cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let keep = view.update(cx, |this, cx| {
+                        if this.equipment.pass.deadline != Some(deadline) {
+                            return false;
+                        }
+                        if this.equipment.visible {
+                            cx.notify();
+                        }
+                        Instant::now() < deadline
+                    });
+                    if !matches!(keep, Ok(true)) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        if e.visible {
+            cx.notify();
+        }
+    }
+
     pub(super) fn equipment_page(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let e = &self.equipment;
-        let done = e.rows.iter().filter(|r| r.1 == Status::Checked).count();
+        let done = e.results.checked;
+        let notice = e
+            .pass
+            .next_round(Instant::now())
+            .map(|(count, seconds)| tr::retry_seconds(count, seconds).into())
+            .unwrap_or_else(|| e.message.text());
         let view = cx.entity();
-        let list = uniform_list("devices", e.rows.len(), move |range, _, cx| {
+        let list = uniform_list("devices", e.results.indices.len(), move |range, _, cx| {
             view.update(cx, |this, cx| {
                 let e = &this.equipment;
                 let user = e.user.read(cx).value();
                 range
-                    .filter_map(|i| {
-                        let (device, state) = e.rows.get(i)?;
+                    .filter_map(|slot| {
+                        let i = *e.results.indices.get(slot)?;
+                        let Row {
+                            device,
+                            status: state,
+                            ..
+                        } = e.rows.get(i)?;
                         let profile = device.profile(user.trim());
                         let color = match state {
                             Status::Checked => colors(cx).success,
@@ -254,10 +325,10 @@ impl Workspace {
                             row()
                                 .w_full()
                                 .min_w_0()
-                                .h(px(32.))
+                                .h(px(ROW_HEIGHT))
                                 .px_2()
                                 .rounded_md()
-                                .when(i % 2 == 0, |r| r.bg(rgb(colors(cx).palette.panel)))
+                                .when(slot % 2 == 0, |r| r.bg(rgb(colors(cx).palette.panel)))
                                 .child(
                                     div()
                                         .flex_1()
@@ -289,6 +360,7 @@ impl Workspace {
                     .collect()
             })
         })
+        .track_scroll(&e.results.scroll)
         .flex_1()
         .min_w_0()
         .w_full()
@@ -308,8 +380,22 @@ impl Workspace {
                             } else {
                                 tr::import_list()
                             })
-                            .disabled(e.busy())
+                            .disabled(e.busy() || e.export.saving())
                             .on_click(cx.listener(|this, _, _, cx| this.import_devices(cx))),
+                    )
+                    .child(
+                        Button::new("export-devices")
+                            .small()
+                            .label("XLSX")
+                            .tooltip(tr::report_export())
+                            .accessibility_label(tr::report_export())
+                            .disabled(
+                                e.results.indices.is_empty()
+                                    || e.importing
+                                    || e.confirming
+                                    || e.export.saving(),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.export_devices(cx))),
                     )
                     .child(
                         muted(cx)
@@ -336,7 +422,7 @@ impl Workspace {
                                     .primary()
                                     .small()
                                     .label(tr::check())
-                                    .disabled(e.busy() || !e.rows.iter().any(|r| r.1.eligible()))
+                                    .disabled(e.busy() || !e.results.eligible)
                                     .on_click(
                                         cx.listener(|this, _, w, cx| this.confirm_checks(w, cx)),
                                     ),
@@ -370,7 +456,34 @@ impl Workspace {
                     .aria_label(tr::ssh_commands())
                     .disabled(e.busy()),
             )
-            .child(muted(cx).max_w_full().child(e.message.text()))
-            .when(!e.rows.is_empty(), |r| r.child(list))
+            .child(
+                row()
+                    .child(muted(cx).flex_1().min_w_0().truncate().child(notice))
+                    .when_some(e.export.message(), |r, message| {
+                        r.child(muted(cx).max_w_full().truncate().child(message))
+                    }),
+            )
+            .when(!e.rows.is_empty(), |r| {
+                r.child(row().gap_1().flex_wrap().children(Filter::choices().map(
+                    |(filter, id, label)| {
+                        let active = e.results.filter == filter;
+                        Button::new(id)
+                            .xsmall()
+                            .label(label)
+                            .aria_selected(active)
+                            .when(active, |b| b.primary())
+                            .disabled(e.confirming)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.equipment.filter(filter);
+                                cx.notify();
+                            }))
+                    },
+                )))
+                .when_else(
+                    !e.results.indices.is_empty(),
+                    |d| d.child(list),
+                    |d| d.child(muted(cx).child(tr::no_matching_devices())),
+                )
+            })
     }
 }
