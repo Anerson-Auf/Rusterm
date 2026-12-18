@@ -126,4 +126,5 @@ fn restored_session_cannot_queue_input_or_file_jobs() {
     assert_ne!(session.id, Session::dormant().id);
     assert_eq!(session.write(b"hello".to_vec()), Err(InputError::Closed));
     assert!(session.files.is_closed());
+    assert!(session.folders.is_closed());
 }
