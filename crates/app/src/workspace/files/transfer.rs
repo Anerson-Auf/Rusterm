@@ -46,6 +46,18 @@ pub(super) struct Queue {
 }
 
 impl Queue {
+    pub(super) fn waiting_name(&self, index: usize) -> Option<&str> {
+        self.items.get(index).map(|(name, _)| name.as_str())
+    }
+
+    pub(super) fn remove_waiting(&mut self, name: &str) -> bool {
+        let Some(index) = self.items.iter().position(|(key, _)| key == name) else {
+            return false;
+        };
+        self.items.remove(index);
+        true
+    }
+
     fn uploads(
         files: impl IntoIterator<Item = (String, UploadSource)>,
         folder: Option<String>,
@@ -69,10 +81,17 @@ impl Browser {
                 name,
                 files,
                 omitted,
-            } => self.queue.folder_result = Some(Notice::FolderCopied(name, files, omitted)),
-            CopyOutcome::Skipped => self.queue.skipped += 1,
+            } => {
+                self.activity.saved_as(&name);
+                self.queue.folder_result = Some(Notice::FolderCopied(name, files, omitted));
+            }
+            CopyOutcome::Skipped => {
+                self.activity.skipped();
+                self.queue.skipped += 1;
+            }
             CopyOutcome::Renamed(name) => {
                 self.queue.renamed += 1;
+                self.activity.saved_as(&name);
                 self.queue.last_copy = Some(name);
             }
         }
@@ -84,7 +103,34 @@ impl Browser {
             Side::Remote => &self.selected_remote,
         }
     }
-    fn select(&mut self, side: Side, name: &str, additive: bool) {
+    pub(super) fn selection_label(&self, side: Side) -> (String, bool) {
+        let selected = self.selection(side);
+        let active = !selected.is_empty() && (side == Side::Local || self.preview.is_none());
+        let text = if !active {
+            let count = match side {
+                Side::Local => self.local.entries.len(),
+                Side::Remote => self.displayed().map_or(0, |l| l.entries.len()),
+            };
+            tr::folder_items(self.count(side, count))
+        } else {
+            tr::selected_files(selected.len(), &pretty(self.selected_bytes[side as usize]))
+        };
+        (text, active)
+    }
+
+    pub(super) fn selection_summary(&self, side: Side, cx: &App) -> Div {
+        let (text, active) = self.selection_label(side);
+        muted(cx)
+            .h(px(22.))
+            .flex_shrink_0()
+            .pt_1()
+            .border_t_1()
+            .border_color(rgb(colors(cx).border))
+            .when(active, |r| r.text_color(rgb(colors(cx).palette.accent)))
+            .truncate()
+            .child(text)
+    }
+    fn select(&mut self, side: Side, name: &str, bytes: u64, additive: bool) {
         let selected = match side {
             Side::Local => &mut self.selected_local,
             Side::Remote => &mut self.selected_remote,
@@ -92,8 +138,15 @@ impl Browser {
         if !additive {
             selected.clear();
         }
-        if !selected.remove(name) {
+        let total = &mut self.selected_bytes[side as usize];
+        if selected.is_empty() {
+            *total = 0;
+        }
+        if selected.remove(name) {
+            *total = total.saturating_sub(bytes);
+        } else {
             selected.insert(name.to_owned());
+            *total = total.saturating_add(bytes);
         }
     }
     pub(super) fn remaining(&self) -> usize {
@@ -161,6 +214,7 @@ impl Tab {
     pub(in crate::workspace) fn finish_file(&mut self, listing: Listing) -> bool {
         let files = &mut self.files;
         let stopped = files.pending.as_ref().is_some_and(|t| t.is_cancelled());
+        files.activity.end(true, stopped);
         let reload = files.refresh_local;
         let nested = files.queue.upload_folder.is_some();
         if nested {
@@ -307,6 +361,7 @@ impl Workspace {
                 },
             ));
         }
+        let bytes = entry.size;
         let download = name.clone();
         item.aria_selected(selected)
             .child(muted(cx).child(pretty(entry.size)))
@@ -336,7 +391,8 @@ impl Workspace {
                         .current_mut()
                         .filter(|t| t.session.id == id && !t.files.busy())
                     {
-                        tab.files.select(side, &name, event.modifiers().control);
+                        tab.files
+                            .select(side, &name, bytes, event.modifiers().control);
                         cx.notify();
                     }
                 }))
@@ -442,6 +498,7 @@ impl Workspace {
                             } else {
                                 label.into()
                             })
+                            .when(count > 0, |b| b.primary())
                             .disabled(disabled || count == 0)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(tab) = this.current_mut() {

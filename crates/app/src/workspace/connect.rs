@@ -1,5 +1,8 @@
+mod agent;
+
 use super::*;
 use gpui_kit::component::input::InputEvent;
+use rusterm_session::LoginKey;
 use std::path::PathBuf;
 
 pub(super) struct Form {
@@ -8,6 +11,7 @@ pub(super) struct Form {
     user: Entity<InputState>,
     key: Entity<InputState>,
     secret: Entity<InputState>,
+    agent: Option<agent::Picker>,
     error: Option<String>,
 }
 
@@ -23,6 +27,7 @@ impl Form {
                     .masked(true)
                     .placeholder(tr::secret_hint())
             }),
+            agent: None,
             error: None,
         };
         for input in [&form.host, &form.port, &form.user, &form.secret, &form.key] {
@@ -55,14 +60,23 @@ impl Form {
 
     fn profile(&self, cx: &App) -> anyhow::Result<Profile> {
         let value = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
-        let key = value(&self.key);
+        let key = if let Some(picker) = &self.agent {
+            Some(
+                picker
+                    .key(cx)
+                    .ok_or_else(|| anyhow::anyhow!(tr::agent_choose()))?,
+            )
+        } else {
+            let path = value(&self.key);
+            (!path.is_empty()).then(|| LoginKey::File(PathBuf::from(path)))
+        };
         let profile = Profile {
             host: value(&self.host),
             user: value(&self.user),
             port: value(&self.port)
                 .parse()
                 .map_err(|_| anyhow::anyhow!(tr::invalid_port()))?,
-            key: (!key.is_empty()).then(|| PathBuf::from(key)),
+            key,
         };
         profile.validate()?;
         Ok(profile)
@@ -100,7 +114,11 @@ impl Workspace {
             }
         };
         self.form.error = None;
-        let secret = self.form.secret.read(cx).value().to_string();
+        let secret = if self.form.agent.is_some() {
+            String::new()
+        } else {
+            self.form.secret.read(cx).value().to_string()
+        };
         self.form.secret.update(cx, |field, cx| {
             field.set_masked(true, w, cx);
             field.set_value("", w, cx);
@@ -125,17 +143,17 @@ impl Workspace {
     ) {
         self.switch(None, w, cx);
         self.form.error = None;
+        self.form.agent = agent::Picker::restore(profile);
         for (input, value) in [
             (&self.form.host, profile.host.clone()),
             (&self.form.port, profile.port.to_string()),
             (&self.form.user, profile.user.clone()),
             (
                 &self.form.key,
-                profile
-                    .key
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default(),
+                match &profile.key {
+                    Some(LoginKey::File(path)) => path.display().to_string(),
+                    _ => String::new(),
+                },
             ),
             (&self.form.secret, String::new()),
         ] {
@@ -143,7 +161,9 @@ impl Workspace {
         }
         self.form.secret.update(cx, |state, cx| {
             state.set_masked(true, w, cx);
-            state.focus(w, cx);
+            if self.form.agent.is_none() {
+                state.focus(w, cx);
+            }
         });
     }
 
@@ -152,6 +172,9 @@ impl Workspace {
         cx.spawn_in(w, async move |view, cx| {
             if let Some(path) = path.await {
                 let _ = view.update_in(cx, |this, w, cx| {
+                    if this.form.agent.is_some() || this.active.is_some() {
+                        return;
+                    }
                     this.form.key.update(cx, |field, cx| {
                         field.set_value(path.display().to_string(), w, cx)
                     });
@@ -218,31 +241,36 @@ impl Workspace {
                     .id("user")
                     .aria_label(tr::user()),
             ))
-            .child(labeled(
-                cx,
-                tr::optional_key(),
-                row()
-                    .child(
-                        div().min_w_0().flex_1().child(
-                            Input::new(&self.form.key)
-                                .id("key")
-                                .aria_label(tr::private_key())
-                                .cleanable(true),
-                        ),
-                    )
-                    .child(
-                        icon("pick-key", IconName::FolderOpen, tr::choose_key())
-                            .on_click(cx.listener(|this, _, w, cx| this.choose_key(w, cx))),
-                    ),
-            ))
-            .child(labeled(
-                cx,
-                tr::password_or_passphrase(),
-                Input::new(&self.form.secret)
-                    .id("secret")
-                    .aria_label(tr::password_or_passphrase())
-                    .mask_toggle(),
-            ))
+            .child(self.login_methods(cx))
+            .map(|form| match &self.form.agent {
+                Some(picker) => form.child(picker.render(cx)),
+                None => form
+                    .child(labeled(
+                        cx,
+                        tr::optional_key(),
+                        row()
+                            .child(
+                                div().min_w_0().flex_1().child(
+                                    Input::new(&self.form.key)
+                                        .id("key")
+                                        .aria_label(tr::private_key())
+                                        .cleanable(true),
+                                ),
+                            )
+                            .child(
+                                icon("pick-key", IconName::FolderOpen, tr::choose_key())
+                                    .on_click(cx.listener(|this, _, w, cx| this.choose_key(w, cx))),
+                            ),
+                    ))
+                    .child(labeled(
+                        cx,
+                        tr::password_or_passphrase(),
+                        Input::new(&self.form.secret)
+                            .id("secret")
+                            .aria_label(tr::password_or_passphrase())
+                            .mask_toggle(),
+                    )),
+            })
             .when_some(
                 self.storage_error
                     .as_ref()
@@ -260,7 +288,14 @@ impl Workspace {
                             .primary()
                             .label(tr::connect())
                             .icon(IconName::ArrowRight)
-                            .disabled(self.storage_error.is_some())
+                            .disabled(
+                                self.storage_error.is_some()
+                                    || self
+                                        .form
+                                        .agent
+                                        .as_ref()
+                                        .is_some_and(|picker| picker.fingerprint(cx).is_none()),
+                            )
                             .on_click(cx.listener(|this, _, w, cx| this.connect(w, cx))),
                     ),
             );
@@ -305,10 +340,11 @@ impl Workspace {
                                         .child(muted(cx).truncate().child(format!(
                                             "{}, {}",
                                             p.port,
-                                            if p.key.is_some() {
-                                                tr::key()
-                                            } else {
-                                                tr::password()
+                                            match &p.key {
+                                                Some(LoginKey::Agent { agent, .. }) =>
+                                                    agent.label(),
+                                                Some(LoginKey::File(_)) => tr::key(),
+                                                None => tr::password(),
                                             }
                                         ))),
                                 ),
