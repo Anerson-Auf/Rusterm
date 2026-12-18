@@ -6,6 +6,7 @@ pub use mouse::Mouse;
 mod palette;
 pub use palette::TerminalColors;
 
+pub use alacritty_terminal::vte::ansi::CursorShape;
 use alacritty_terminal::{
     Term,
     event::{Event, EventListener, WindowSize},
@@ -13,7 +14,7 @@ use alacritty_terminal::{
     index::{Column, Line, Point, Side},
     selection::{Selection, SelectionType},
     term::{Config, TermMode, cell::Flags},
-    vte::ansi::{CursorShape, Processor, Rgb},
+    vte::ansi::{Processor, Rgb},
 };
 pub use keys::Key;
 use std::cell::RefCell;
@@ -59,6 +60,8 @@ pub enum Input {
 struct Replies {
     colors: TerminalColors,
     size: Size,
+    cell: (u16, u16),
+    cursor: CursorShape,
     bytes: Vec<u8>,
 }
 struct Listener(Rc<RefCell<Replies>>);
@@ -72,8 +75,9 @@ impl EventListener for Listener {
             Event::TextAreaSizeRequest(format) => format(WindowSize {
                 num_lines: size.rows,
                 num_cols: size.cols,
-                cell_width: 9,
-                cell_height: 19,
+                // The formatter multiplies these dimensions in u16.
+                cell_width: reply.cell.0.min(u16::MAX / size.cols.max(1)),
+                cell_height: reply.cell.1.min(u16::MAX / size.rows.max(1)),
             }),
             Event::ColorRequest(index, format) => {
                 let [_, r, g, b] = palette::index(index, reply.colors).to_be_bytes();
@@ -102,6 +106,7 @@ pub struct Style {
     pub italic: bool,
     pub underline: bool,
     pub strike: bool,
+    pub cursor: Option<CursorShape>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -113,20 +118,28 @@ pub struct Run {
     pub style: Style,
 }
 
+fn options(shape: CursorShape) -> Config {
+    let mut config = Config {
+        scrolling_history: 10000,
+        ..Default::default()
+    };
+    config.default_cursor_style.shape = shape;
+    config
+}
+
 impl Default for Screen {
     fn default() -> Self {
         let size = Size::default();
         let replies = Rc::new(RefCell::new(Replies {
             colors: TerminalColors::default(),
             size,
+            cell: (9, 19),
+            cursor: CursorShape::Block,
             bytes: Vec::new(),
         }));
         Self {
             term: Term::new(
-                Config {
-                    scrolling_history: 10000,
-                    ..Default::default()
-                },
+                options(CursorShape::Block),
                 &size,
                 Listener(replies.clone()),
             ),
@@ -146,6 +159,17 @@ impl Screen {
         if self.colors() != colors {
             self.frame.focus = None;
             self.replies.borrow_mut().colors = colors;
+        }
+    }
+
+    pub fn set_display(&mut self, cell: (u16, u16), cursor: CursorShape) {
+        let mut reply = self.replies.borrow_mut();
+        reply.cell = (cell.0.max(1), cell.1.max(1));
+        if reply.cursor != cursor {
+            reply.cursor = cursor;
+            drop(reply);
+            self.term.set_options(options(cursor));
+            self.frame.dirty = true;
         }
     }
 
@@ -171,6 +195,10 @@ impl Screen {
         self.bottom();
         let mut next = Self::default();
         next.set_colors(self.colors());
+        {
+            let display = self.replies.borrow();
+            next.set_display(display.cell, display.cursor);
+        }
         next.resize(size);
         std::mem::swap(self.term.grid_mut(), next.term.grid_mut());
         let grid = next.term.grid_mut();

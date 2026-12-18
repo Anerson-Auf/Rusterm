@@ -1,6 +1,6 @@
 # Terminal frames with 30 tabs
 
-The GPUI test opens 30 populated terminal tabs. Each tab has 30 rows of ANSI text. The session runtime stays parked so the test can feed identical output to every terminal without starting a shell.
+The GPUI test opens 30 populated terminal tabs. Each tab fills its visible rows with ANSI text. The session runtime stays parked so the test can feed identical output to every terminal without starting a shell.
 
 | Operation | Baseline p95 (ms) | Cached rows and virtual tabs p95 (ms) |
 | --- | ---: | ---: |
@@ -15,7 +15,7 @@ Windows x64, Ryzen 9 9950X3D, unoptimized Rust test profile. The test window is 
 
 ## Repeat the comparison
 
-Run the same command at `689cb7b` and at the revision under test. The test prints microseconds for each operation.
+Run the same command at `689cb7b` and `b5d0112` to reproduce the table. The test prints microseconds for each operation. Later builds measure font metrics and can fit a different number of rows and columns in the same window. Check the printed grid dimensions before comparing timings.
 
 ```sh
 cargo test --locked -p app --bin app measure_terminal_frames -- --ignored --nocapture --test-threads=1
