@@ -5,10 +5,44 @@ use rusterm_sftp_engine::Files;
 use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshError, SshSession};
 use std::time::Duration;
 
-async fn connect(
+pub(super) struct Login {
     profile: Profile,
-    secret: String,
+    secret: zeroize::Zeroizing<String>,
+    password: Option<SavedLogin>,
     pin: Option<String>,
+    keepalive: u16,
+}
+
+impl Login {
+    pub fn manual(profile: Profile, secret: String, pin: Option<String>, keepalive: u16) -> Self {
+        Self {
+            profile,
+            secret: secret.into(),
+            pin,
+            keepalive,
+            password: None,
+        }
+    }
+
+    pub fn saved(login: SavedLogin, keepalive: u16) -> Self {
+        Self {
+            profile: login.profile().clone(),
+            pin: Some(login.pin().to_owned()),
+            password: Some(login),
+            keepalive,
+            secret: Default::default(),
+        }
+    }
+}
+
+async fn connect(
+    Login {
+        profile,
+        secret,
+        password,
+        pin,
+        keepalive,
+    }: Login,
     tx: &Sender<Event>,
 ) -> Result<SshSession> {
     profile.validate()?;
@@ -20,20 +54,24 @@ async fn connect(
         connect_timeout: Duration::from_secs(12),
         auth_timeout: Duration::from_secs(25),
         keep_alive_cfg: KeepAliveConfig {
-            interval: Duration::from_secs(20),
+            interval: Duration::from_secs(u64::from(keepalive)),
             max_attempts: 3,
         },
-        auth: match &profile.key {
-            None => AuthMethod::WithPassword {
-                password: secret.clone(),
+        auth: match (&profile.key, password.as_ref()) {
+            (None, Some(login)) => {
+                let login = login.clone();
+                AuthMethod::SavedPassword(Box::new(move || login.read()))
+            }
+            (None, None) => AuthMethod::WithPassword {
+                password: secret.to_string(),
             },
-            Some(LoginKey::Agent { agent, fingerprint }) => AuthMethod::Agent {
+            (Some(LoginKey::Agent { agent, fingerprint }), _) => AuthMethod::Agent {
                 agent: agent.agent(),
                 fingerprint: fingerprint.clone(),
             },
-            Some(LoginKey::File(path)) => AuthMethod::PrivateKey {
+            (Some(LoginKey::File(path)), _) => AuthMethod::PrivateKey {
                 path: path.clone(),
-                passphrase: (!secret.is_empty()).then(|| secret.clone()),
+                passphrase: (!secret.is_empty()).then(|| secret.to_string()),
             },
         },
     };
@@ -41,7 +79,7 @@ async fn connect(
         let _ = tx.send(Event::State(SessionState::Authenticating)).await;
     };
     match SshSession::connect_with(config(pin), authenticating).await {
-        Err(SshError::UnknownHost(key)) => {
+        Err(SshError::UnknownHost(key)) if password.is_none() => {
             let (reply, decision) = oneshot::channel();
             tx.send(Event::Verify(key.clone(), reply))
                 .await
@@ -56,10 +94,8 @@ async fn connect(
     }
 }
 
-pub async fn run(
-    profile: Profile,
-    secret: String,
-    pin: Option<String>,
+pub(super) async fn run(
+    login: Login,
     mut rx: InputReader,
     jobs: (Receiver<Job>, Receiver<FolderQuery>),
     tx: Sender<Event>,
@@ -69,7 +105,7 @@ pub async fn run(
     let session = tokio::select! {
         biased;
         _=stop.cancelled()=>return Ok(DisconnectReason::User),
-        result=connect(profile,secret,pin,&tx)=>result?,
+        result=connect(login,&tx)=>result?,
     };
     let _ = tx.send(Event::State(SessionState::OpeningShell)).await;
     let size = rx.initial_size();

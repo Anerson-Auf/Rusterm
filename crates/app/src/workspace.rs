@@ -60,12 +60,13 @@ fn field(
 struct Tab {
     id: usize,
     profile: Option<Profile>,
+    server_id: Option<i64>,
+    options: rusterm_session::ServerOptions,
+    save_password: Option<rusterm_session::PasswordSave>,
     session: Session,
     screen: terminal::Worker,
     terminal: terminal::FrameCache,
     state: SessionState,
-    #[cfg(windows)]
-    pending_password: Option<zeroize::Zeroizing<String>>,
     had_shell: bool,
     pinned: bool,
     saving: bool,
@@ -237,29 +238,46 @@ impl Workspace {
     }
 
     fn start(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_login(target, None, window, cx);
+    }
+
+    fn start_login(
+        &mut self,
+        target: Target,
+        save_password: Option<rusterm_session::PasswordSave>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.shutting_down {
             return;
         }
         let profile = match &target {
             Target::Local => None,
+            Target::Saved(login) => Some(login.profile().clone()),
             Target::Ssh { profile, .. } => Some(profile.clone()),
         };
+        let (server_id, options) = profile
+            .as_ref()
+            .and_then(|p| self.server_for(p))
+            .map(|s| (Some(s.id), s.server.options.clone()))
+            .unwrap_or_default();
         let reuse = self.retry.take().and_then(|id| {
             self.tabs
                 .iter_mut()
                 .find(|t| t.id == id && t.state.closed() && t.profile == profile)
         });
         let size = reuse.as_ref().map(|t| t.screen.size()).unwrap_or_default();
-        let (session, events) = self.manager.start(target, size);
+        let (session, events) = self
+            .manager
+            .start_with_keepalive(target, size, options.keepalive);
         let attempt = session.id;
         let id;
         if let Some(tab) = reuse {
             id = tab.id;
+            tab.server_id = server_id;
+            tab.options = options;
+            tab.save_password = save_password;
             tab.session = session;
-            #[cfg(windows)]
-            {
-                tab.pending_password = None;
-            }
             tab.state = SessionState::Connecting;
             tab.trust = None;
             tab.saving = false;
@@ -271,6 +289,9 @@ impl Workspace {
             self.tabs.push(Tab {
                 id,
                 profile,
+                server_id,
+                options,
+                save_password,
                 session,
                 terminal: terminal::FrameCache::default(),
                 screen: {
@@ -279,8 +300,6 @@ impl Workspace {
                     terminal::Worker::new(screen)
                 },
                 state: SessionState::Connecting,
-                #[cfg(windows)]
-                pending_password: None,
                 had_shell: false,
                 pinned: false,
                 saving: false,
@@ -324,16 +343,11 @@ impl Workspace {
                                     tab.screen.with(Screen::new_shell);
                                 }
                                 tab.had_shell = true;
-                                #[cfg(windows)]
-                                tab.store_password(&this.profiles, cx);
                                 if this.storage_error.is_none() {
                                     this.store.save(tab, None);
                                 }
                             } else if state.closed() {
-                                #[cfg(windows)]
-                                {
-                                    tab.pending_password = None;
-                                }
+                                tab.save_password = None;
                                 tab.trust = None;
                                 tab.error = state.message().map(String::from);
                                 tab.files.layout = files::Layout::Terminal;
@@ -407,6 +421,7 @@ impl Workspace {
                         kind: rusterm_session::Failure::Worker,
                         detail: "Event stream closed".into(),
                     });
+                    tab.save_password = None;
                     tab.error = tab.state.message().map(String::from);
                     tab.trust = None;
                     tab.files.layout = files::Layout::Terminal;

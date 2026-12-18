@@ -4,7 +4,7 @@ On Windows the data directory is `%LOCALAPPDATA%\Rusterm`. Close Rusterm before 
 
 ## Saved servers
 
-[Saved servers](servers.md) keep names, folders, tags, favorites and login methods independently of the 20 most recent connections. Opening Rusterm upgrades the profile database to schema version 2. Older builds that only support version 1 cannot use the upgraded database.
+[Saved servers](servers.md) keep names, folders, tags, favorites and login methods independently of the 20 most recent connections. Opening Rusterm upgrades the profile database to schema version 4. Older builds that support only an earlier schema cannot use the upgraded database.
 
 ## Moving from profiles.json
 

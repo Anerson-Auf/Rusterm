@@ -403,7 +403,6 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "windows-sys 0.61.2",
- "zeroize",
 ]
 
 [[package]]
@@ -7406,6 +7405,7 @@ dependencies = [
  "encoding_rs",
  "portable-pty",
  "rand 0.10.5",
+ "ring",
  "rusqlite",
  "russh",
  "russh-sftp",
@@ -7419,6 +7419,8 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip",
 ]

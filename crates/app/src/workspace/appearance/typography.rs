@@ -4,7 +4,27 @@ use rusterm_session::appearance::{Cursor, Typography};
 
 type Families = SearchableVec<String>;
 
-pub(super) struct Controls {
+#[derive(Clone, Copy)]
+enum Scope {
+    Workspace,
+    Server,
+}
+
+impl Scope {
+    fn controls(self, this: &mut Workspace) -> Option<&mut Controls> {
+        match self {
+            Self::Workspace => {
+                let editor = this.editor.as_mut().filter(|e| !e.saving)?;
+                editor.error = None;
+                Some(&mut editor.text)
+            }
+            Self::Server => this.server_font(),
+        }
+    }
+}
+
+pub(in crate::workspace) struct Controls {
+    scope: Scope,
     pub draft: Typography,
     family: Entity<SelectState<Families>>,
     pub preview: terminal::Preview,
@@ -13,7 +33,14 @@ pub(super) struct Controls {
 
 impl Controls {
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
-        let draft = typography(cx).clone();
+        Self::build(typography(cx).clone(), Scope::Workspace, w, cx)
+    }
+
+    pub fn for_server(draft: Typography, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+        Self::build(draft, Scope::Server, w, cx)
+    }
+
+    fn build(draft: Typography, scope: Scope, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let mut names = w.text_system().all_font_names();
         for name in [&draft.family, &Typography::default().family] {
             if let Err(index) = names.binary_search(name) {
@@ -25,16 +52,19 @@ impl Controls {
             list.set_selected_value(&draft.family, w, cx);
             list
         });
-        let change = cx.subscribe(&family, |this, _, event: &SelectEvent<Families>, cx| {
-            if let Some(editor) = this.editor.as_mut().filter(|e| !e.saving)
-                && let SelectEvent::Confirm(Some(name)) = event
-            {
-                editor.text.draft.family = name.clone();
-                editor.error = None;
-                cx.notify();
-            }
-        });
+        let change = cx.subscribe(
+            &family,
+            move |this, _, event: &SelectEvent<Families>, cx| {
+                if let SelectEvent::Confirm(Some(name)) = event
+                    && let Some(text) = scope.controls(this)
+                {
+                    text.draft.family = name.clone();
+                    cx.notify();
+                }
+            },
+        );
         Self {
+            scope,
             draft,
             family,
             preview: terminal::Preview::default(),
@@ -43,6 +73,7 @@ impl Controls {
     }
 
     pub fn render(&self, saving: bool, cx: &Context<Workspace>) -> Div {
+        let scope = self.scope;
         let stepper = |label, size: bool| {
             let (value, range) = if size {
                 (self.draft.size, Typography::SIZE)
@@ -62,8 +93,8 @@ impl Controls {
                     .accessibility_label(format!("{label} {symbol}"))
                     .disabled(saving || value == *limit)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(editor) = &mut this.editor {
-                            let draft = &mut editor.text.draft;
+                        if let Some(text) = scope.controls(this) {
+                            let draft = &mut text.draft;
                             let (value, range) = if size {
                                 (&mut draft.size, Typography::SIZE)
                             } else {
@@ -120,8 +151,8 @@ impl Controls {
                                 .aria_selected(self.draft.cursor == cursor)
                                 .when(self.draft.cursor == cursor, |b| b.primary())
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(editor) = &mut this.editor {
-                                        editor.text.draft.cursor = cursor;
+                                    if let Some(text) = scope.controls(this) {
+                                        text.draft.cursor = cursor;
                                         cx.notify();
                                     }
                                 }))
@@ -135,13 +166,12 @@ impl Controls {
                         .small()
                         .label(tr::font_reset())
                         .disabled(saving)
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            if let Some(editor) = &mut this.editor {
-                                editor.text.draft = Typography::default();
-                                editor.text.family.update(cx, |list, cx| {
-                                    list.set_selected_value(&editor.text.draft.family, w, cx);
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            if let Some(text) = scope.controls(this) {
+                                text.draft = Typography::default();
+                                text.family.update(cx, |list, cx| {
+                                    list.set_selected_value(&text.draft.family, w, cx);
                                 });
-                                editor.error = None;
                                 cx.notify();
                             }
                         })),

@@ -287,6 +287,182 @@ async fn loopback_server() -> anyhow::Result<(u16, String, tokio::task::JoinHand
     Ok((port, fingerprint, server))
 }
 
+#[tokio::test]
+async fn idle_ssh_traffic_follows_the_selected_keepalive() -> anyhow::Result<()> {
+    timeout(Duration::from_secs(15), async {
+        tokio::try_join!(check_idle_traffic(0), check_idle_traffic(1))?;
+        anyhow::Ok(())
+    })
+    .await?
+}
+
+async fn check_idle_traffic(interval: u16) -> anyhow::Result<()> {
+    use rusterm_session::{Event, SessionManager, SessionState, Target};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpStream,
+        time::sleep,
+    };
+
+    let (port, pin, server) = loopback_server().await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let local = listener.local_addr()?.port();
+    let count = Arc::new(AtomicUsize::new(0));
+    let bytes = count.clone();
+    let relay = tokio::spawn(async move {
+        let (mut client, _) = listener.accept().await?;
+        let mut ssh = TcpStream::connect(("127.0.0.1", port)).await?;
+        let (mut from_client, mut to_client) = client.split();
+        let (mut from_server, mut to_server) = ssh.split();
+        let upstream = async {
+            let mut buf = [0; 8192];
+            loop {
+                let n = from_client.read(&mut buf).await?;
+                if n == 0 {
+                    return std::io::Result::Ok(());
+                }
+                bytes.fetch_add(n, Ordering::Relaxed);
+                to_server.write_all(&buf[..n]).await?;
+            }
+        };
+        tokio::try_join!(upstream, tokio::io::copy(&mut from_server, &mut to_client))?;
+        std::io::Result::Ok(())
+    });
+    let manager = SessionManager::new(tokio::runtime::Handle::current());
+    let (tab, events) = manager.start_with_keepalive(
+        Target::Ssh {
+            profile: profile(local),
+            secret: "test".into(),
+            pin: Some(pin),
+        },
+        Default::default(),
+        interval,
+    );
+    loop {
+        match events.recv().await? {
+            Event::State(SessionState::Ready) => break,
+            Event::State(state) if !state.closed() => {}
+            _ => anyhow::bail!("session did not become ready"),
+        }
+    }
+    sleep(Duration::from_millis(100)).await;
+    let before = count.load(Ordering::Relaxed);
+    sleep(Duration::from_millis(1600)).await;
+    assert_eq!(count.load(Ordering::Relaxed) > before, interval > 0);
+    tab.write(b"ok".to_vec()).unwrap();
+    assert!(matches!(events.recv().await?, Event::Output(bytes) if bytes.as_ref() == b"ok"));
+    manager.shutdown().await;
+    relay.abort();
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn password_lookup_waits_for_the_pinned_host() -> anyhow::Result<()> {
+    use rusterm_session::{
+        Event, Failure, Profiles, ServerChange, SessionManager, SessionState, Target,
+        credentials::{CredentialData, CredentialId, CredentialStore},
+    };
+    use std::{
+        io,
+        sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    #[derive(Default)]
+    struct Vault {
+        reads: AtomicUsize,
+        blob: Mutex<Option<CredentialData>>,
+    }
+
+    impl CredentialStore for Vault {
+        fn get(&self, _: CredentialId) -> io::Result<Option<CredentialData>> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            Ok(self.blob.lock().unwrap().clone())
+        }
+        fn save(&self, _: CredentialId, blob: &[u8]) -> io::Result<()> {
+            *self.blob.lock().unwrap() = Some(blob.to_vec().into());
+            Ok(())
+        }
+        fn remove(&self, _: CredentialId) -> io::Result<()> {
+            self.blob.lock().unwrap().take();
+            Ok(())
+        }
+    }
+
+    timeout(Duration::from_secs(12), async {
+        let (port, pin, server) = loopback_server().await?;
+        let login = profile(port);
+        let manager = SessionManager::new(tokio::runtime::Handle::current());
+        for manual in [true, false] {
+            for (fingerprint, expected, reads) in [
+                ("different", Some(Failure::HostKeyChanged), 0),
+                (pin.as_str(), Some(Failure::SavedPassword), 1),
+                (pin.as_str(), None, 1),
+            ] {
+                let vault = Arc::new(Vault::default());
+                let dir = tempfile::tempdir()?;
+                let mut writer = Profiles::open_with_store(dir.path(), Some(vault.clone()))?
+                    .writer
+                    .unwrap();
+                writer.trust(&login, fingerprint)?;
+                let (profiles, _) = writer.edit(ServerChange::Save(
+                    None,
+                    rusterm_session::Server {
+                        name: "Loopback".into(),
+                        folder: String::new(),
+                        tags: Vec::new(),
+                        color: None,
+                        favorite: false,
+                        options: Default::default(),
+                        profile: login.clone(),
+                    },
+                ))?;
+                let pending = if manual {
+                    profiles.remember_account(&login, "test")?
+                } else {
+                    profiles.save_on_login(1, &login, "test")?
+                };
+                let profiles = writer.remember_login(&login, Some(pending))?;
+                if expected == Some(Failure::SavedPassword) {
+                    vault.blob.lock().unwrap().take();
+                }
+                let target = Target::Saved(if manual {
+                    profiles.account_login(&login).unwrap()
+                } else {
+                    profiles.saved_login(1, &login).unwrap()
+                });
+                assert_eq!(vault.reads.load(Ordering::Relaxed), 0);
+                let (tab, events) = manager.start(target, Default::default());
+                let failure = loop {
+                    match events.recv().await? {
+                        Event::State(SessionState::Ready) => break None,
+                        Event::State(SessionState::Failed(e)) => break Some(e.kind),
+                        Event::State(s) if !s.closed() => (),
+                        _ => anyhow::bail!("unexpected login event"),
+                    }
+                };
+                assert_eq!(failure, expected);
+                assert_eq!(vault.reads.load(Ordering::Relaxed), reads);
+                if failure.is_none() {
+                    tab.write(b"echo".to_vec()).unwrap();
+                    assert!(
+                        matches!(events.recv().await?,Event::Output(data) if data.as_ref()==b"echo")
+                    );
+                }
+                drop(tab);
+            }
+        }
+        manager.shutdown().await;
+        server.abort();
+        anyhow::Ok(())
+    })
+    .await?
+}
+
 async fn exercise_connection() -> anyhow::Result<()> {
     let (port, fingerprint, server) = loopback_server().await?;
     let config = |fingerprint| Config {

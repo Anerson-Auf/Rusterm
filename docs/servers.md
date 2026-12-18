@@ -17,3 +17,36 @@ Choose Servers on the left or press `Ctrl+F` in the connection form. In a narrow
 Click the entry, change its connection details and choose Edit server. Save updates the selected entry. Save a copy creates a separate entry with the new details. Remove asks for confirmation and leaves connection history and trusted host fingerprints in place.
 
 Rusterm saves the path to a key file or the selected agent fingerprint. The [profile database](profile-storage.md) contains no passwords, passphrases or private key material.
+
+## Saved passwords on Windows
+
+1. Save a server with a username and no key. Enter its password and choose Save password and connect. Ordinary Connect and Enter leave the password unsaved.
+2. Check the SSH fingerprint before accepting a new host. Rusterm stores the password in [Windows Credential Manager](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credwritew) after the shell opens. Cancelling the connection first leaves no password behind.
+3. On your next visit select the saved server and choose Use saved password. Rusterm checks the host key before it reads the password. The password field stays empty. You can still enter another password for one connection.
+4. To replace a password, choose Forget password, confirm and then save the new one. Forget the password before deleting the entry or changing the host, port, user or login method. You can rename the server and edit its folder, labels or session options at any time.
+
+A saved password belongs to one entry and Windows account on this computer. Other programs running as that Windows user can access generic credentials. Avoid saving passwords on shared Windows accounts. SQLite keeps a random reference. Duplicating or exporting a server leaves the reference behind. Equipment checks, Recent and key passphrases do not use the store.
+
+If an entry was removed outside Rusterm, forget the stale reference and save the password again. If Windows or Rusterm stops during a save, an unlinked generic credential may remain under `Rusterm/SSH/` in Credential Manager.
+
+For a manual connection without a selected server, use Save in Windows to remember or replace the password for that account, port and host key. To use an existing password, leave the field empty and choose Use saved password. Rusterm checks the host key before reading it. Manual connections keep their existing Windows credentials. Selecting a library entry switches to its own password controls.
+
+## Session options
+
+Open Session options when saving a server. Rusterm sends an SSH keepalive after 20 seconds of inactivity by default. Enter a whole number of seconds from 1 to 65535, or 0 to turn it off.
+
+Choose Custom terminal font to set the font family, size, line gap and cursor for that entry. Choose Use app settings to follow changes to the global font again.
+
+Changes apply on the next connection. Reopen uses the latest settings for the same saved login. Changing the host, port, user or key in the form without saving uses the app defaults. Recent connections and imported servers also start with the defaults. The export omits session options.
+
+## Import and export
+
+Use the down arrow beside Servers to open a UTF-8 OpenSSH config or a JSON file exported by Rusterm. Review the addresses first. Use the arrow keys to move and Space to toggle a row. Import saves the selected rows together without connecting. Esc cancels the import.
+
+The OpenSSH reader accepts literal `Host` aliases, `Host *` defaults, `HostName`, `User` and `Port`. The first value for each field wins. An alias without `HostName` becomes the address. The default port is 22. For a missing `User`, enter a username in the SSH form before opening the file.
+
+Rusterm puts these entries in the OpenSSH folder. It skips `IdentityFile` and `IdentitiesOnly`. Configure authentication in Rusterm after importing. Unsupported directives, including `Include`, `Match`, `ProxyCommand` and `ProxyJump`, stop the import at the indicated line. No command runs and no other file is opened by the parser.
+
+Use the up arrow to save all saved servers to a new JSON file. The file contains names, groups, tags, colors, favorites, addresses, ports and usernames. Keep it private. The export excludes authentication methods, paths to key files, SSH agent identities, passwords, trusted fingerprints and login history.
+
+Each file can contain up to 5,000 servers and 8 MiB. Rusterm skips a duplicate when the folder, name, address, port and username all match an existing entry. It leaves the original labels and login method intact.

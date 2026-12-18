@@ -7,6 +7,7 @@ mod edit;
 mod index;
 #[cfg(test)]
 mod tests;
+mod transfer;
 
 const ROW_HEIGHT: f32 = 48.;
 
@@ -18,6 +19,8 @@ pub(super) struct Library {
     selected: Option<i64>,
     editor: Option<edit::Editor>,
     busy: bool,
+    review: Option<transfer::Review>,
+    notice: Option<transfer::Notice>,
     compact: bool,
 }
 
@@ -39,6 +42,8 @@ impl Library {
             selected: None,
             editor: None,
             busy: false,
+            review: None,
+            notice: None,
             compact: false,
         }
     }
@@ -53,12 +58,23 @@ impl Library {
     }
 
     pub fn showing_form(&self, w: &Window) -> bool {
-        self.editor.is_none() && (!self.compact || wide_form(w))
+        self.review.is_none()
+            && self.editor.is_none()
+            && (!self.compact || wide_form(w))
+    }
+
+    pub(super) fn selected_id(&self) -> Option<i64> {
+        self.selected
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.busy
     }
 
     pub fn deselect(&mut self) {
         self.selected = None;
         self.editor = None;
+        self.review = None;
         self.compact = false;
     }
 
@@ -92,6 +108,29 @@ impl Library {
 }
 
 impl Workspace {
+    fn matching_server(
+        &self,
+        id: Option<i64>,
+        profile: &Profile,
+    ) -> Option<&rusterm_session::SavedServer> {
+        let id = id?;
+        self.profiles
+            .saved
+            .iter()
+            .find(|s| s.id == id && s.server.profile == *profile)
+    }
+
+    pub(in crate::workspace) fn server_for(
+        &self,
+        profile: &Profile,
+    ) -> Option<&rusterm_session::SavedServer> {
+        self.matching_server(self.form.library.selected, profile)
+    }
+
+    pub(in crate::workspace) fn restore_server(&mut self, id: Option<i64>, profile: &Profile) {
+        self.form.library.selected = self.matching_server(id, profile).map(|s| s.id);
+    }
+
     pub(in crate::workspace) fn show_profiles(&mut self, profiles: Profiles, cx: &App) {
         let list = &mut self.form.library;
         let updated = !std::sync::Arc::ptr_eq(&self.profiles.saved, &profiles.saved);
@@ -305,6 +344,21 @@ impl Workspace {
                     .child(tr::servers()),
             )
             .child(
+                icon("import-servers", IconName::ArrowDown, tr::server_import())
+                    .disabled(list.busy || list.editor.is_some() || self.storage_error.is_some())
+                    .on_click(cx.listener(|this, _, w, cx| this.import_servers(w, cx))),
+            )
+            .child(
+                icon("export-servers", IconName::ArrowUp, tr::server_export())
+                    .tooltip(format!(
+                        "{}. {}",
+                        tr::server_export(),
+                        tr::server_export_note()
+                    ))
+                    .disabled(list.busy || list.editor.is_some() || self.profiles.saved.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.export_servers(cx))),
+            )
+            .child(
                 icon("new-server", IconName::Plus, tr::new_server())
                     .disabled(list.busy || list.editor.is_some())
                     .on_click(cx.listener(|this, _, w, cx| {
@@ -336,6 +390,22 @@ impl Workspace {
             .h(px(if wide { 450. } else { 330. }))
             .gap_2()
             .child(top)
+            .when_some(list.notice.as_ref(), |p, n| {
+                p.child(
+                    row()
+                        .child(muted(cx).min_w_0().flex_1().child(n.label()))
+                        .when(!list.busy, |line| {
+                            line.child(
+                                icon("close-server-notice", IconName::Close, tr::close()).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.form.library.notice = None;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                        }),
+                )
+            })
             .child(
                 div()
                     .capture_key_down(cx.listener(Self::server_keys))
@@ -424,6 +494,14 @@ impl Workspace {
             .mx_auto()
             .my_auto()
             .flex_shrink_0();
+        if let Some(review) = &library.review {
+            return column()
+                .id("connection")
+                .flex_1()
+                .overflow_y_scroll()
+                .child(content.child(review.panel(wide, cx)))
+                .into_any_element();
+        }
         if wide || library.compact {
             content = content.child(
                 div()
@@ -450,6 +528,7 @@ impl Workspace {
                 }
             }))
             .child(content)
+            .into_any_element()
     }
 
     pub(in crate::workspace) fn open_library(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -458,6 +537,10 @@ impl Workspace {
     }
 
     pub(super) fn focus_servers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(review) = &self.form.library.review {
+            review.focus.focus(w, cx);
+            return;
+        }
         if self.form.library.editor.is_some() {
             return;
         }

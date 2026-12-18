@@ -1,11 +1,31 @@
 use super::{Profile, ProfileWriter, Profiles, snapshot};
+use crate::appearance::Typography;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, TransactionBehavior, params};
 use rusterm_i18n as tr;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerOptions {
+    /// Seconds between keepalive messages. Zero disables them.
+    pub keepalive: u16,
+    pub typography: Option<Typography>,
+}
+
+impl Default for ServerOptions {
+    fn default() -> Self {
+        Self {
+            keepalive: 20,
+            typography: None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Server {
+    pub options: ServerOptions,
     pub name: String,
     pub folder: String,
     pub tags: Vec<String>,
@@ -23,11 +43,16 @@ pub struct SavedServer {
 pub enum ServerChange {
     Save(Option<i64>, Server),
     Remove(i64),
+    ForgetPassword(super::passwords::ForgetPassword),
+    Import(Vec<Server>),
 }
 
 impl Server {
-    fn normalize(&mut self) -> Result<()> {
+    pub(in crate::profiles) fn normalize(&mut self) -> Result<()> {
         self.profile.validate()?;
+        if let Some(text) = &self.options.typography {
+            text.validate()?;
+        }
         self.name = self.name.trim().to_owned();
         if self.name.is_empty() {
             self.name = self.profile.label();
@@ -65,8 +90,9 @@ impl Server {
 
 pub(super) fn read(db: &Connection) -> Result<Arc<[SavedServer]>> {
     let mut servers = BTreeMap::new();
-    let mut statement =
-        db.prepare("SELECT id, name, folder, profile, favorite, color FROM saved_servers")?;
+    let mut statement = db.prepare(
+        "SELECT id, name, folder, profile, favorite, color, settings FROM saved_servers",
+    )?;
     let mut rows = statement.query(())?;
     while let Some(row) = rows.next()? {
         let id = row.get(0)?;
@@ -80,6 +106,7 @@ pub(super) fn read(db: &Connection) -> Result<Arc<[SavedServer]>> {
                     profile: serde_json::from_str(row.get_ref(3)?.as_str()?)?,
                     favorite: row.get(4)?,
                     color: row.get(5)?,
+                    options: serde_json::from_str(row.get_ref(6)?.as_str()?)?,
                     tags: Vec::new(),
                 },
             },
@@ -109,24 +136,27 @@ fn save(db: &Connection, id: Option<i64>, mut server: Server) -> Result<i64> {
         [&server.folder],
     )?;
     let profile = serde_json::to_string(&server.profile)?;
+    let settings = serde_json::to_string(&server.options)?;
     let id = if let Some(id) = id {
+        super::passwords::check_edit(db, id, Some(&server.profile))?;
         let changed = db.execute(
-            "UPDATE saved_servers SET name=?1, folder=?2, profile=?3, favorite=?4, color=?5 WHERE id=?6",
-            params![server.name, server.folder, profile, server.favorite, server.color, id],
+            "UPDATE saved_servers SET name=?1, folder=?2, profile=?3, favorite=?4, color=?5, settings=?6 WHERE id=?7",
+            params![server.name, server.folder, profile, server.favorite, server.color, settings, id],
         )?;
         ensure!(changed == 1, tr::server_missing());
         db.execute("DELETE FROM profile_tags WHERE server_id=?1", [id])?;
         id
     } else {
         db.query_row(
-            "INSERT INTO saved_servers(name, folder, profile, favorite, color)
-             VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
+            "INSERT INTO saved_servers(name, folder, profile, favorite, color, settings)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id",
             params![
                 server.name,
                 server.folder,
                 profile,
                 server.favorite,
-                server.color
+                server.color,
+                settings
             ],
             |r| r.get(0),
         )?
@@ -145,7 +175,28 @@ impl ProfileWriter {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let selected = match change {
             ServerChange::Save(id, server) => Some(save(&tx, id, server)?),
+            ServerChange::Import(mut servers) => {
+                for server in &mut servers {
+                    server.normalize()?;
+                    ensure!(server.profile.key.is_none(), tr::server_file_invalid());
+                }
+                let count = servers.len();
+                let unique = crate::server_file::new_only(&read(&tx)?, servers);
+                ensure!(
+                    count > 0 && count == unique.len(),
+                    tr::server_import_changed()
+                );
+                for server in unique {
+                    save(&tx, None, server)?;
+                }
+                None
+            }
+            ServerChange::ForgetPassword(request) => {
+                request.remove(&tx, self.vault.as_deref())?;
+                None
+            }
             ServerChange::Remove(id) => {
+                super::passwords::check_edit(&tx, id, None)?;
                 let count = tx.execute("DELETE FROM saved_servers WHERE id=?1", [id])?;
                 ensure!(count == 1, tr::server_missing());
                 None
@@ -155,7 +206,7 @@ impl ProfileWriter {
             "DELETE FROM groups WHERE path NOT IN (SELECT folder FROM saved_servers)",
             (),
         )?;
-        let mut next = snapshot(&tx)?;
+        let mut next = snapshot(&tx, &self.vault)?;
         next.saved = read(&tx)?;
         tx.commit()?;
         self.saved = next.saved.clone();
