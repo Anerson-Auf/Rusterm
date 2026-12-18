@@ -1,3 +1,4 @@
+mod frame;
 mod keys;
 mod mouse;
 pub use mouse::Mouse;
@@ -82,11 +83,12 @@ pub struct Screen {
     term: Term<Listener>,
     parser: Processor,
     replies: Rc<RefCell<Replies>>,
+    frame: frame::Frame,
 }
 
 pub const BACKGROUND: u32 = 0x0d0d0d;
 
-#[derive(PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct Style {
     pub fg: u32,
     pub bg: u32,
@@ -96,6 +98,7 @@ pub struct Style {
     pub strike: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct Run {
     pub row: usize,
     pub col: usize,
@@ -122,6 +125,7 @@ impl Default for Screen {
                 Listener(replies.clone()),
             ),
             parser: Processor::new(),
+            frame: frame::Frame::default(),
             replies,
         }
     }
@@ -133,7 +137,10 @@ impl Screen {
     }
 
     pub fn set_colors(&mut self, colors: TerminalColors) {
-        self.replies.borrow_mut().colors = colors;
+        if self.colors() != colors {
+            self.frame.focus = None;
+            self.replies.borrow_mut().colors = colors;
+        }
     }
 
     pub fn size(&self) -> Size {
@@ -146,6 +153,7 @@ impl Screen {
         }
         self.replies.borrow_mut().size = size;
         self.term.resize(size);
+        self.frame.focus = None;
         true
     }
 
@@ -171,6 +179,7 @@ impl Screen {
     }
 
     pub fn feed(&mut self, data: &[u8]) -> Vec<u8> {
+        self.frame.dirty |= !data.is_empty();
         self.parser.advance(&mut self.term, data);
         std::mem::take(&mut self.replies.borrow_mut().bytes)
     }
@@ -204,12 +213,14 @@ impl Screen {
                     .into_bytes(),
             )
         } else {
+            self.frame.dirty = true;
             self.term.scroll_display(Scroll::Delta(lines));
             None
         }
     }
 
     pub fn bottom(&mut self) {
+        self.frame.dirty |= self.term.selection.is_some() || self.term.grid().display_offset() != 0;
         self.term.selection = None;
         self.term.scroll_display(Scroll::Bottom);
     }
@@ -218,6 +229,7 @@ impl Screen {
         let row =
             row.min(self.term.screen_lines() - 1) as i32 - self.term.grid().display_offset() as i32;
         let p = Point::new(Line(row), Column(col.min(self.term.columns() - 1)));
+        self.frame.dirty = true;
         let side = if right { Side::Right } else { Side::Left };
         if start {
             self.term.selection = Some(Selection::new(SelectionType::Simple, p, side));
@@ -228,84 +240,5 @@ impl Screen {
 
     pub fn selected(&self) -> Option<String> {
         self.term.selection_to_string()
-    }
-
-    pub fn runs(&self, focused: bool) -> Vec<Run> {
-        let palette = self.colors();
-        let content = self.term.renderable_content();
-        let mut runs: Vec<Run> = Vec::new();
-        let mut merge = false;
-        for cell in content.display_iter {
-            let f = cell.flags;
-            if f.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            let col = cell.point.column.0;
-            let row = (cell.point.line.0 + content.display_offset as i32) as usize;
-            let mut fg = palette::color(cell.fg, content.colors, palette);
-            let mut bg = palette::color(cell.bg, content.colors, palette);
-            if f.contains(Flags::INVERSE) {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-            if f.contains(Flags::DIM) {
-                fg = (fg & 0xfefefe) >> 1;
-            }
-            if content.selection.is_some_and(|s| s.contains(cell.point)) {
-                bg = palette.selection;
-                fg = palette.foreground;
-            }
-            if content.cursor.point == cell.point && content.cursor.shape != CursorShape::Hidden {
-                bg = if focused {
-                    palette.cursor
-                } else {
-                    palette.foreground
-                };
-                fg = palette.background;
-            }
-            let style = Style {
-                fg,
-                bg,
-                bold: f.contains(Flags::BOLD),
-                italic: f.contains(Flags::ITALIC),
-                underline: f.intersects(Flags::ALL_UNDERLINES),
-                strike: f.contains(Flags::STRIKEOUT),
-            };
-            let ch = if f.contains(Flags::HIDDEN) || cell.c.is_control() {
-                ' '
-            } else {
-                cell.c
-            };
-            let width = if f.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
-            let simple = ch.is_ascii() && cell.zerowidth().is_none() && width == 1;
-            if simple
-                && merge
-                && let Some(last) = runs.last_mut()
-                && last.row == row
-                && last.col + last.width == col
-                && last.style == style
-            {
-                last.text.push(ch);
-                last.width += 1;
-                continue;
-            }
-            merge = simple;
-            if ch == ' ' && bg == palette.background && !style.underline && !style.strike {
-                continue;
-            }
-            let mut text = ch.to_string();
-            if !f.contains(Flags::HIDDEN)
-                && let Some(chars) = cell.zerowidth()
-            {
-                text.extend(chars);
-            }
-            runs.push(Run {
-                row,
-                col,
-                width,
-                text,
-                style,
-            });
-        }
-        runs
     }
 }

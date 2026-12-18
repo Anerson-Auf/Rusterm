@@ -6,6 +6,7 @@ mod equipment;
 mod files;
 pub(crate) mod language;
 mod store;
+mod tabs;
 mod terminal;
 #[cfg(test)]
 mod tests;
@@ -57,6 +58,7 @@ struct Tab {
     profile: Option<Profile>,
     session: Session,
     screen: Screen,
+    terminal: terminal::FrameCache,
     state: SessionState,
     had_shell: bool,
     saving: bool,
@@ -98,6 +100,7 @@ pub struct Workspace {
     profiles: Profiles,
     storage_error: Option<String>,
     tabs: Vec<Tab>,
+    strip: tabs::Strip,
     active: Option<usize>,
     next_id: usize,
     focus: FocusHandle,
@@ -131,6 +134,7 @@ impl Workspace {
             storage_error,
             form: connect::Form::new(window, cx),
             tabs: vec![],
+            strip: tabs::Strip::new(),
             active: None,
             next_id: 0,
             focus: cx.focus_handle(),
@@ -200,6 +204,7 @@ impl Workspace {
         self.equipment.visible = false;
         self.language.open = false;
         self.active = id;
+        self.reveal_active_tab();
         if id.is_none() {
             self.form
                 .host
@@ -242,6 +247,7 @@ impl Workspace {
                 id,
                 profile,
                 session,
+                terminal: terminal::FrameCache::default(),
                 screen: {
                     let mut screen = Screen::default();
                     screen.set_colors(appearance::terminal(colors(cx).palette));
@@ -383,51 +389,14 @@ impl Workspace {
         if self.active == Some(id) {
             let next = self.tabs.get(i).or_else(|| self.tabs.last()).map(|t| t.id);
             self.switch(next, w, cx);
+        } else {
+            self.reveal_active_tab();
         }
         cx.notify();
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut tabs = row().id("tabs").flex_1().min_w_0().overflow_x_scroll();
-        for tab in &self.tabs {
-            let id = tab.id;
-            let active = self.active == Some(id);
-            let name = tab.label();
-            let short = if name.chars().count() > 23 {
-                format!("{}…", name.chars().take(22).collect::<String>())
-            } else {
-                name.clone()
-            };
-            tabs = tabs.child(
-                row()
-                    .gap_0()
-                    .flex_shrink_0()
-                    .rounded_md()
-                    .when(active, |r| r.bg(rgb(colors(cx).selection)))
-                    .child(
-                        Button::new(("tab", id))
-                            .ghost()
-                            .small()
-                            .label(short)
-                            .tooltip(name)
-                            .aria_selected(active)
-                            .icon(if tab.state.closed() {
-                                IconName::CircleX
-                            } else if tab.state.ready() {
-                                IconName::SquareTerminal
-                            } else {
-                                IconName::Loader
-                            })
-                            .on_click(
-                                cx.listener(move |this, _, w, cx| this.switch(Some(id), w, cx)),
-                            ),
-                    )
-                    .child(
-                        icon(("close", id), IconName::Close, tr::close_tab())
-                            .on_click(cx.listener(move |this, _, w, cx| this.close(id, w, cx))),
-                    ),
-            );
-        }
+    fn header(&mut self, w: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tabs = self.tab_strip(w, cx);
         row()
             .h(px(40.))
             .flex_shrink_0()
@@ -578,7 +547,7 @@ impl Render for Workspace {
                         .child("Rusterm"),
                 ),
             )
-            .when(self.editor.is_none(), |d| d.child(self.header(cx)))
+            .when(self.editor.is_none(), |d| d.child(self.header(window, cx)))
             .when(self.editor.is_none() && self.language.open, |d| {
                 d.child(self.language_options(cx))
             })
