@@ -2,10 +2,7 @@
 
 mod updates;
 mod workspace;
-use gpui_kit::{
-    component::{Theme, ThemeMode, TitleBar},
-    *,
-};
+use gpui_kit::{component::TitleBar, *};
 
 fn diagnostics() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
@@ -26,34 +23,6 @@ fn diagnostics() -> Option<tracing_appender::non_blocking::WorkerGuard> {
         }));
     tracing_subscriber::registry().with(layer).try_init().ok()?;
     Some(guard)
-}
-
-fn graphite(cx: &mut App) {
-    Theme::change(ThemeMode::Dark, None, cx);
-    let colors = &mut Theme::global_mut(cx).colors;
-    colors.background = rgb(0x111111).into();
-    colors.title_bar = rgb(0x191919).into();
-    colors.title_bar_border = colors.title_bar;
-    colors.foreground = rgb(0xececea).into();
-    colors.border = rgb(0x343434).into();
-    colors.input = rgb(0x414141).into();
-    colors.muted = rgb(0x252525).into();
-    colors.muted_foreground = rgb(0xa4a4a1).into();
-    colors.accent = rgb(0x303030).into();
-    colors.primary = rgb(0xdabc89).into();
-    colors.primary_foreground = colors.background;
-    colors.ring = colors.primary;
-    colors.button_primary = colors.primary;
-    colors.button_primary_foreground = colors.background;
-    colors.button_primary_hover = rgb(0xe8cfa5).into();
-    colors.button_primary_active = rgb(0xbba073).into();
-    colors.button = rgb(0x282828).into();
-    colors.button_hover = rgb(0x353535).into();
-    colors.button_active = rgb(0x404040).into();
-    colors.button_foreground = colors.foreground;
-    colors.button_secondary = rgb(0x282828).into();
-    colors.button_secondary_hover = rgb(0x343434).into();
-    colors.button_secondary_active = rgb(0x414141).into();
 }
 
 fn main() -> anyhow::Result<()> {
@@ -85,6 +54,8 @@ fn main() -> anyhow::Result<()> {
     let _logs = diagnostics();
     let started = std::time::Instant::now();
     let profiles = rusterm_session::Profiles::load();
+    let palette = rusterm_session::appearance::Palette::load()
+        .unwrap_or_else(|_| workspace::appearance::default_palette());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(3)
         .enable_all()
@@ -92,7 +63,7 @@ fn main() -> anyhow::Result<()> {
     let handle = runtime.handle().clone();
     application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
-        graphite(cx);
+        workspace::appearance::apply(palette, cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

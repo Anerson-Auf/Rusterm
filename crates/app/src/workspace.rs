@@ -1,3 +1,5 @@
+pub(crate) mod appearance;
+use appearance::colors;
 mod connect;
 mod equipment;
 mod files;
@@ -22,13 +24,6 @@ use rusterm_terminal::Screen;
 use std::time::Duration;
 use tokio::runtime::Handle;
 
-const PANEL: u32 = 0x191919;
-const BORDER: u32 = 0x343434;
-const INK: u32 = 0xececea;
-const MUTED: u32 = 0xa4a4a1;
-const ACCENT: u32 = 0xdabc89;
-const ERROR: u32 = 0xff9c9c;
-
 fn icon(id: impl Into<ElementId>, name: IconName, label: &'static str) -> Button {
     Button::new(id)
         .ghost()
@@ -44,8 +39,8 @@ fn row() -> Div {
 fn column() -> Div {
     div().flex().flex_col().min_w_0().min_h_0()
 }
-fn muted() -> Div {
-    div().text_color(rgb(MUTED)).text_size(px(12.))
+fn muted(cx: &App) -> Div {
+    div().text_color(rgb(colors(cx).muted)).text_size(px(12.))
 }
 fn field(
     window: &mut Window,
@@ -95,6 +90,7 @@ pub struct Workspace {
     shutting_down: bool,
     store: store::Store,
     equipment: equipment::Equipment,
+    editor: Option<appearance::Editor>,
     form: connect::Form,
     profiles: Profiles,
     storage_error: Option<String>,
@@ -127,6 +123,7 @@ impl Workspace {
             retry: None,
             shutting_down: false,
             equipment: equipment::Equipment::new(window, cx),
+            editor: None,
             runtime,
             profiles,
             storage_error,
@@ -242,7 +239,11 @@ impl Workspace {
                 id,
                 profile,
                 session,
-                screen: Screen::default(),
+                screen: {
+                    let mut screen = Screen::default();
+                    screen.set_colors(appearance::terminal(colors(cx).palette));
+                    screen
+                },
                 state: SessionState::Connecting,
                 had_shell: false,
                 saving: false,
@@ -399,7 +400,7 @@ impl Workspace {
                     .gap_0()
                     .flex_shrink_0()
                     .rounded_md()
-                    .when(active, |r| r.bg(rgb(0x353535)))
+                    .when(active, |r| r.bg(rgb(colors(cx).selection)))
                     .child(
                         Button::new(("tab", id))
                             .ghost()
@@ -427,11 +428,15 @@ impl Workspace {
         row()
             .h(px(40.))
             .flex_shrink_0()
-            .bg(rgb(PANEL))
+            .bg(rgb(colors(cx).palette.panel))
             .border_b_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(colors(cx).border))
             .px_3()
             .child(tabs)
+            .child(
+                icon("colors", IconName::Palette, "Цветовая палитра")
+                    .on_click(cx.listener(|this, _, w, cx| this.open_colors(w, cx))),
+            )
             .child(
                 Button::new("equipment")
                     .ghost()
@@ -458,12 +463,15 @@ impl Workspace {
                     .small()
                     .icon(IconName::Plus)
                     .label("SSH")
-                    .tooltip("Новое подключение · Ctrl+Shift+T")
+                    .tooltip("Новое подключение (Ctrl+Shift+T)")
                     .on_click(cx.listener(|this, _, w, cx| this.switch(None, w, cx))),
             )
     }
 
     fn shortcuts(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.is_some() {
+            return;
+        }
         let k = &event.keystroke;
         if k.modifiers.control && k.modifiers.shift && k.key == "t" {
             self.switch(None, w, cx);
@@ -513,36 +521,40 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = match self.current() {
-            None if self.equipment.visible => self.equipment_page(cx).into_any_element(),
-            None => self.connect_page(window, cx).into_any_element(),
-            Some(tab) if tab.trust.is_some() => self.verify_page(tab, cx).into_any_element(),
-            Some(tab) if !tab.state.ready() && !tab.state.closed() => column()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .track_focus(&self.focus)
-                .child(div().max_w_full().truncate().child(format!(
-                    "{} · {}",
-                    tab.state.label(),
-                    tab.label()
-                )))
-                .child(Button::new("cancel").label("Отмена").on_click(cx.listener(
-                    |this, _, w, cx| {
-                        if let Some(id) = this.active {
-                            this.cancel(id, w, cx);
-                        }
-                    },
-                )))
-                .into_any_element(),
-            Some(tab) => self.terminal_page(tab, window, cx).into_any_element(),
+        let content = if self.editor.is_some() {
+            self.appearance_page(cx).into_any_element()
+        } else {
+            match self.current() {
+                None if self.equipment.visible => self.equipment_page(cx).into_any_element(),
+                None => self.connect_page(window, cx).into_any_element(),
+                Some(tab) if tab.trust.is_some() => self.verify_page(tab, cx).into_any_element(),
+                Some(tab) if !tab.state.ready() && !tab.state.closed() => column()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .track_focus(&self.focus)
+                    .child(div().max_w_full().truncate().child(format!(
+                        "{}, {}",
+                        tab.state.label(),
+                        tab.label()
+                    )))
+                    .child(Button::new("cancel").label("Отмена").on_click(cx.listener(
+                        |this, _, w, cx| {
+                            if let Some(id) = this.active {
+                                this.cancel(id, w, cx);
+                            }
+                        },
+                    )))
+                    .into_any_element(),
+                Some(tab) => self.terminal_page(tab, window, cx).into_any_element(),
+            }
         };
         column()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(0x111111))
-            .text_color(rgb(INK))
+            .bg(rgb(colors(cx).palette.background))
+            .text_color(rgb(colors(cx).palette.text))
             .text_size(px(14.))
             .capture_key_down(cx.listener(Self::shortcuts))
             .child(
@@ -550,12 +562,15 @@ impl Render for Workspace {
                     row()
                         .px_2()
                         .text_size(px(12.))
-                        .child(Icon::new(IconName::SquareTerminal).text_color(rgb(ACCENT)))
+                        .child(
+                            Icon::new(IconName::SquareTerminal)
+                                .text_color(rgb(colors(cx).palette.accent)),
+                        )
                         .child("Rusterm"),
                 ),
             )
-            .child(self.header(cx))
+            .when(self.editor.is_none(), |d| d.child(self.header(cx)))
             .child(content)
-            .child(self.footer(cx))
+            .when(self.editor.is_none(), |d| d.child(self.footer(cx)))
     }
 }

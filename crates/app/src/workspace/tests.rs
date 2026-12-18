@@ -6,7 +6,7 @@ use gpui_kit::{base::Root, test::TestWindowExt};
 fn connection_form_and_terminal_layout(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::graphite(cx);
+        super::appearance::apply(super::appearance::default_palette(), cx);
     });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()

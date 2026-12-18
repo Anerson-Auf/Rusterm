@@ -87,3 +87,25 @@ fn reconnect_preserves_history_but_resets_modes_and_partial_sequences() {
     screen.select(30, 1, true, false);
     assert!(screen.selected().unwrap().contains("Новый сеанс"));
 }
+
+#[test]
+fn custom_defaults_survive_reconnect_and_keep_explicit_terminal_colors() {
+    let mut screen = Screen::default();
+    let palette = rusterm_terminal::TerminalColors {
+        foreground: 0xabcdef,
+        background: 0x123456,
+        cursor: 0xcc8855,
+        selection: 0x345678,
+    };
+    screen.feed(b"a\x1b[38;2;1;2;3mb\x1b[0m");
+    screen.set_colors(palette);
+    let runs = screen.runs(true);
+    assert_eq!(runs[0].style.fg, palette.foreground);
+    assert_eq!(runs[0].style.bg, palette.background);
+    assert_eq!(runs[1].style.fg, 0x010203);
+    assert_eq!(runs[2].style.bg, palette.cursor);
+    let reply = screen.feed(b"\x1b]11;?\x07");
+    assert!(String::from_utf8_lossy(&reply).contains("1212/3434/5656"));
+    screen.new_shell();
+    assert_eq!(screen.colors(), palette);
+}

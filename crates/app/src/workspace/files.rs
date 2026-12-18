@@ -94,7 +94,7 @@ impl Browser {
             Some("Передача завершена".into())
         } else if list.skipped > 0 {
             Some(format!(
-                "Пропущено ссылок и особых файлов · {}",
+                "Пропущено ссылок и особых файлов, {}",
                 list.skipped
             ))
         } else {
@@ -218,9 +218,9 @@ impl Workspace {
             .id("remote-pane")
             .flex_1()
             .h_full()
-            .bg(rgb(PANEL))
+            .bg(rgb(colors(cx).palette.panel))
             .border_l_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(colors(cx).border))
             .p_2()
             .gap_2()
             .text_size(px(13.))
@@ -349,7 +349,7 @@ impl Workspace {
         }
         if let Some(list) = &browser.list {
             if list.entries.is_empty() && !busy {
-                panel = panel.child(muted().p_2().child("Папка пуста"));
+                panel = panel.child(muted(cx).p_2().child("Папка пуста"));
             }
             let view = cx.entity();
             let id = tab.id;

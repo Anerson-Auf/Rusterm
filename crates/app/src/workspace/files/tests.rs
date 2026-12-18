@@ -27,7 +27,7 @@ fn local_listing_reads_file_lengths_and_orders_directories_first() -> anyhow::Re
 fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::graphite(cx);
+        crate::workspace::appearance::apply(crate::workspace::appearance::default_palette(), cx);
     });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()

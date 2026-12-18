@@ -2,6 +2,7 @@ mod keys;
 mod mouse;
 pub use mouse::Mouse;
 mod palette;
+pub use palette::TerminalColors;
 
 use alacritty_terminal::{
     Term,
@@ -49,6 +50,7 @@ pub enum Input {
 }
 
 struct Replies {
+    colors: TerminalColors,
     size: Size,
     bytes: Vec<u8>,
 }
@@ -67,7 +69,7 @@ impl EventListener for Listener {
                 cell_height: 19,
             }),
             Event::ColorRequest(index, format) => {
-                let [_, r, g, b] = palette::index(index).to_be_bytes();
+                let [_, r, g, b] = palette::index(index, reply.colors).to_be_bytes();
                 format(Rgb { r, g, b })
             }
             _ => return,
@@ -106,6 +108,7 @@ impl Default for Screen {
     fn default() -> Self {
         let size = Size::default();
         let replies = Rc::new(RefCell::new(Replies {
+            colors: TerminalColors::default(),
             size,
             bytes: Vec::new(),
         }));
@@ -125,6 +128,14 @@ impl Default for Screen {
 }
 
 impl Screen {
+    pub fn colors(&self) -> TerminalColors {
+        self.replies.borrow().colors
+    }
+
+    pub fn set_colors(&mut self, colors: TerminalColors) {
+        self.replies.borrow_mut().colors = colors;
+    }
+
     pub fn size(&self) -> Size {
         self.replies.borrow().size
     }
@@ -145,6 +156,7 @@ impl Screen {
         }
         self.bottom();
         let mut next = Self::default();
+        next.set_colors(self.colors());
         next.resize(size);
         std::mem::swap(self.term.grid_mut(), next.term.grid_mut());
         let grid = next.term.grid_mut();
@@ -219,6 +231,7 @@ impl Screen {
     }
 
     pub fn runs(&self, focused: bool) -> Vec<Run> {
+        let palette = self.colors();
         let content = self.term.renderable_content();
         let mut runs: Vec<Run> = Vec::new();
         let mut merge = false;
@@ -229,8 +242,8 @@ impl Screen {
             }
             let col = cell.point.column.0;
             let row = (cell.point.line.0 + content.display_offset as i32) as usize;
-            let mut fg = palette::color(cell.fg, content.colors);
-            let mut bg = palette::color(cell.bg, content.colors);
+            let mut fg = palette::color(cell.fg, content.colors, palette);
+            let mut bg = palette::color(cell.bg, content.colors, palette);
             if f.contains(Flags::INVERSE) {
                 std::mem::swap(&mut fg, &mut bg);
             }
@@ -238,12 +251,16 @@ impl Screen {
                 fg = (fg & 0xfefefe) >> 1;
             }
             if content.selection.is_some_and(|s| s.contains(cell.point)) {
-                bg = 0x594b38;
-                fg = 0xffffff;
+                bg = palette.selection;
+                fg = palette.foreground;
             }
             if content.cursor.point == cell.point && content.cursor.shape != CursorShape::Hidden {
-                bg = if focused { 0xdabc89 } else { 0x999999 };
-                fg = BACKGROUND;
+                bg = if focused {
+                    palette.cursor
+                } else {
+                    palette.foreground
+                };
+                fg = palette.background;
             }
             let style = Style {
                 fg,
@@ -272,7 +289,7 @@ impl Screen {
                 continue;
             }
             merge = simple;
-            if ch == ' ' && bg == BACKGROUND && !style.underline && !style.strike {
+            if ch == ' ' && bg == palette.background && !style.underline && !style.strike {
                 continue;
             }
             let mut text = ch.to_string();

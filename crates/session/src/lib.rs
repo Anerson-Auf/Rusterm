@@ -1,3 +1,4 @@
+pub mod appearance;
 pub mod equipment;
 mod events;
 pub use events::SessionEvents;

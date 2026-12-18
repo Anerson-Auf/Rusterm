@@ -68,8 +68,8 @@ pub(super) fn pick_path(
     async move { path.await.ok()?.ok()??.into_iter().next() }
 }
 
-fn labeled(label: &'static str, field: impl IntoElement) -> Div {
-    column().gap_1().child(muted().child(label)).child(field)
+fn labeled(cx: &App, label: &'static str, field: impl IntoElement) -> Div {
+    column().gap_1().child(muted(cx).child(label)).child(field)
 }
 
 impl Workspace {
@@ -158,15 +158,15 @@ impl Workspace {
             .w(px(440.))
             .max_w_full()
             .flex_shrink_0()
-            .bg(rgb(PANEL))
+            .bg(rgb(colors(cx).palette.panel))
             .border_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(colors(cx).border))
             .rounded_xl()
             .p_5()
             .gap_3()
             .child(
                 row()
-                    .child(Icon::new(IconName::Globe).text_color(rgb(ACCENT)))
+                    .child(Icon::new(IconName::Globe).text_color(rgb(colors(cx).palette.accent)))
                     .child(
                         div()
                             .text_size(px(19.))
@@ -178,6 +178,7 @@ impl Workspace {
                 row()
                     .child(
                         labeled(
+                            cx,
                             "Сервер",
                             Input::new(&self.form.host).id("host").aria_label("Сервер"),
                         )
@@ -185,6 +186,7 @@ impl Workspace {
                     )
                     .child(
                         labeled(
+                            cx,
                             "Порт",
                             Input::new(&self.form.port).id("port").aria_label("Порт"),
                         )
@@ -192,13 +194,15 @@ impl Workspace {
                     ),
             )
             .child(labeled(
+                cx,
                 "Пользователь",
                 Input::new(&self.form.user)
                     .id("user")
                     .aria_label("Пользователь"),
             ))
             .child(labeled(
-                "Приватный ключ · необязательно",
+                cx,
+                "Приватный ключ (необязательно)",
                 row()
                     .child(
                         div().min_w_0().flex_1().child(
@@ -214,6 +218,7 @@ impl Workspace {
                     ),
             ))
             .child(labeled(
+                cx,
                 "Пароль или фраза ключа",
                 Input::new(&self.form.secret)
                     .id("secret")
@@ -222,13 +227,13 @@ impl Workspace {
             ))
             .when_some(
                 self.storage_error.clone().or(self.form.error.clone()),
-                |form, e| form.child(muted().text_color(rgb(ERROR)).child(e)),
+                |form, e| form.child(muted(cx).text_color(rgb(colors(cx).error)).child(e)),
             )
             .child(
                 row()
                     .justify_between()
                     .mt_1()
-                    .child(muted().child("SSH  ·  SFTP"))
+                    .child(muted(cx).child("SSH и SFTP"))
                     .child(
                         Button::new("connect")
                             .primary()
@@ -261,20 +266,23 @@ impl Workspace {
                         .aria_label(p.label())
                         .focusable()
                         .tab_stop(true)
-                        .focus_visible(|d| d.bg(rgb(0x353535)))
+                        .focus_visible(|d| d.bg(rgb(colors(cx).selection)))
                         .cursor_pointer()
                         .rounded_md()
                         .p_2()
-                        .hover(|d| d.bg(rgb(0x292929)))
+                        .hover(|d| d.bg(rgb(colors(cx).hover)))
                         .child(
                             row()
-                                .child(Icon::new(IconName::SquareTerminal).text_color(rgb(ACCENT)))
+                                .child(
+                                    Icon::new(IconName::SquareTerminal)
+                                        .text_color(rgb(colors(cx).palette.accent)),
+                                )
                                 .child(
                                     column()
                                         .flex_1()
                                         .child(div().truncate().child(p.label()))
-                                        .child(muted().truncate().child(format!(
-                                            "{}  ·  {}",
+                                        .child(muted(cx).truncate().child(format!(
+                                            "{}, {}",
                                             p.port,
                                             if p.key.is_some() {
                                                 "Ключ"
@@ -294,7 +302,7 @@ impl Workspace {
                     .w(px(if wide { 250. } else { 440. }))
                     .gap_2()
                     .pt_2()
-                    .child(muted().child("НЕДАВНИЕ"))
+                    .child(muted(cx).child("НЕДАВНИЕ"))
                     .child(list),
             );
         }
@@ -322,10 +330,10 @@ impl Workspace {
                     .w(px(528.))
                     .p_5()
                     .gap_3()
-                    .bg(rgb(PANEL))
+                    .bg(rgb(colors(cx).palette.panel))
                     .rounded_xl()
                     .border_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(colors(cx).border))
                     .child(div().text_size(px(18.)).child("Доверять новому серверу?"))
                     .child(
                         div()
@@ -333,18 +341,18 @@ impl Workspace {
                             .child(tab.profile.as_ref().unwrap().endpoint()),
                     )
                     .child(
-                        muted()
+                        muted(cx)
                             .child("Сверь отпечаток ключа с администратором перед подключением."),
                     )
                     .child(
                         div()
                             .font_family("Consolas")
                             .text_size(px(14.))
-                            .text_color(rgb(ACCENT))
+                            .text_color(rgb(colors(cx).palette.accent))
                             .child(key),
                     )
                     .when_some(tab.error.clone(), |d, e| {
-                        d.child(muted().text_color(rgb(ERROR)).child(e))
+                        d.child(muted(cx).text_color(rgb(colors(cx).error)).child(e))
                     })
                     .child(
                         row()
