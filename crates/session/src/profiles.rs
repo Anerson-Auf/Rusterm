@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
 mod database;
-pub use database::ProfileWriter;
+pub use database::{ProfileWriter, SavedServer, Server, ServerChange};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -143,6 +143,8 @@ pub struct Profiles {
     /// queue before displaying the first snapshot.
     #[serde(skip)]
     pub writer: Option<ProfileWriter>,
+    #[serde(skip)]
+    pub saved: std::sync::Arc<[SavedServer]>,
     pub recent: Vec<Profile>,
     known: BTreeMap<String, String>,
     #[serde(default)]

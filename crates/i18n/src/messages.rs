@@ -85,6 +85,8 @@ labels! {
     session_error: "Session error", "Ошибка сеанса";
     reopen: "Reconnect", "Открыть снова";
     dismiss_error: "Dismiss error", "Скрыть ошибку";
+    invalid_server: "Check the folder name and tags.", "Проверь название папки и теги.";
+    server_missing: "This saved server no longer exists.", "Сервер уже удалён из списка.";
     database_newer: "This profile database needs a newer version of Rusterm.", "Для этой базы подключений нужна более новая версия Rusterm.";
     database_journal: "Could not enable the SQLite write-ahead log.", "Не удалось включить журнал WAL в SQLite.";
     database_invalid: "Unrecognized profile database.", "Неизвестный формат базы подключений.";
