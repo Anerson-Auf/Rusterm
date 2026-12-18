@@ -12,6 +12,7 @@ fn entry(name: &str, size: u64, directory: bool) -> Entry {
         size,
         directory,
         hidden: name.starts_with('.'),
+        stamp: None,
     }
 }
 
@@ -81,6 +82,7 @@ fn both_panes_filter_large_folders_without_retargeting_selected_files(cx: &mut T
                             directory: false,
                             size: i,
                             hidden: i % 3 == 0,
+                            stamp: None,
                         })
                         .collect::<Vec<_>>()
                 };

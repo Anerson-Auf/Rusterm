@@ -87,7 +87,6 @@ impl Workspace {
                             f.focus(w, cx);
                             f.select_all(w, cx);
                         });
-                        tab.files.create = false;
                         tab.files.location = Some(Location {
                             side,
                             input,

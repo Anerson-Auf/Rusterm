@@ -42,7 +42,7 @@ pub enum Target {
 pub enum FileAction {
     List,
     Refresh,
-    CreateDirectory(String),
+    Change(rusterm_sftp_engine::Change),
     Upload(PathBuf),
     Download(String, PathBuf),
 }

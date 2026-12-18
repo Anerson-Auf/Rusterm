@@ -174,6 +174,7 @@ mod tests {
                 .iter()
                 .map(|name| Entry {
                     hidden: false,
+                    stamp: None,
                     name: name.to_string(),
                     directory: false,
                     size: 0,

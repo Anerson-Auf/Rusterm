@@ -16,7 +16,9 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod change;
 mod directory;
+pub use change::{Change, local_name};
 pub use directory::DirectoryReader;
 
 pub struct Files(SftpSession);
@@ -25,6 +27,8 @@ pub struct Files(SftpSession);
 pub struct Entry {
     pub name: String,
     pub hidden: bool,
+    /// Last write, or the creation time for a local Windows directory.
+    pub stamp: Option<std::time::SystemTime>,
     pub directory: bool,
     pub size: u64,
 }
@@ -61,6 +65,7 @@ impl Listing {
         }
         self.entries.push(Entry {
             hidden: name.starts_with('.'),
+            stamp: attrs.modified().ok(),
             name,
             directory: kind.is_dir(),
             size: attrs.len(),
@@ -127,11 +132,6 @@ impl Files {
         }
         list.entries.sort_unstable_by(Entry::by_name);
         Ok(list)
-    }
-
-    pub async fn mkdir(&self, directory: &str, name: &str) -> Result<()> {
-        self.0.create_dir(join(directory, name)?).await?;
-        Ok(())
     }
 
     pub async fn download(

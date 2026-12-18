@@ -190,7 +190,16 @@ async fn file_worker(
                         fs.download(path, &name, &dest, &job.cancel, progress)
                             .await?
                     }
-                    FileAction::CreateDirectory(name) => fs.mkdir(path, &name).await?,
+                    FileAction::Change(action) => {
+                        fs.change(path, &action, &job.cancel).await?;
+                        if stop.is_cancelled() {
+                            anyhow::bail!(tr::session_closed());
+                        }
+                        return fs
+                            .list(path)
+                            .await
+                            .map_err(|error| anyhow::anyhow!("{} {error}", tr::changed_refresh()));
+                    }
                 }
                 if stop.is_cancelled() {
                     anyhow::bail!(tr::session_closed());

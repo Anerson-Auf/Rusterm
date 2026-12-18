@@ -228,6 +228,7 @@ impl Workspace {
                     .focus_visible(|d| d.bg(rgb(colors(cx).selection)))
                     .hover(|d| d.bg(rgb(colors(cx).hover)))
             });
+        item = item.child(Self::item_actions(tab, side, entry, i, busy, cx));
         if entry.directory {
             item = item.child(
                 Icon::new(IconName::ChevronRight)

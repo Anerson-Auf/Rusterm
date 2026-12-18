@@ -1,3 +1,4 @@
+mod actions;
 mod cache;
 mod crumbs;
 mod filter;
@@ -16,7 +17,7 @@ use super::*;
 use gpui_kit::base::TestSupportExt as _;
 use history::{History, Navigation};
 use rusterm_session::Job;
-use rusterm_sftp_engine::{Entry, Listing, join};
+use rusterm_sftp_engine::{Change, Entry, Listing, join};
 use tokio_util::sync::CancellationToken;
 
 struct Preview {
@@ -46,7 +47,7 @@ pub(super) struct Browser {
     pending: Option<CancellationToken>,
     status: Option<Notice>,
     transfer: bool,
-    create: bool,
+    draft: Option<actions::Draft>,
     location: Option<location::Location>,
     name: Entity<InputState>,
 }
@@ -104,7 +105,7 @@ impl Browser {
             progress: None,
             status: None,
             transfer: false,
-            create: false,
+            draft: None,
             location: None,
             name: field(w, cx, tr::folder_name()),
         }
@@ -115,18 +116,24 @@ impl Browser {
         }
         self.refresh_filters(w, cx);
         self.name.update(cx, |field, cx| {
-            field.set_placeholder(tr::folder_name(), w, cx)
+            field.set_placeholder(
+                self.draft
+                    .as_ref()
+                    .map_or_else(tr::folder_name, actions::Draft::hint),
+                w,
+                cx,
+            )
         });
     }
 
     pub(super) fn editing(&self) -> bool {
-        self.create
+        self.draft.is_some()
             || self.location.is_some()
             || self.remote_filter.is_some()
             || self.local_filter.is_some()
     }
     fn busy(&self) -> bool {
-        self.pending.is_some() || self.local.loading || self.filtering()
+        self.pending.is_some() || self.local.loading || self.filtering() || self.draft.is_some()
     }
 
     fn displayed(&self) -> Option<&Listing> {
@@ -155,7 +162,7 @@ impl Browser {
                 }
             }
             FileAction::Refresh | FileAction::Download(..) => {}
-            FileAction::CreateDirectory(_) | FileAction::Upload(_) => {
+            FileAction::Change(_) | FileAction::Upload(_) => {
                 // A failed refresh can still follow a successful remote write.
                 self.cache = cache::Cache::default();
                 self.cacheable = false;
@@ -355,19 +362,6 @@ impl Workspace {
         .detach();
     }
 
-    fn submit_directory(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.current_mut() {
-            let name = tab.files.name.read(cx).value().to_string();
-            tab.request(tab.files.path(), FileAction::CreateDirectory(name));
-            tab.files
-                .name
-                .update(cx, |field, cx| field.set_value("", w, cx));
-            tab.files.create = false;
-        }
-        self.focus.focus(w, cx);
-        cx.notify();
-    }
-
     pub(super) fn file_panel(
         &self,
         tab: &Tab,
@@ -400,60 +394,12 @@ impl Workspace {
                             .disabled(disabled)
                             .on_click(cx.listener(|this, _, _, cx| this.choose_transfer(None, cx))),
                     )
-                    .child(
-                        Button::new("mkdir")
-                            .small()
-                            .ghost()
-                            .icon(IconName::Plus)
-                            .label(tr::folder())
-                            .disabled(disabled)
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                if let Some(tab) = this.current_mut() {
-                                    tab.files.location = None;
-                                    tab.files.create = !tab.files.create;
-                                    if tab.files.create {
-                                        tab.files.name.update(cx, |state, cx| state.focus(w, cx));
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    ),
+                    .child(self.new_item_button(Side::Remote, disabled, cx)),
             )
             .child(self.location_row(browser, Side::Remote, width, cx))
             .when_some(self.filter_bar(browser, Side::Remote, cx), |panel, bar| {
                 panel.child(bar)
             });
-        if browser.create {
-            panel = panel.child(
-                row()
-                    .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
-                        match e.keystroke.key.as_str() {
-                            "enter" => this.submit_directory(w, cx),
-                            "escape" => {
-                                if let Some(tab) = this.current_mut() {
-                                    tab.files.create = false;
-                                }
-                                this.focus.focus(w, cx);
-                                cx.notify();
-                            }
-                            _ => return,
-                        }
-                        cx.stop_propagation();
-                    }))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&browser.name)
-                                .id("folder-name")
-                                .aria_label(tr::folder_name())
-                                .small(),
-                        ),
-                    )
-                    .child(
-                        icon("create", IconName::Check, tr::create_folder())
-                            .on_click(cx.listener(|this, _, w, cx| this.submit_directory(w, cx))),
-                    ),
-            );
-        }
         if let Some(list) = browser.displayed() {
             let count = browser.count(Side::Remote, list.entries.len());
             if count == 0 && !busy {
