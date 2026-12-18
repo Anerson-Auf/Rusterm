@@ -70,7 +70,7 @@ fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestApp
     cx.update_window(handle, |_, w, cx| {
         w.render_frame(cx);
         let close = w.find(("close", 99usize));
-        assert!(close.visible() && close.bounds().right() <= w.find("language").bounds().left());
+        assert!(close.visible() && close.bounds().right() <= w.find("new").bounds().left());
         assert_eq!(view.read(cx).tabs[99].terminal.scale, 1.25);
         view.update(cx, |v, _| {
             v.tabs[99].state = rusterm_session::SessionState::Disconnecting;
@@ -265,6 +265,53 @@ fn measure_terminal_frames(cx: &mut TestAppContext) {
             timings.sort_unstable();
             eprintln!("{case} p95 {} us", timings[113]);
         }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn command_palette_and_tab_order_preserve_active_sessions(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            for n in 0..3 {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+                tab.profile = Some(rusterm_session::Profile {
+                    host: format!("server-{n}"),
+                    user: "ops".into(),
+                    port: 22,
+                    key: None,
+                });
+            }
+            v.toggle_pin(1, cx);
+            v.move_tab(0, 2, cx);
+            assert_eq!(v.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2, 0]);
+            assert_eq!(v.active, Some(2));
+        });
+        w.render_frame(cx);
+        w.click(("unpin", 1usize), cx);
+        assert!(!view.read(cx).tabs[0].pinned);
+        w.press("ctrl-k", cx);
+        w.render_frame(cx);
+        assert!(w.find("quick-query").visible());
+        w.input("SERVER-0", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find(("quick-result", 0usize)).visible());
+        assert!(w.try_find(("quick-result", 1usize)).is_none());
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).active, Some(0));
+        w.click("quick-open", cx);
+        w.render_frame(cx);
+        assert!(w.find("quick-query").visible());
+        w.press("escape", cx);
+        assert!(view.read(cx).search.is_none());
+        assert_eq!(view.read(cx).tabs.len(), 3);
     })
     .unwrap();
 }

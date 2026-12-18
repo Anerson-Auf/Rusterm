@@ -5,6 +5,7 @@ mod connect;
 mod equipment;
 mod files;
 pub(crate) mod language;
+mod navigation;
 mod paste;
 mod store;
 mod tabs;
@@ -62,6 +63,7 @@ struct Tab {
     terminal: terminal::FrameCache,
     state: SessionState,
     had_shell: bool,
+    pinned: bool,
     saving: bool,
     error: Option<String>,
     trust: Option<(String, tokio::sync::oneshot::Sender<()>)>,
@@ -103,6 +105,7 @@ pub struct Workspace {
     storage_error: Option<String>,
     tabs: Vec<Tab>,
     strip: tabs::Strip,
+    search: Option<navigation::Search>,
     active: Option<usize>,
     next_id: usize,
     focus: FocusHandle,
@@ -138,6 +141,7 @@ impl Workspace {
             form: connect::Form::new(window, cx),
             tabs: vec![],
             strip: tabs::Strip::new(),
+            search: None,
             active: None,
             next_id: 0,
             focus: cx.focus_handle(),
@@ -206,6 +210,7 @@ impl Workspace {
         if let Some(tab) = self.current_mut() {
             tab.files.close_location();
         }
+        self.search = None;
         self.retry = None;
         self.paste = None;
         self.equipment.visible = false;
@@ -262,6 +267,7 @@ impl Workspace {
                 },
                 state: SessionState::Connecting,
                 had_shell: false,
+                pinned: false,
                 saving: false,
                 error: None,
                 trust: None,
@@ -415,41 +421,23 @@ impl Workspace {
             .bg(rgb(colors(cx).palette.panel))
             .border_b_1()
             .border_color(rgb(colors(cx).border))
-            .px_3()
+            .gap_1()
+            .pl_0()
+            .pr_2()
             .child(tabs)
-            .child(self.language_button(cx))
-            .child(
-                icon("colors", IconName::Palette, tr::palette())
-                    .on_click(cx.listener(|this, _, w, cx| this.open_colors(w, cx))),
-            )
-            .child(
-                Button::new("equipment")
-                    .ghost()
-                    .small()
-                    .label(tr::equipment())
-                    .aria_selected(self.equipment.visible)
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        this.switch(None, w, cx);
-                        this.equipment.visible = true;
-                        this.focus.focus(w, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("local")
-                    .ghost()
-                    .small()
-                    .label(tr::local())
-                    .on_click(cx.listener(|this, _, w, cx| this.start(Target::Local, w, cx))),
-            )
             .child(
                 Button::new("new")
-                    .primary()
+                    .ghost()
                     .small()
                     .icon(IconName::Plus)
-                    .label("SSH")
+                    .accessibility_label(tr::new_connection())
                     .tooltip(tr::new_connection())
                     .on_click(cx.listener(|this, _, w, cx| this.switch(None, w, cx))),
+            )
+            .when_some(
+                self.current()
+                    .filter(|t| t.profile.is_some() && t.state.ready()),
+                |r, t| r.child(self.file_modes(t, w, cx)),
             )
     }
 
@@ -458,7 +446,13 @@ impl Workspace {
             return;
         }
         let k = &event.keystroke;
-        if self.language.open && k.key == "escape" {
+        if self.search.is_some() {
+            self.search_keys(event, w, cx);
+            return;
+        }
+        if k.modifiers.control && !k.modifiers.shift && k.key == "k" && self.paste.is_none() {
+            self.open_search(false, w, cx);
+        } else if self.language.open && k.key == "escape" {
             self.language.open = false;
             cx.notify();
         } else if k.key == "escape" && self.paste.is_some() {
@@ -472,19 +466,7 @@ impl Workspace {
         {
             self.close(id, w, cx);
         } else if k.modifiers.control && k.key == "tab" && !self.tabs.is_empty() {
-            let n = self.tabs.len();
-            let i = self
-                .tabs
-                .iter()
-                .position(|t| Some(t.id) == self.active)
-                .map_or(0, |i| {
-                    if k.modifiers.shift {
-                        (i + n - 1) % n
-                    } else {
-                        (i + 1) % n
-                    }
-                });
-            self.switch(Some(self.tabs[i].id), w, cx);
+            self.cycle(k.modifiers.shift, w, cx);
         } else if k.key == "escape"
             && let Some(tab) = self.current()
             && !tab.state.closed()
@@ -558,26 +540,30 @@ impl Render for Workspace {
             .text_color(rgb(colors(cx).palette.text))
             .text_size(px(14.))
             .capture_key_down(cx.listener(Self::shortcuts))
+            .relative()
+            .child(self.title(window, cx))
             .child(
-                gpui_kit::component::TitleBar::new().child(
-                    row()
-                        .px_2()
-                        .text_size(px(12.))
-                        .child(
-                            Icon::new(IconName::SquareTerminal)
-                                .text_color(rgb(colors(cx).palette.accent)),
-                        )
-                        .child("Rusterm")
-                        .when_some(self.equipment.background_progress(), |r, text| {
-                            r.child(muted(cx).min_w_0().truncate().child(text))
-                        }),
-                ),
+                row()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .gap_0()
+                    .when(self.editor.is_none() && self.paste.is_none(), |r| {
+                        r.child(self.rail(cx))
+                    })
+                    .child(
+                        column()
+                            .flex_1()
+                            .when(self.editor.is_none(), |d| d.child(self.header(window, cx)))
+                            .when(self.editor.is_none() && self.language.open, |d| {
+                                d.child(self.language_options(cx))
+                            })
+                            .child(content),
+                    ),
             )
-            .when(self.editor.is_none(), |d| d.child(self.header(window, cx)))
-            .when(self.editor.is_none() && self.language.open, |d| {
-                d.child(self.language_options(cx))
-            })
-            .child(content)
             .when(self.editor.is_none(), |d| d.child(self.footer(cx)))
+            .when_some(self.search.as_ref(), |d, search| {
+                d.child(self.search_overlay(search, window, cx))
+            })
     }
 }

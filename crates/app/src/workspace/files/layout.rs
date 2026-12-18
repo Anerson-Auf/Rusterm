@@ -52,35 +52,44 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let small = w.viewport_size().width < px(760.);
-        row().gap_1().children(
-            [
-                (
-                    "terminal-only",
-                    Layout::Terminal,
-                    tr::terminal(),
-                    IconName::SquareTerminal,
-                ),
-                (
-                    "together",
-                    Layout::Together,
-                    tr::together(),
-                    IconName::PanelRight,
-                ),
-                ("files", Layout::Files, tr::files(), IconName::FolderOpen),
-            ]
-            .map(|(key, mode, label, glyph)| {
-                let active = tab.files.layout == mode;
-                Button::new(key)
-                    .small()
-                    .icon(glyph)
-                    .accessibility_label(label)
-                    .tooltip(label)
-                    .when(!small, |b| b.label(label))
-                    .when(active, |b| b.primary())
-                    .when(!active, |b| b.ghost())
-                    .on_click(cx.listener(move |this, _, w, cx| this.set_layout(mode, w, cx)))
-            }),
-        )
+        row()
+            .gap_0()
+            .p_0p5()
+            .rounded_md()
+            .bg(rgb(colors(cx).palette.background))
+            .children(
+                [
+                    (
+                        "terminal-only",
+                        Layout::Terminal,
+                        tr::terminal(),
+                        IconName::SquareTerminal,
+                    ),
+                    (
+                        "together",
+                        Layout::Together,
+                        tr::together(),
+                        IconName::PanelRight,
+                    ),
+                    ("files", Layout::Files, tr::files(), IconName::FolderOpen),
+                ]
+                .map(|(key, mode, label, glyph)| {
+                    let active = tab.files.layout == mode;
+                    Button::new(key)
+                        .small()
+                        .icon(glyph)
+                        .accessibility_label(label)
+                        .tooltip(label)
+                        .when(!small, |b| b.label(label))
+                        .aria_selected(active)
+                        .ghost()
+                        .when(active, |b| {
+                            b.bg(rgb(colors(cx).selection))
+                                .text_color(rgb(colors(cx).palette.accent))
+                        })
+                        .on_click(cx.listener(move |this, _, w, cx| this.set_layout(mode, w, cx)))
+                }),
+            )
     }
 
     pub(in crate::workspace) fn workspace_files(
@@ -89,7 +98,7 @@ impl Workspace {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let width = f32::from(w.viewport_size().width);
+        let width = f32::from(w.viewport_size().width) - navigation::RAIL;
         let full = tab.files.layout == Layout::Files;
         let paired = full || width >= 832.;
         let space = if full {
@@ -193,14 +202,15 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let width = f32::from(w.viewport_size().width);
+        let width = f32::from(w.viewport_size().width) - navigation::RAIL;
         if width >= 832.
             && let Some(tab) = self
                 .current_mut()
                 .filter(|t| t.files.layout == Layout::Together)
         {
-            tab.files.split =
-                ((width - f32::from(e.event.position.x)).clamp(526., width - 298.)) / width;
+            tab.files.split = ((width + navigation::RAIL - f32::from(e.event.position.x))
+                .clamp(526., width - 298.))
+                / width;
             cx.notify();
         }
     }

@@ -46,6 +46,17 @@ labels! {
     end: "End session", "Завершить";
     close_tab: "Close tab", "Закрыть вкладку";
     palette: "Color palette", "Цветовая палитра";
+    infrastructure: "Infrastructure", "Инфраструктура";
+    servers: "Servers", "Серверы";
+    find_server: "Find a server, tab or action", "Найти сервер, вкладку или действие";
+    no_matches: "No matches", "Совпадений нет";
+    action: "Action", "Действие";
+    open_tab: "Open tab", "Вкладка";
+    previous_tab: "Previous tab · Ctrl+Shift+Tab", "Предыдущая вкладка · Ctrl+Shift+Tab";
+    next_tab: "Next tab · Ctrl+Tab", "Следующая вкладка · Ctrl+Tab";
+    pin_tab: "Pin tab", "Закрепить вкладку";
+    unpin_tab: "Unpin tab", "Открепить вкладку";
+    duplicate_tab: "Duplicate tab", "Дублировать вкладку";
     equipment: "Devices", "Оборудование";
     local: "Local", "Локальный";
     new_connection: "New connection (Ctrl+Shift+T)", "Новое подключение (Ctrl+Shift+T)";
@@ -280,6 +291,7 @@ labels! {
 }
 
 messages! {
+    online_count(ready:usize,total:usize): "Connected {ready} of {total}", "Подключено {ready} из {total}";
     read_profiles(error: impl Display): "Could not open the profile database. {error}", "Не удалось открыть базу подключений. {error}";
     save_profile(error: impl Display): "Could not save the profile. {error}", "Не удалось сохранить профиль. {error}";
     save_palette(error: impl Display): "Could not save the palette. {error}", "Не удалось сохранить палитру. {error}";

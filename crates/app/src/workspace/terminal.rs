@@ -290,27 +290,14 @@ impl Workspace {
             .border_b_1()
             .border_color(rgb(colors(cx).border))
             .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(if tab.state.ready() {
-                        colors(cx).palette.accent
-                    } else {
-                        colors(cx).muted
-                    }))
-                    .child(if tab.state.closed() {
-                        tab.state.label()
-                    } else if tab.profile.is_some() {
-                        "SSH"
-                    } else {
-                        "PTY"
-                    }),
+                Icon::new(IconName::SquareTerminal)
+                    .small()
+                    .text_color(rgb(colors(cx).palette.accent)),
             )
             .child(div().flex_1().min_w_0().truncate().child(tab.label()))
-            .child(muted(cx).child(format!(
-                "{} × {}",
-                tab.screen.size().cols,
-                tab.screen.size().rows
-            )));
+            .when(tab.state.closed(), |r| {
+                r.child(muted(cx).child(tab.state.label()))
+            });
         if tab.state.closed() {
             if let SessionState::Failed(error) = &tab.state {
                 let detail = error.detail.clone();
@@ -342,8 +329,6 @@ impl Workspace {
                     }
                 }),
             ));
-        } else if tab.profile.is_some() {
-            top = top.child(self.file_modes(tab, w, cx));
         }
         let mut body = row()
             .flex_1()
@@ -352,14 +337,13 @@ impl Workspace {
             .items_stretch()
             .on_drag_move(cx.listener(Self::resize_files));
         if tab.files.layout != files::Layout::Files {
-            body = body.child(terminal);
+            body = body.child(column().flex_1().child(top).child(terminal));
         }
         if tab.files.layout != files::Layout::Terminal {
             body = body.child(self.workspace_files(tab, w, cx));
         }
         column()
             .flex_1()
-            .child(top)
             .when_some(tab.error.clone(), |d, e| {
                 d.child(
                     row()
