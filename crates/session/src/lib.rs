@@ -187,10 +187,18 @@ impl SessionManager {
             tracing::info!(target:"rusterm",session=id.0,local,"session_started");
             let result = match target {
                 Target::Local => local::run(rx, tx.clone(), cancel.clone()).await,
-                Target::Saved(login) => remote::run(
-                    remote::Login::saved(login, keepalive).with_session(via, program),
-                    rx, (jobs, queries), tx.clone(), cancel.clone(), timing, link,
-                ).await,
+                Target::Saved(login) => {
+                    remote::run(
+                        remote::Login::saved(login, keepalive).with_session(via, program),
+                        rx,
+                        (jobs, queries),
+                        tx.clone(),
+                        cancel.clone(),
+                        timing,
+                        link,
+                    )
+                    .await
+                }
                 Target::Ssh {
                     profile,
                     secret,

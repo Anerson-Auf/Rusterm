@@ -98,6 +98,18 @@ fn separate_transfer_uses_a_fresh_login_without_starting_another_shell(cx: &mut 
         ));
         w.press("escape", cx);
         assert_eq!(view.read(cx).current().unwrap().files.layout, Layout::Files);
+        w.right_click(("tab", 1usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.within("popup-menu").click(1usize, cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).active.is_none());
+        assert!(view.read(cx).form.file_only);
+        assert_eq!(view.read(cx).manager.active(), 2);
+        w.click(("tab", 1usize), cx);
         view.read(cx).tabs[1].session.disconnect();
     })
     .unwrap();

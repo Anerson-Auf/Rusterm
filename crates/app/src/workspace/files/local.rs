@@ -229,10 +229,7 @@ impl Workspace {
                         .filter_map(|index| {
                             let index = tab.files.row_index(Side::Local, index)?;
                             let entry = tab.files.local.entries.get(index)?;
-                            Some(
-                                Self::file_row(tab, Side::Local, entry, index, busy, cx)
-                                    .test_support(),
-                            )
+                            Some(Self::file_row(tab, Side::Local, entry, index, busy, cx))
                         })
                         .collect()
                 })
@@ -241,6 +238,7 @@ impl Workspace {
             .flex_1()
             .min_h_0(),
         )
+        .child(tab.files.selection_summary(Side::Local, cx))
         .when(!busy, |d| Self::drop_zone(d, Side::Local, None, cx))
         .test_support()
     }

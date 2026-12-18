@@ -6,7 +6,7 @@ Enter a path such as `Production/Databases` to create nested folders. To move a 
 
 ## Find and connect
 
-Press `Ctrl+F` in the connection form. In a narrow window you can also use the search icon. Search matches names, logins, hosts, ports, folders and tags. For example, `prod sql` can match a folder and a tag on the same server. Use the arrow keys to select a result.
+Choose Servers on the left or press `Ctrl+F` in the connection form. In a narrow window you can also use the search icon. Search matches names, logins, hosts, ports, folders and tags. For example, `prod sql` can match a folder and a tag on the same server. Use the arrow keys to select a result.
 
 - Click a server to load its details and clear the previous password.
 - Press Enter in search, use the arrow on a row or double-click to connect with a saved key. For password login, type the password in the empty field. If a key file needs a passphrase, select the row once, enter the passphrase and choose Connect.
@@ -37,6 +37,8 @@ A saved password belongs to one entry and Windows account on this computer. Othe
 
 If an entry was removed outside Rusterm, forget the stale reference and save the password again. If Windows or Rusterm stops during a save, an unlinked generic credential may remain under `Rusterm/SSH/` in Credential Manager.
 
+For a manual connection without a selected server, use Save in Windows to remember or replace the password for that account, port and host key. To use an existing password, leave the field empty and choose Use saved password. Rusterm checks the host key before reading it. Manual connections keep their existing Windows credentials. Selecting a library entry switches to its own password controls.
+
 ## Jump hosts
 
 1. Connect to the first jump host and check its SSH fingerprint.
@@ -45,7 +47,7 @@ If an entry was removed outside Rusterm, forget the stale reference and save the
 
 Rusterm opens an SSH channel on the existing connection. The last jump host resolves the destination address. Each server has its own login, shell and host key check. Up to four different jump hosts can precede the destination. Closing a jump tab disconnects its children. Closing a child leaves its parent running.
 
-Save a server from this form to remember the route. Open the intermediary tabs in order in the same window before using the saved destination. If the route is unavailable, Connect remains disabled. To clear the route and any typed password, select Use a direct connection. A restored layout retains the route and opens no network connections.
+Save a server from this form to remember the route. Open the intermediary tabs in order in the same window before using the saved destination. If the route is unavailable, Connect remains disabled. To clear the route and any typed password, select Use a direct connection. Duplicating a tab keeps its route and opens the form with an empty password. A restored layout retains the route and opens no network connections.
 
 Jump destinations stay out of Recent and do not authorize device checks. Use manual credentials, a key, an agent or interactive prompts for the destination. Saved Windows passwords are for direct connections only. Forget the saved password before changing a server to a jump route.
 

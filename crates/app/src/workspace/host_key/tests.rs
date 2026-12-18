@@ -10,7 +10,21 @@ fn replacing_a_changed_key_requires_an_exact_match_then_a_new_login(cx: &mut Tes
         .unwrap();
     let (port, new) = rt.block_on(hop(None, 2));
     let dir = tempfile::tempdir().unwrap();
-    let open = || Profiles::open_with_store(dir.path(), None).unwrap();
+    use rusterm_session::credentials::{CredentialData, CredentialId, CredentialStore};
+    use std::{io, sync::Arc};
+    struct Vault;
+    impl CredentialStore for Vault {
+        fn get(&self, _: CredentialId) -> io::Result<Option<CredentialData>> {
+            panic!("key replacement must block password lookup")
+        }
+        fn save(&self, _: CredentialId, _: &[u8]) -> io::Result<()> {
+            panic!("unexpected password save")
+        }
+        fn remove(&self, _: CredentialId) -> io::Result<()> {
+            panic!("unexpected password deletion")
+        }
+    }
+    let open = || Profiles::open_with_store(dir.path(), Some(Arc::new(Vault))).unwrap();
     let profile = Profile {
         host: "127.0.0.1".into(),
         port,
@@ -79,6 +93,11 @@ fn replacing_a_changed_key_requires_an_exact_match_then_a_new_login(cx: &mut Tes
         peer.window
             .update(cx, |_, w, cx| {
                 w.render_frame(cx);
+                #[cfg(windows)]
+                {
+                    w.click("use-account-password", cx);
+                    assert!(other.read(cx).tabs.is_empty());
+                }
                 w.click("connect", cx);
                 assert!(other.read(cx).tabs.is_empty());
             })

@@ -2,6 +2,7 @@ use super::*;
 use rusterm_session::SessionId;
 
 mod local;
+mod menu;
 #[cfg(test)]
 mod tests;
 
@@ -108,6 +109,7 @@ impl Workspace {
         &mut self,
         side: Side,
         item: Option<Entry>,
+        mode: Mode,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -121,21 +123,10 @@ impl Workspace {
         let Some(directory) = files.directory(side).map(str::to_owned) else {
             return;
         };
-        let mode = if item.is_some() {
-            Mode::Rename
-        } else {
-            Mode::Folder
-        };
         files.draft = Some(Draft {
             side,
             directory,
-            other: files
-                .directory(if side == Side::Local {
-                    Side::Remote
-                } else {
-                    Side::Local
-                })
-                .map(str::to_owned),
+            other: files.directory(side.other()).map(str::to_owned),
             item,
             mode,
             focus: cx.focus_handle(),
@@ -297,7 +288,7 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, w, cx| {
                 cx.stop_propagation();
                 if this.current().is_some_and(|t| t.session.id == id) {
-                    this.start_change(side, Some(item.clone()), w, cx);
+                    this.start_change(side, Some(item.clone()), Mode::Rename, w, cx);
                 }
             }))
     }
@@ -310,7 +301,11 @@ impl Workspace {
         };
         icon(id, IconName::Plus, tr::new_item())
             .disabled(busy)
-            .on_click(cx.listener(move |this, _, w, cx| this.start_change(side, None, w, cx)))
+            .on_click(
+                cx.listener(move |this, _, w, cx| {
+                    this.start_change(side, None, Mode::Folder, w, cx)
+                }),
+            )
     }
 
     pub(super) fn change_panel(&self, files: &Browser, draft: &Draft, cx: &Context<Self>) -> Div {

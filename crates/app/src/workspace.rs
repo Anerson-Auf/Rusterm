@@ -7,9 +7,12 @@ mod commands;
 mod connect;
 mod diagnostics;
 mod equipment;
-mod host_key;
+mod file_layout;
 mod files;
+mod host_key;
+pub(crate) use file_layout::FileLayout;
 pub(crate) mod language;
+mod navigation;
 mod panes;
 mod paste;
 pub(crate) mod settings;
@@ -152,6 +155,7 @@ impl Tab {
 }
 
 pub struct Workspace {
+    pub(crate) file_layout: FileLayout,
     runtime: Handle,
     manager: std::rc::Rc<SessionManager>,
     windows: windows::Windows,
@@ -234,6 +238,7 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|s| s.is_err())
                 .then(tr::bad_settings),
+            file_layout: FileLayout::default(),
             retry: None,
             paste: None,
             find: None,
@@ -338,6 +343,7 @@ impl Workspace {
         if let Some(tab) = self.current_mut() {
             tab.files.close_location();
         }
+        self.commands = None;
         self.retry = None;
         self.forwarding = None;
         self.paste = None;
@@ -503,7 +509,7 @@ impl Workspace {
                             tab.state = state;
                             if tab.state.ready() {
                                 if let Some((layout, width)) = tab.restore_files.take() {
-                                    tab.files.split = width;
+                                    tab.files.restored_split = Some(width);
                                     this.apply_file_layout(attempt, layout, cx);
                                 } else if tab.file_only {
                                     this.apply_file_layout(attempt, files::Layout::Files, cx);
@@ -668,41 +674,23 @@ impl Workspace {
             .bg(rgb(colors(cx).palette.panel))
             .border_b_1()
             .border_color(rgb(colors(cx).border))
-            .px_3()
+            .gap_1()
+            .pl_0()
+            .pr_2()
             .child(tabs)
-            .child(self.language_button(cx))
-            .child(
-                icon("colors", IconName::Palette, tr::appearance())
-                    .on_click(cx.listener(|this, _, w, cx| this.open_colors(w, cx))),
-            )
-            .child(
-                Button::new("equipment")
-                    .ghost()
-                    .small()
-                    .label(tr::equipment())
-                    .aria_selected(self.equipment.visible)
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        this.switch(None, w, cx);
-                        this.equipment.visible = true;
-                        this.focus.focus(w, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("local")
-                    .ghost()
-                    .small()
-                    .label(tr::local())
-                    .on_click(cx.listener(|this, _, w, cx| this.start(Target::Local, w, cx))),
-            )
             .child(
                 Button::new("new")
-                    .primary()
+                    .ghost()
                     .small()
                     .icon(IconName::Plus)
-                    .label("SSH")
+                    .accessibility_label(tr::new_server())
                     .tooltip(format!("{} ({})", tr::new_server(), Binding::New.hint(cx)))
                     .on_click(cx.listener(|this, _, w, cx| this.switch(None, w, cx))),
+            )
+            .when_some(
+                self.current()
+                    .filter(|t| t.profile.is_some() && t.shell_ready()),
+                |r, t| r.child(self.file_modes(t, w, cx)),
             )
     }
 
@@ -801,19 +789,7 @@ impl Workspace {
         } else if k.modifiers.control && k.key == "tab" && self.choosing_pane() {
             self.pick_adjacent(k.modifiers.shift, w, cx);
         } else if k.modifiers.control && k.key == "tab" && !self.tabs.is_empty() {
-            let n = self.tabs.len();
-            let i = self
-                .tabs
-                .iter()
-                .position(|t| Some(t.id) == self.active)
-                .map_or(0, |i| {
-                    if k.modifiers.shift {
-                        (i + n - 1) % n
-                    } else {
-                        (i + 1) % n
-                    }
-                });
-            self.switch(Some(self.tabs[i].id), w, cx);
+            self.cycle(k.modifiers.shift, w, cx);
         } else if k.key == "escape"
             && let Some(tab) = self.current()
             && !tab.state.closed()
@@ -841,6 +817,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.filter_commands(cx);
+        let show_navigation = self.in_workspace();
         let content = if let Some(editor) = &self.text_editor {
             self.text_page(editor, cx).into_any_element()
         } else if let Some(form) = &self.broadcast {
@@ -857,8 +834,6 @@ impl Render for Workspace {
             self.settings_page(review, cx).into_any_element()
         } else if let Some(editor) = &self.shortcuts {
             self.shortcut_page(editor, cx).into_any_element()
-        } else if let Some(menu) = &self.commands {
-            self.command_page(menu, cx).into_any_element()
         } else if self.editor.is_some() {
             self.appearance_page(cx).into_any_element()
         } else if let Some(paste) = &self.paste {
@@ -910,43 +885,30 @@ impl Render for Workspace {
             .text_color(rgb(colors(cx).palette.text))
             .text_size(px(14.))
             .capture_key_down(cx.listener(Self::shortcuts))
+            .relative()
+            .child(self.title(window, cx))
             .child(
-                gpui_kit::component::TitleBar::new().child(
-                    row()
-                        .px_2()
-                        .text_size(px(12.))
-                        .child(
-                            Icon::new(IconName::SquareTerminal)
-                                .text_color(rgb(colors(cx).palette.accent)),
-                        )
-                        .child(if self.windows.alone() {
-                            "Rusterm".to_string()
-                        } else {
-                            format!("Rusterm {}", self.windows.number)
-                        })
-                        .when(self.commands.is_none() && self.commands_allowed(), |r| {
-                            r.child(
-                                icon("commands", IconName::Search, tr::command_palette())
-                                    .label(Binding::Commands.hint(cx))
-                                    .on_click(
-                                        cx.listener(|this, _, w, cx| this.open_commands(w, cx)),
-                                    ),
-                            )
-                        })
-                        .when_some(self.equipment.background_progress(), |r, text| {
-                            r.child(muted(cx).min_w_0().truncate().child(text))
-                        }),
-                ),
+                row()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .gap_0()
+                    .when(show_navigation && self.paste.is_none(), |r| {
+                        r.child(self.rail(cx))
+                    })
+                    .child(
+                        column()
+                            .flex_1()
+                            .when(show_navigation, |d| d.child(self.header(window, cx)))
+                            .when(show_navigation && self.language.open, |d| {
+                                d.child(self.language_options(cx))
+                            })
+                            .when(show_navigation && self.commands.is_none(), |root| {
+                                root.children(self.layout_notice(cx))
+                            })
+                            .child(content),
+                    ),
             )
-            .when(self.in_workspace() && self.commands.is_none(), |d| {
-                d.child(self.header(window, cx))
-            })
-            .when(self.editor.is_none() && self.language.open, |d| {
-                d.child(self.language_options(cx))
-            })
-            .when(self.in_workspace() && self.commands.is_none(), |root| {
-                root.children(self.layout_notice(cx))
-            })
             .when_some(self.window_notice, |root, notice| {
                 root.child(
                     row()
@@ -962,7 +924,9 @@ impl Render for Workspace {
                         ),
                 )
             })
-            .child(content)
             .when(self.editor.is_none(), |d| d.child(self.footer(window, cx)))
+            .when_some(self.commands.as_ref(), |d, menu| {
+                d.child(self.command_overlay(menu, cx))
+            })
     }
 }

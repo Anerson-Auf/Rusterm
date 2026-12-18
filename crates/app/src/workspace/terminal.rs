@@ -455,7 +455,6 @@ impl Workspace {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let grid = tab.screen.size();
         let id = tab.id;
         let mut top = row()
             .flex_shrink_0()
@@ -464,26 +463,17 @@ impl Workspace {
             .border_b_1()
             .border_color(rgb(colors(cx).border))
             .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(if tab.state.ready() {
-                        colors(cx).palette.accent
-                    } else {
-                        colors(cx).muted
-                    }))
-                    .child(if tab.state.closed() {
-                        tab.state.label()
-                    } else if tab.file_only {
-                        "SFTP"
-                    } else if tab.profile.is_some() {
-                        "SSH"
-                    } else {
-                        "PTY"
-                    }),
+                Icon::new(if tab.file_only {
+                    IconName::FolderOpen
+                } else {
+                    IconName::SquareTerminal
+                })
+                .small()
+                .text_color(rgb(colors(cx).palette.accent)),
             )
             .child(div().flex_1().min_w_0().truncate().child(tab.label()))
-            .when(!tab.file_only, |d| {
-                d.child(muted(cx).child(format!("{} × {}", grid.cols, grid.rows)))
+            .when(tab.state.closed(), |r| {
+                r.child(muted(cx).child(tab.state.label()))
             });
         if !tab.file_only && tab.files.layout != files::Layout::Files {
             top = top.child(self.pane_controls(tab, cx)).child(
@@ -546,8 +536,6 @@ impl Workspace {
                         }
                     })),
             );
-        } else if tab.profile.is_some() && !tab.file_only {
-            top = top.child(self.file_modes(tab, w, cx));
         }
         let mut body = row()
             .flex_1()
@@ -555,24 +543,33 @@ impl Workspace {
             .gap_0()
             .items_stretch()
             .on_drag_move(cx.listener(Self::resize_files));
-        if !tab.file_only && tab.files.layout != files::Layout::Files {
-            body = body.child(self.terminal_group(tab, cx));
-        }
         if tab.file_only && tab.state.closed() {
-            body = body.items_center().justify_center().child(muted(cx).child(tr::session_closed()));
+            body = body.child(
+                column()
+                    .flex_1()
+                    .child(top)
+                    .child(muted(cx).p_3().child(tr::session_closed())),
+            );
+        } else if !tab.file_only && tab.files.layout != files::Layout::Files {
+            let header = if let Some(pick) = self.pane_prompt(cx) {
+                pick
+            } else if let Some(find) = &self.find {
+                find.render(cx)
+            } else {
+                top
+            };
+            body = body.child(
+                column()
+                    .flex_1()
+                    .child(header)
+                    .child(self.terminal_group(tab, cx)),
+            );
         }
         if tab.files.layout != files::Layout::Terminal {
             body = body.child(self.workspace_files(tab, w, cx));
         }
         column()
             .flex_1()
-            .child(if let Some(pick) = self.pane_prompt(cx) {
-                pick
-            } else if let Some(find) = &self.find {
-                find.render(cx)
-            } else {
-                top
-            })
             .when_some(tab.error.clone(), |d, e| {
                 d.child(
                     row()

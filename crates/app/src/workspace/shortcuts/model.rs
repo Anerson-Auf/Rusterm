@@ -39,7 +39,12 @@ pub(in crate::workspace) fn current(cx: &App) -> Keys {
 }
 
 pub(in crate::workspace) fn binding(key: &Keystroke, cx: &App) -> Option<Binding> {
-    current(cx).lookup(chord(key)?)
+    let m = key.modifiers;
+    if m.control && !m.shift && !m.alt && !m.platform && key.key == "k" {
+        return Some(Binding::Commands);
+    }
+    let code = chord(key)?;
+    current(cx).lookup(code)
 }
 
 #[cfg(test)]

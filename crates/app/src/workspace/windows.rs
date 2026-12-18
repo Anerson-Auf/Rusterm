@@ -142,16 +142,25 @@ impl Workspace {
             startup_present: self.startup.present,
         };
         let source = cx.weak_entity();
+        let file_layout = self.file_layout.clone();
+        let agent = self.selected_agent();
         let open = gpui_kit::open_window(crate::window_options(cx), cx, move |w, cx| {
             #[cfg(windows)]
-            crate::hide_window_border(w);
+            crate::configure_window(w);
             if let Some(view) = source.upgrade() {
                 let latest = view.read(cx);
                 seed.profiles = latest.profiles.snapshot();
                 seed.startup_present = latest.startup.present;
                 seed.language = latest.language.for_window();
             }
-            cx.new(|cx| Self::build(seed, w, cx))
+            cx.new(|cx| {
+                let mut workspace = Self::build(seed, w, cx);
+                workspace.file_layout = file_layout;
+                if let Some(provider) = agent {
+                    workspace.scan_agent(provider, w, cx);
+                }
+                workspace
+            })
         });
         cx.spawn_in(w, async move |view, cx| {
             let opened = open.await;

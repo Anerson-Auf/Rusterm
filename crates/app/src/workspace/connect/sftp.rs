@@ -38,6 +38,10 @@ impl Workspace {
                     .when(active, |b| b.primary())
                     .when(!active, |b| b.ghost())
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        #[cfg(windows)]
+                        if files {
+                            this.form.remember = false;
+                        }
                         this.form.file_only = files;
                         this.form.error = None;
                         cx.notify();
