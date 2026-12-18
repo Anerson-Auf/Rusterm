@@ -1,6 +1,15 @@
 use super::{PRESETS, Profiles, Target, Workspace, apply, colors, default_palette, terminal};
 use gpui_kit::{AppContext, TestAppContext, base::Root, px, size, test::TestWindowExt};
 
+#[test]
+fn graphite_surfaces_are_neutral() {
+    let palette = default_palette();
+    for rgb in [palette.background, palette.panel, palette.terminal] {
+        assert_eq!(rgb, (rgb & 0xff) * 0x010101);
+    }
+    assert!(palette.terminal < palette.background && palette.background < palette.panel);
+}
+
 #[gpui_kit::test]
 fn preview_cancel_and_apply_to_open_terminals(cx: &mut TestAppContext) {
     cx.update(|cx| {
