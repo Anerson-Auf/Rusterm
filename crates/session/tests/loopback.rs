@@ -96,8 +96,13 @@ impl server::Handler for Server {
         command: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if command == b"reject" {
+            return session.channel_failure(id);
+        }
         session.channel_success(id)?;
-        session.exit_status_request(id, if command == b"check" { 0 } else { 1 })?;
+        if command != b"missing-status" {
+            session.exit_status_request(id, if command == b"check" { 0 } else { 1 })?;
+        }
         session.eof(id)?;
         session.close(id)
     }
@@ -718,6 +723,18 @@ async fn exercise_equipment(port: u16, pin: &str) -> anyhow::Result<()> {
             pin,
             "test",
             "fail",
+            vec![Connecting, Executing(1), CommandFailed(1, 1)],
+        ),
+        (
+            pin,
+            "test",
+            "reject",
+            vec![Connecting, Executing(1), ExecRejected(1)],
+        ),
+        (
+            pin,
+            "test",
+            "missing-status",
             vec![Connecting, Executing(1), Uncertain(1)],
         ),
         ("other", "test", "check", vec![Connecting, ChangedKey]),

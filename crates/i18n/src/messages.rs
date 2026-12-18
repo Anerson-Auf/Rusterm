@@ -228,6 +228,7 @@ labels! {
     offline: "Offline", "Недоступен";
     untrusted: "SSH sign-in required", "Нужен вход по SSH";
     key_changed: "Key changed", "Ключ изменился";
+    handshake_failed: "SSH negotiation failed", "Ошибка согласования SSH";
     auth_failed: "Sign-in failed", "Ошибка входа";
     checked: "Checked", "Проверен";
     up_to_date: "Rusterm is up to date", "Установлена последняя версия";
@@ -304,6 +305,8 @@ messages! {
     invalid_device_name(row: usize): "Row {row}, enter a name of 1 to 200 characters", "Строка {row}, укажи имя от 1 до 200 символов";
     duplicate_ip(row: usize, ip: std::net::IpAddr): "Row {row}, IP {ip} is already in the list", "Строка {row}, IP {ip} уже есть в списке";
     command_number(index: usize): "Command {index}…", "Команда {index}…";
+    command_failed(index: usize, code: u32): "Command {index} · exit {code}", "Команда {index} · код {code}";
+    command_rejected(index: usize): "Exec {index} rejected", "Exec {index} отклонён";
     check_command(index: usize): "Check command {index}", "Проверь команду {index}";
     download_version(version: &str): "Download v{version}", "Скачать v{version}";
     update_progress(done: u64, total: String, speed: u64): "{done} / {total} MiB, {speed} KiB/s", "{done} / {total} МиБ, {speed} КиБ/с";

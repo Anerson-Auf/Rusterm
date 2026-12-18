@@ -386,6 +386,7 @@ dependencies = [
  "dirs 6.0.0",
  "embed-resource",
  "gpui-kit",
+ "raw-window-handle",
  "reqwest 0.13.5",
  "ring",
  "rusterm-i18n",

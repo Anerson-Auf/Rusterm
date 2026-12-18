@@ -564,7 +564,10 @@ impl Render for Workspace {
                             Icon::new(IconName::SquareTerminal)
                                 .text_color(rgb(colors(cx).palette.accent)),
                         )
-                        .child("Rusterm"),
+                        .child("Rusterm")
+                        .when_some(self.equipment.background_progress(), |r, text| {
+                            r.child(muted(cx).min_w_0().truncate().child(text))
+                        }),
                 ),
             )
             .when(self.editor.is_none(), |d| d.child(self.header(window, cx)))
