@@ -9,6 +9,7 @@ enum Action {
     Equipment,
     Tunnels,
     Snippets,
+    Broadcast,
     Jump,
     Appearance,
     Shortcuts,
@@ -37,6 +38,7 @@ impl Action {
             Self::Equipment => tr::equipment(),
             Self::Tunnels => tr::port_forwarding(),
             Self::Snippets => tr::snippets(),
+            Self::Broadcast => tr::broadcast(),
             Self::Jump => tr::jump_start(),
             Self::Appearance => tr::appearance(),
             Self::Language => tr::switch_language(),
@@ -68,6 +70,7 @@ impl Action {
             Self::Equipment => ("devices", FolderClosed, None),
             Self::Tunnels => ("ssh tunnels socks5 туннели", Globe, None),
             Self::Snippets => ("snippets commands шаблоны команды", SquareTerminal, None),
+            Self::Broadcast => ("broadcast рассылка", SquareTerminal, None),
             Self::Jump => ("proxyjump bastion промежуточный", Globe, None),
             Self::Appearance => ("font theme color", Palette, None),
             Self::Language => ("english русский", Globe, None),
@@ -95,6 +98,7 @@ impl Workspace {
         self.editor.is_none()
             && self.forwarding.is_none()
             && self.snippets.is_none()
+            && self.broadcast.is_none()
             && self.shortcuts.is_none()
     }
 
@@ -189,6 +193,13 @@ impl Workspace {
             }
             if self.storage_error.is_none() {
                 add(Action::Snippets);
+            }
+            if self
+                .tabs
+                .iter()
+                .any(|t| t.profile.is_some() && t.state.ready())
+            {
+                add(Action::Broadcast);
             }
             if !self.windows.opening() {
                 add(Action::NewWindow);
@@ -304,6 +315,7 @@ impl Workspace {
             Action::Language => self.language.open = true,
             Action::Tunnels => self.open_tunnels(w, cx),
             Action::Snippets => self.open_snippets(w, cx),
+            Action::Broadcast => self.open_broadcast(w, cx),
             Action::Jump => self.through_current(w, cx),
             Action::Find => self.open_find(w, cx),
             Action::Pin => {

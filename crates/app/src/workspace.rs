@@ -1,6 +1,7 @@
 use rusterm_i18n as tr;
 pub(crate) mod appearance;
 use appearance::colors;
+mod broadcast;
 mod challenge;
 mod commands;
 mod connect;
@@ -153,6 +154,7 @@ pub struct Workspace {
     commands: Option<commands::Palette>,
     forwarding: Option<tunnels::Panel>,
     snippets: Option<snippets::Library>,
+    broadcast: Option<broadcast::Composer>,
     shortcuts: Option<shortcuts::Editor>,
     startup: startup::Startup,
     form: connect::Form,
@@ -221,6 +223,7 @@ impl Workspace {
             commands: None,
             forwarding: None,
             snippets: None,
+            broadcast: None,
             shortcuts: None,
             startup: Default::default(),
             runtime,
@@ -653,6 +656,10 @@ impl Workspace {
         if self.editor.is_some() {
             return;
         }
+        if self.broadcast.is_some() {
+            self.broadcast_keys(event, w, cx);
+            return;
+        }
         if self.snippets.is_some() {
             self.snippet_keys(event, w, cx);
             return;
@@ -756,7 +763,9 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.filter_commands(cx);
-        let content = if let Some(library) = &self.snippets {
+        let content = if let Some(form) = &self.broadcast {
+            self.broadcast_page(form, cx).into_any_element()
+        } else if let Some(library) = &self.snippets {
             self.snippet_page(library, cx).into_any_element()
         } else if let Some(panel) = &self.forwarding {
             self.tunnel_page(panel, cx).into_any_element()
