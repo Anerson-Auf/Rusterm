@@ -154,7 +154,7 @@ async fn measure_latency(
 pub(super) async fn run(
     mut login: Login,
     mut rx: InputReader,
-    jobs: Receiver<Job>,
+    jobs: (Receiver<Job>, Receiver<FolderQuery>),
     tx: Sender<Event>,
     stop: CancellationToken,
     timing: watch::Sender<Option<Duration>>,
@@ -291,17 +291,42 @@ impl rusterm_sftp_engine::Monitor for Monitor<'_> {
 
 async fn file_worker(
     session: &SshSession,
-    jobs: Receiver<Job>,
+    (jobs, queries): (Receiver<Job>, Receiver<FolderQuery>),
     tx: &Sender<Event>,
     stop: &CancellationToken,
 ) {
-    let mut files = None;
-    let mut reader = None;
+    let mut files: Option<Files> = None;
+    let mut reader: Option<DirectoryReader> = None;
     loop {
         let job = tokio::select! {
             biased;
             _ = stop.cancelled()=>return,
             result=jobs.recv()=>match result {Ok(job)=>job,Err(_)=>return},
+            query=queries.recv()=>{
+                let Ok(FolderQuery{path,mut reply})=query else{return};
+                if reply.is_closed(){continue;}
+                files = None;
+                let lookup = async {
+                    if reader.is_none() {
+                        reader = Some(DirectoryReader::connect(session).await?);
+                    }
+                    reader.as_ref().unwrap().list(&path, stop, |_, _| {}).await
+                };
+                let result = tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => return,
+                    _ = reply.closed() => None,
+                    result = tokio::time::timeout(Duration::from_secs(5), lookup) => result.ok().and_then(Result::ok)
+                };
+                if let Some(list) = result {
+                    let names = list.entries.into_iter().filter(|e| e.directory).map(|e| e.name).collect();
+                    let _ = reply.send(names);
+                } else {
+                    // A cancelled READDIR can leave a handle open on this channel.
+                    reader = None;
+                }
+                continue;
+            }
         };
         if let FileAction::Text { edit, reply } = job.action {
             reader = None;

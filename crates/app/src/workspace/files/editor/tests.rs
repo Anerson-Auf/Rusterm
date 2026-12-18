@@ -12,6 +12,7 @@ fn settled(v: &Workspace) -> bool {
 fn open(
     cx: &mut TestAppContext,
     posix: bool,
+    context_menu: bool,
 ) -> (
     tokio::runtime::Runtime,
     Disk,
@@ -63,11 +64,25 @@ fn open(
         assert_eq!(list.entries.len(), 1);
         assert_eq!(list.entries[0].name, "app.txt");
         w.render_frame(cx);
-        w.click(("remote-actions", 0usize), cx);
-        w.render_frame(cx);
-        w.click("remote-edit-text", cx);
+        if context_menu {
+            let id = view.read(cx).current().unwrap().session.id.0;
+            let name = gpui_kit::SharedString::from(format!("{id}-remote-app.txt"));
+            w.right_click(name, cx);
+        } else {
+            w.click(("remote-actions", 0usize), cx);
+            w.render_frame(cx);
+            w.click("remote-edit-text", cx);
+        }
     })
     .unwrap();
+    if context_menu {
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.within("popup-menu").click(2usize, cx);
+        })
+        .unwrap();
+    }
     wait(cx, &rt, &view, settled);
     cx.update_window(handle, |_, w, cx| {
         w.render_frame(cx);
@@ -86,7 +101,7 @@ fn open(
 
 #[gpui_kit::test]
 fn edit_over_ssh_preserves_permissions_and_refreshes_the_folder(cx: &mut TestAppContext) {
-    let (rt, disk, view, handle) = open(cx, true);
+    let (rt, disk, view, handle) = open(cx, true, true);
     cx.update_window(handle, |_, w, cx| {
         assert!(view.read(cx).text_editor.as_ref().unwrap().modified(cx));
         w.press("escape", cx);
@@ -128,7 +143,7 @@ fn edit_over_ssh_preserves_permissions_and_refreshes_the_folder(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn concurrent_same_size_write_keeps_the_draft_and_allows_save_as(cx: &mut TestAppContext) {
-    let (rt, disk, view, handle) = open(cx, true);
+    let (rt, disk, view, handle) = open(cx, true, false);
     disk.0.lock().unwrap().race = Some(b"other\r\n".to_vec());
     cx.update_window(handle, |_, w, cx| w.click("text-save", cx))
         .unwrap();
@@ -176,7 +191,7 @@ fn concurrent_same_size_write_keeps_the_draft_and_allows_save_as(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn saving_a_snapshot_does_not_replace_late_edits(cx: &mut TestAppContext) {
-    let (rt, disk, view, handle) = open(cx, true);
+    let (rt, disk, view, handle) = open(cx, true, false);
     cx.update_window(handle, |_, w, cx| {
         w.press("ctrl-s", cx);
         let field = view.read(cx).text_editor.as_ref().unwrap().field.clone();
@@ -207,7 +222,7 @@ fn saving_a_snapshot_does_not_replace_late_edits(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn unsupported_replace_and_disconnect_leave_edits_available(cx: &mut TestAppContext) {
-    let (rt, disk, view, handle) = open(cx, false);
+    let (rt, disk, view, handle) = open(cx, false, false);
     cx.update_window(handle, |_, w, cx| w.click("text-save", cx))
         .unwrap();
     wait(cx, &rt, &view, settled);

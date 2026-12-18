@@ -48,6 +48,8 @@ impl Workspace {
             "PTY"
         };
         let label = tab.state.label();
+        let ready = self.tabs.iter().filter(|t| t.state.ready()).count();
+        let count = tr::online_count(ready, self.tabs.len());
         let grid_label = format!("{} × {}", grid.cols, grid.rows);
         let theme = colors(cx);
         let measured = tab
@@ -58,12 +60,20 @@ impl Workspace {
         row()
             .flex_1()
             .min_w_0()
-            .gap_3()
+            .gap_2()
+            .child(
+                Icon::new(if tab.state.ready() {
+                    IconName::CircleCheck
+                } else {
+                    IconName::CircleAlert
+                })
+                .small(),
+            )
             .child(
                 div()
                     .id("status-connection")
                     .role(Role::Status)
-                    .aria_label(format!("{label} {protocol}"))
+                    .aria_label(format!("{label} {protocol}, {count}"))
                     .min_w_0()
                     .truncate()
                     .text_color(rgb(if tab.state.ready() {
@@ -103,7 +113,14 @@ impl Workspace {
                 |row| row.child(self.tunnel_button(tab, wide, cx)),
             )
             .when(wide, |row| {
-                row.child(div().flex_1().min_w_0().truncate().child(tr::copy_paste()))
+                row.child(
+                    div()
+                        .id("status-count")
+                        .aria_label(count.clone())
+                        .child(count)
+                        .test_support(),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(tab.label()))
             })
     }
 }
