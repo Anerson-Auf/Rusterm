@@ -1,4 +1,5 @@
 mod agent;
+mod library;
 
 use super::*;
 use gpui_kit::component::input::InputEvent;
@@ -12,6 +13,7 @@ pub(super) struct Form {
     key: Entity<InputState>,
     secret: Entity<InputState>,
     agent: Option<agent::Picker>,
+    library: library::Library,
     error: Option<String>,
 }
 
@@ -28,6 +30,7 @@ impl Form {
                     .placeholder(tr::secret_hint())
             }),
             agent: None,
+            library: library::Library::new(w, cx),
             error: None,
         };
         for input in [&form.host, &form.port, &form.user, &form.secret, &form.key] {
@@ -46,6 +49,9 @@ impl Form {
 
     pub(super) fn refresh_language(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {
         for (field, hint) in [
+            (&self.library.filter, tr::filter_servers()),
+            (&self.library.name, tr::server_name()),
+            (&self.library.group, tr::server_group()),
             (&self.host, tr::host_hint()),
             (&self.user, tr::user_hint()),
             (&self.key, tr::key_hint()),
@@ -144,6 +150,7 @@ impl Workspace {
         self.switch(None, w, cx);
         self.form.error = None;
         self.form.agent = agent::Picker::restore(profile);
+        self.form.library.edit(None, w, cx);
         for (input, value) in [
             (&self.form.host, profile.host.clone()),
             (&self.form.port, profile.port.to_string()),
@@ -190,7 +197,7 @@ impl Workspace {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let wide = w.viewport_size().width >= px(820.);
+        let wide = w.viewport_size().width >= px(870.);
         let form = column()
             .w(px(440.))
             .max_w_full()
@@ -209,8 +216,11 @@ impl Workspace {
                             .text_size(px(19.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(tr::ssh_connection()),
-                    ),
+                    )
+                    .child(div().flex_1())
+                    .child(self.library_actions(cx)),
             )
+            .child(self.form.library.editor(cx))
             .child(
                 row()
                     .child(
@@ -299,70 +309,15 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, w, cx| this.connect(w, cx))),
                     ),
             );
-        let mut content = div()
+        let content = div()
             .flex()
             .gap_5()
             .p_5()
             .mx_auto()
             .my_auto()
             .when(!wide, |d| d.flex_col())
-            .child(form);
-        if !self.profiles.recent.is_empty() {
-            let mut list = column()
-                .gap_1()
-                .id("recent")
-                .overflow_y_scroll()
-                .max_h(px(342.));
-            for (i, p) in self.profiles.recent.iter().enumerate() {
-                let profile = p.clone();
-                list = list.child(
-                    div()
-                        .id(("recent-host", i))
-                        .role(Role::Button)
-                        .aria_label(p.label())
-                        .focusable()
-                        .tab_stop(true)
-                        .focus_visible(|d| d.bg(rgb(colors(cx).selection)))
-                        .cursor_pointer()
-                        .rounded_md()
-                        .p_2()
-                        .hover(|d| d.bg(rgb(colors(cx).hover)))
-                        .child(
-                            row()
-                                .child(
-                                    Icon::new(IconName::SquareTerminal)
-                                        .text_color(rgb(colors(cx).palette.accent)),
-                                )
-                                .child(
-                                    column()
-                                        .flex_1()
-                                        .child(div().truncate().child(p.label()))
-                                        .child(muted(cx).truncate().child(format!(
-                                            "{}, {}",
-                                            p.port,
-                                            match &p.key {
-                                                Some(LoginKey::Agent { agent, .. }) =>
-                                                    agent.label(),
-                                                Some(LoginKey::File(_)) => tr::key(),
-                                                None => tr::password(),
-                                            }
-                                        ))),
-                                ),
-                        )
-                        .on_click(
-                            cx.listener(move |this, _, w, cx| this.load_profile(&profile, w, cx)),
-                        ),
-                );
-            }
-            content = content.child(
-                column()
-                    .w(px(if wide { 250. } else { 440. }))
-                    .gap_2()
-                    .pt_2()
-                    .child(muted(cx).child(tr::recent()))
-                    .child(list),
-            );
-        }
+            .child(form)
+            .child(self.server_list(wide, cx));
         column()
             .id("connection")
             .flex_1()

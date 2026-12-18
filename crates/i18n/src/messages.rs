@@ -87,7 +87,6 @@ labels! {
     key: "Key", "Ключ";
     password: "Password", "Пароль";
     invalid_server_name: "Use a name and group of up to 96 characters each.", "Укажи имя и группу длиной до 96 символов каждое.";
-    saved_servers: "Servers", "Серверы";
     save_server: "Save server", "Сохранить сервер";
     server_name: "Server name", "Имя сервера";
     server_group: "Group (optional)", "Группа (необязательно)";

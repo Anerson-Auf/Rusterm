@@ -7,6 +7,7 @@ pub(super) const RAIL: f32 = 44.;
 enum Action {
     Tab(usize),
     Profile(Profile),
+    Server(String),
     Connect,
     Local,
     Equipment,
@@ -63,7 +64,32 @@ impl Workspace {
                 );
             }
         }
+        for server in &self.profiles.servers {
+            add(
+                server.name.clone(),
+                format!(
+                    "{} · {}:{}",
+                    server.group,
+                    server.profile.label(),
+                    server.profile.port
+                ),
+                if server.favorite {
+                    IconName::StarFill
+                } else {
+                    IconName::HardDrive
+                },
+                Action::Server(server.id.clone()),
+            );
+        }
         for p in &self.profiles.recent {
+            if self
+                .profiles
+                .servers
+                .iter()
+                .any(|server| server.profile == *p)
+            {
+                continue;
+            }
             add(
                 p.label(),
                 format!("SSH · {}", p.port),
@@ -116,7 +142,7 @@ impl Workspace {
             w,
             cx,
             if profiles_only {
-                tr::recent()
+                tr::filter_servers()
             } else {
                 tr::find_server()
             },
@@ -155,6 +181,7 @@ impl Workspace {
         self.dismiss_search(w, cx);
         match action {
             Action::Tab(id) => self.switch(Some(id), w, cx),
+            Action::Server(id) => self.load_server(&id, w, cx),
             Action::Profile(p) => self.load_profile(&p, w, cx),
             Action::Connect => self.switch(None, w, cx),
             Action::Local => self.start(Target::Local, w, cx),

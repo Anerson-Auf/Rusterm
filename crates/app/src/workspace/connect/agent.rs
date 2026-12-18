@@ -152,6 +152,10 @@ impl Workspace {
         }))
     }
 
+    pub(crate) fn default_agent(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.scan_agent(AgentProvider::OpenSsh, w, cx);
+    }
+
     fn scan_agent(&mut self, provider: AgentProvider, w: &mut Window, cx: &mut Context<Self>) {
         let previous = self
             .form
