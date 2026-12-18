@@ -1,23 +1,40 @@
 mod agent;
+mod library;
+mod passwords;
+use passwords::LoginAction;
+#[cfg(windows)]
+mod vault;
 
 use super::*;
 use gpui_kit::component::input::InputEvent;
 use rusterm_session::LoginKey;
 use std::path::PathBuf;
 
+fn wide_form(w: &Window) -> bool {
+    w.viewport_size().width >= px(820. + navigation::RAIL)
+}
+
 pub(super) struct Form {
+    library: library::Library,
     pub host: Entity<InputState>,
     port: Entity<InputState>,
     user: Entity<InputState>,
     key: Entity<InputState>,
     secret: Entity<InputState>,
     agent: Option<agent::Picker>,
+    #[cfg(windows)]
+    remember: bool,
+    #[cfg(windows)]
+    vault_busy: bool,
+    #[cfg(windows)]
+    vault_notice: bool,
     error: Option<String>,
 }
 
 impl Form {
-    pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+    pub fn new(profiles: &Profiles, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let form = Self {
+            library: library::Library::new(profiles, w, cx),
             host: field(w, cx, tr::host_hint()),
             port: cx.new(|cx| InputState::new(w, cx).default_value("22")),
             user: field(w, cx, tr::user_hint()),
@@ -28,13 +45,35 @@ impl Form {
                     .placeholder(tr::secret_hint())
             }),
             agent: None,
+            #[cfg(windows)]
+            remember: false,
+            #[cfg(windows)]
+            vault_busy: false,
+            #[cfg(windows)]
+            vault_notice: false,
             error: None,
         };
+        #[cfg(windows)]
+        for field in [&form.host, &form.port, &form.user, &form.key] {
+            cx.subscribe(field, |v, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    v.form.remember = false;
+                    v.form.vault_notice = false;
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         for input in [&form.host, &form.port, &form.user, &form.secret, &form.key] {
             cx.subscribe_in(input, w, |this, _, event: &InputEvent, w, cx| {
+                if matches!(event, InputEvent::Change) && this.form.library.selected_id().is_some()
+                {
+                    cx.notify();
+                }
                 if matches!(event, InputEvent::PressEnter { .. })
                     && this.active.is_none()
                     && !this.equipment.visible
+                    && this.form.library.showing_form(w)
                 {
                     this.connect(w, cx);
                 }
@@ -45,6 +84,7 @@ impl Form {
     }
 
     pub(super) fn refresh_language(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {
+        self.library.refresh_language(w, cx);
         for (field, hint) in [
             (&self.host, tr::host_hint()),
             (&self.user, tr::user_hint()),
@@ -102,7 +142,15 @@ fn labeled(cx: &App, label: &'static str, field: impl IntoElement) -> Div {
 
 impl Workspace {
     fn connect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.storage_error.is_some() {
+        self.login(LoginAction::Manual, w, cx);
+    }
+
+    fn login(&mut self, action: LoginAction, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if self.form.vault_busy {
+            return;
+        }
+        if self.shutting_down || self.storage_error.is_some() {
             return;
         }
         let profile = match self.form.profile(cx) {
@@ -114,25 +162,24 @@ impl Workspace {
             }
         };
         self.form.error = None;
-        let secret = if self.form.agent.is_some() {
-            String::new()
-        } else {
-            self.form.secret.read(cx).value().to_string()
+        let (target, pending) = match self.login_target(action, profile, cx) {
+            Ok(login) => login,
+            Err(error) => {
+                self.form.error = Some(error.to_string());
+                cx.notify();
+                return;
+            }
         };
         self.form.secret.update(cx, |field, cx| {
             field.set_masked(true, w, cx);
             field.set_value("", w, cx);
         });
-        let pin = self.profiles.fingerprint(&profile);
-        self.start(
-            Target::Ssh {
-                profile,
-                secret,
-                pin,
-            },
-            w,
-            cx,
-        );
+        #[cfg(windows)]
+        {
+            self.form.remember = false;
+            self.form.vault_notice = false;
+        }
+        self.start_login(target, pending, w, cx);
     }
 
     pub(super) fn load_profile(
@@ -142,7 +189,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.switch(None, w, cx);
+        self.form.library.deselect();
         self.form.error = None;
+        #[cfg(windows)]
+        {
+            self.form.remember = false;
+            self.form.vault_notice = false;
+        }
         self.form.agent = agent::Picker::restore(profile);
         for (input, value) in [
             (&self.form.host, profile.host.clone()),
@@ -190,7 +243,7 @@ impl Workspace {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let wide = w.viewport_size().width >= px(820.);
+        let wide = wide_form(w);
         let form = column()
             .w(px(440.))
             .max_w_full()
@@ -209,7 +262,14 @@ impl Workspace {
                             .text_size(px(19.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(tr::ssh_connection()),
-                    ),
+                    )
+                    .child(div().flex_1())
+                    .when(!wide, |bar| {
+                        bar.child(
+                            icon("show-servers", IconName::Search, tr::servers())
+                                .on_click(cx.listener(|this, _, w, cx| this.focus_servers(w, cx))),
+                        )
+                    }),
             )
             .child(
                 row()
@@ -271,6 +331,22 @@ impl Workspace {
                             .mask_toggle(),
                     )),
             })
+            .map(|form| {
+                #[cfg(windows)]
+                if self.form.library.selected_id().is_none()
+                    && self.form.agent.is_none()
+                    && self.form.key.read(cx).value().trim().is_empty()
+                {
+                    return form
+                        .child(self.vault_controls(cx))
+                        .when(self.form.vault_notice, |form| {
+                            form.child(muted(cx).child(tr::vault_forgotten()))
+                        });
+                }
+                form.when_some(self.password_controls(cx), |form, controls| {
+                    form.child(controls)
+                })
+            })
             .when_some(
                 self.storage_error
                     .as_ref()
@@ -282,7 +358,13 @@ impl Workspace {
                 row()
                     .justify_between()
                     .mt_1()
-                    .child(muted(cx).child(tr::ssh_sftp()))
+                    .child(
+                        Button::new("save-server")
+                            .small()
+                            .label(self.server_label())
+                            .disabled(self.storage_error.is_some())
+                            .on_click(cx.listener(|this, _, w, cx| this.edit_server(w, cx))),
+                    )
                     .child(
                         Button::new("connect")
                             .primary()
@@ -299,75 +381,7 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, w, cx| this.connect(w, cx))),
                     ),
             );
-        let mut content = div()
-            .flex()
-            .gap_5()
-            .p_5()
-            .mx_auto()
-            .my_auto()
-            .when(!wide, |d| d.flex_col())
-            .child(form);
-        if !self.profiles.recent.is_empty() {
-            let mut list = column()
-                .gap_1()
-                .id("recent")
-                .overflow_y_scroll()
-                .max_h(px(342.));
-            for (i, p) in self.profiles.recent.iter().enumerate() {
-                let profile = p.clone();
-                list = list.child(
-                    div()
-                        .id(("recent-host", i))
-                        .role(Role::Button)
-                        .aria_label(p.label())
-                        .focusable()
-                        .tab_stop(true)
-                        .focus_visible(|d| d.bg(rgb(colors(cx).selection)))
-                        .cursor_pointer()
-                        .rounded_md()
-                        .p_2()
-                        .hover(|d| d.bg(rgb(colors(cx).hover)))
-                        .child(
-                            row()
-                                .child(
-                                    Icon::new(IconName::SquareTerminal)
-                                        .text_color(rgb(colors(cx).palette.accent)),
-                                )
-                                .child(
-                                    column()
-                                        .flex_1()
-                                        .child(div().truncate().child(p.label()))
-                                        .child(muted(cx).truncate().child(format!(
-                                            "{}, {}",
-                                            p.port,
-                                            match &p.key {
-                                                Some(LoginKey::Agent { agent, .. }) =>
-                                                    agent.label(),
-                                                Some(LoginKey::File(_)) => tr::key(),
-                                                None => tr::password(),
-                                            }
-                                        ))),
-                                ),
-                        )
-                        .on_click(
-                            cx.listener(move |this, _, w, cx| this.load_profile(&profile, w, cx)),
-                        ),
-                );
-            }
-            content = content.child(
-                column()
-                    .w(px(if wide { 250. } else { 440. }))
-                    .gap_2()
-                    .pt_2()
-                    .child(muted(cx).child(tr::recent()))
-                    .child(list),
-            );
-        }
-        column()
-            .id("connection")
-            .flex_1()
-            .overflow_y_scroll()
-            .child(content.flex_shrink_0())
+        self.connection_layout(wide, form, cx)
     }
 
     pub(super) fn verify_page(

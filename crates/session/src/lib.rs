@@ -1,4 +1,5 @@
 pub mod appearance;
+pub mod credentials;
 pub mod equipment;
 mod events;
 pub use events::SessionEvents;
@@ -23,7 +24,11 @@ mod profiles;
 mod remote;
 
 use async_channel::{Receiver, Sender, bounded};
-pub use profiles::{AgentProvider, LoginKey, Profile, ProfileWriter, Profiles};
+pub use profiles::server_file;
+pub use profiles::{
+    AgentProvider, ForgetPassword, LoginKey, PasswordSave, Profile, ProfileWriter, Profiles,
+    SavedLogin, SavedServer, Server, ServerChange, ServerOptions,
+};
 use rusterm_sftp_engine::Listing;
 pub use rusterm_ssh_engine::AgentKey;
 use rusterm_terminal::Input;
@@ -33,6 +38,7 @@ use tokio_util::sync::CancellationToken;
 
 pub enum Target {
     Local,
+    Saved(SavedLogin),
     Ssh {
         profile: Profile,
         secret: String,
@@ -107,6 +113,15 @@ impl SessionManager {
     }
 
     pub fn start(&self, target: Target, size: Size) -> (Session, SessionEvents) {
+        self.start_with_keepalive(target, size, ServerOptions::default().keepalive)
+    }
+
+    pub fn start_with_keepalive(
+        &self,
+        target: Target,
+        size: Size,
+        keepalive: u16,
+    ) -> (Session, SessionEvents) {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = SessionId(NEXT.fetch_add(1, Ordering::Relaxed));
         let stop = self.shutdown.child_token();
@@ -127,15 +142,23 @@ impl SessionManager {
             tracing::info!(target:"rusterm",session=id.0,local,"session_started");
             let result = match target {
                 Target::Local => local::run(rx, tx.clone(), cancel.clone()).await,
+                Target::Saved(login) => {
+                    remote::run(
+                        remote::Login::saved(login, keepalive),
+                        rx,
+                        (jobs, queries),
+                        tx.clone(),
+                        cancel.clone(),
+                    )
+                    .await
+                }
                 Target::Ssh {
                     profile,
                     secret,
                     pin,
                 } => {
                     remote::run(
-                        profile,
-                        secret,
-                        pin,
+                        remote::Login::manual(profile, secret, pin, keepalive),
                         rx,
                         (jobs, queries),
                         tx.clone(),
