@@ -1,17 +1,17 @@
-use super::{Language, Picker, Preference, Profiles, Workspace, read_preference, save_preference};
+use super::{Language, Picker, Preference, Profiles, Workspace, read_preference};
 use gpui_kit::{AppContext, TestAppContext, base::Root, px, size, test::TestWindowExt};
 
 #[test]
-fn preference_is_bounded_and_separate_from_profiles() -> anyhow::Result<()> {
+fn legacy_language_is_bounded_and_separate_from_profiles() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("Rusterm/language");
+    let path = dir.path().join("language");
     assert_eq!(read_preference(&path), None);
     for value in [
         Preference::Fixed(Language::English),
         Preference::Fixed(Language::Russian),
         Preference::System,
     ] {
-        save_preference(&path, value)?;
+        std::fs::write(&path, value.code())?;
         assert_eq!(read_preference(&path), Some(value));
     }
     std::fs::write(&path, b"en                       ")?;
@@ -30,20 +30,16 @@ fn language_switch_preserves_input_and_refreshes_open_views(cx: &mut TestAppCont
         appearance::apply(appearance::default_palette(), cx);
     });
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("language");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
     let mut view = None;
     let handle = cx.open_window(size(px(580.), px(530.)), |w, cx| {
-        let picker = Picker {
-            path: Some(path.clone()),
-            ..Default::default()
-        };
+        let picker = Picker::default();
         let workspace = cx.new(|cx| {
             Workspace::with_profiles(
                 runtime.handle().clone(),
-                Ok(Profiles::default()),
+                Profiles::open(dir.path()),
                 picker,
                 w,
                 cx,
@@ -83,7 +79,15 @@ fn language_switch_preserves_input_and_refreshes_open_views(cx: &mut TestAppCont
         })
         .unwrap();
         cx.run_until_parked();
-        assert_eq!(read_preference(&path), Some(Preference::Fixed(language)));
+        assert_eq!(
+            Profiles::open(dir.path())
+                .unwrap()
+                .settings
+                .unwrap()
+                .unwrap()
+                .language,
+            Preference::Fixed(language)
+        );
         cx.update_window(handle.into(), |_, w, cx| {
             w.render_frame(cx);
             assert_eq!(Language::current(), language);
@@ -151,8 +155,8 @@ fn language_switch_preserves_input_and_refreshes_open_views(cx: &mut TestAppCont
     }
     cx.update_window(handle.into(), |_, w, cx| {
         w.click("new", cx);
-        view.update(cx, |this, _| {
-            this.language.path = Some(path.join("invalid"))
+        view.update(cx, |this, cx| {
+            this.store = crate::workspace::store::Store::new(None, this.windows.clone(), cx);
         });
         w.click("language", cx);
         w.click("lang-en", cx);

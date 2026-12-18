@@ -138,6 +138,7 @@ pub(crate) fn apply(settings: impl Into<Appearance>, cx: &mut App) {
 }
 
 pub(super) struct Editor {
+    initial: Appearance,
     text: typography::Controls,
     show_text: bool,
     fields: [Entity<InputState>; 6],
@@ -161,6 +162,7 @@ impl Editor {
 impl Workspace {
     pub(super) fn open_colors(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let mut editor = Editor {
+            initial: self.active_settings(cx).appearance,
             text: typography::Controls::new(w, cx),
             show_text: false,
             fields: std::array::from_fn(|_| field(w, cx, "#RRGGBB")),
@@ -197,6 +199,7 @@ impl Workspace {
     }
 
     fn save_colors(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let mut next = self.active_settings(cx);
         let Some(editor) = self.editor.as_mut().filter(|e| !e.saving) else {
             return;
         };
@@ -208,47 +211,32 @@ impl Workspace {
                 return;
             }
         };
-        let settings = Appearance {
+        if editor.initial != next.appearance {
+            editor.error = Some(tr::settings_changed().into());
+            cx.notify();
+            return;
+        }
+        next.appearance = Appearance {
             palette: p,
             typography: editor.text.draft.clone(),
         };
         editor.saving = true;
-        cx.notify();
-        let save = cx
-            .background_executor()
-            .spawn(async move { settings.save().map(|()| settings) });
-        cx.spawn_in(w, async move |view, cx| {
-            let result = save.await;
-            let _ = view.update_in(cx, |this, w, cx| match result {
-                Ok(settings) => this.apply_colors(settings, w, cx),
-                Err(e) => {
-                    if let Some(editor) = this.editor.as_mut() {
-                        editor.saving = false;
-                        editor.error = Some(tr::save_palette(e));
-                    }
-                    cx.notify();
+        self.write_settings(next, w, cx, |this, result, w, cx| match result {
+            Ok(()) => this.close_colors(w, cx),
+            Err(e) => {
+                if let Some(editor) = this.editor.as_mut() {
+                    editor.saving = false;
+                    editor.error = Some(tr::save_palette(e));
                 }
-            });
-        })
-        .detach();
+                cx.notify();
+            }
+        });
     }
 
-    fn apply_colors(&mut self, settings: Appearance, w: &mut Window, cx: &mut Context<Self>) {
-        let p = settings.palette;
-        apply(settings, cx);
+    pub(super) fn refresh_terminal_colors(&mut self, p: Palette) {
         for tab in &mut self.tabs {
             tab.screen.with(|screen| screen.set_colors(terminal(p)));
         }
-        for peer in self.windows.others() {
-            let _ = peer.view.update(cx, |other, cx| {
-                for tab in &mut other.tabs {
-                    tab.screen.with(|screen| screen.set_colors(terminal(p)));
-                }
-                cx.notify();
-            });
-        }
-        self.close_colors(w, cx);
-        cx.refresh_windows();
     }
 
     fn text_preview(&self, palette: Palette, cx: &Context<Self>) -> Div {

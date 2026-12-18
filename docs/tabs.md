@@ -24,7 +24,7 @@ Open Keyboard shortcuts with Ctrl+Shift+K or find it in the command palette. Cli
 
 The nine workspace actions use Ctrl+Shift with a letter, a digit, Enter, Page Up or Page Down. Copy, paste and text editing shortcuts are reserved. To swap two shortcuts, assign one to an unused key first. Ctrl+Tab and Ctrl+Shift+Tab keep their usual navigation behavior.
 
-Rusterm saves the bindings in `%LOCALAPPDATA%\Rusterm\shortcuts.json`. Changes take effect after the write succeeds. A missing, incomplete or invalid map loads the defaults.
+Changes take effect in all windows after the write succeeds. [Import or export settings](settings.md) includes all nine bindings.
 
 ## Find a command, tab or server
 

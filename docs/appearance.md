@@ -12,4 +12,4 @@ Select Terminal font in the same window. Search the installed font families and 
 
 After saving, each terminal measures the new grid when it becomes visible. Moving between monitors updates the grid, mouse coordinates and text area reports for the new display scale. A terminal program can still set or hide its own cursor.
 
-Rusterm saves colors and font settings together in `%LOCALAPPDATA%\Rusterm\palette.json`. If it cannot read the file at startup, it uses Graphite. To reset the colors, choose Graphite and save.
+Rusterm saves colors and font settings together. Use [Import or export settings](settings.md) to move them to another PC. To reset the colors, choose Graphite and save.

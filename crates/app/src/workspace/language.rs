@@ -1,12 +1,11 @@
 use super::*;
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::Path;
 use tr::{Language, Preference};
 
 #[derive(Default)]
 pub(crate) struct Picker {
-    selection: Preference,
-    path: Option<PathBuf>,
+    pub(super) selection: Preference,
     pub(super) open: bool,
     saving: bool,
     error: Option<String>,
@@ -15,21 +14,21 @@ pub(crate) struct Picker {
 impl Picker {
     pub(super) fn for_window(&self) -> Self {
         Self {
-            path: self.path.clone(),
             selection: self.selection,
             ..Default::default()
         }
     }
-    pub(crate) fn load() -> Self {
+    pub(crate) fn legacy() -> Preference {
         let path = dirs::config_local_dir().map(|base| base.join("Rusterm").join("language"));
-        let selection = path
-            .as_deref()
+        path.as_deref()
             .and_then(read_preference)
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn new(selection: Preference) -> Self {
         selection.resolve().activate();
         Self {
             selection,
-            path,
             ..Self::default()
         }
     }
@@ -43,18 +42,6 @@ fn read_preference(path: &Path) -> Option<Preference> {
         .read_to_string(&mut tag)
         .ok()?;
     (tag.len() <= 16).then(|| Preference::parse(&tag))
-}
-
-fn save_preference(path: &Path, preference: Preference) -> anyhow::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!(tr::config_missing()))?;
-    std::fs::create_dir_all(parent)?;
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(preference.code().as_bytes())?;
-    file.as_file().sync_all()?;
-    file.persist(path)?;
-    Ok(())
 }
 
 impl Workspace {
@@ -119,7 +106,12 @@ impl Workspace {
             })
     }
 
-    fn refresh_text(&mut self, choice: Preference, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn refresh_text(
+        &mut self,
+        choice: Preference,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.language.selection = choice;
         self.form.refresh_language(w, cx);
         if let Some(find) = &self.find {
@@ -140,45 +132,21 @@ impl Workspace {
         if self.language.saving {
             return;
         }
-        let Some(path) = self.language.path.clone() else {
-            self.language.error = Some(tr::config_missing().into());
-            cx.notify();
-            return;
-        };
         self.language.error = None;
         self.language.saving = true;
-        cx.notify();
-        let write = cx.background_executor().spawn(async move {
-            save_preference(&path, choice)?;
-            Ok::<_, anyhow::Error>(choice.resolve())
-        });
-        cx.spawn_in(w, async move |view, cx| {
-            let result = write.await;
-            let _ = view.update_in(cx, |this, w, cx| {
-                this.language.saving = false;
-                match result {
-                    Ok(language) => {
-                        this.language.open = false;
-                        language.activate();
-                        gpui_kit::component::set_locale(language.code());
-                        this.refresh_text(choice, w, cx);
-                        for peer in this.windows.others() {
-                            peer.update(cx, |other, w, cx| {
-                                other.refresh_text(choice, w, cx);
-                                cx.notify();
-                            });
-                        }
-                        cx.refresh_windows();
-                    }
-                    Err(error) => {
-                        this.language.open = true;
-                        this.language.error = Some(tr::save_language(error));
-                    }
+        let mut next = self.active_settings(cx);
+        next.language = choice;
+        self.write_settings(next, w, cx, |this, result, _, cx| {
+            this.language.saving = false;
+            match result {
+                Ok(()) => this.language.open = false,
+                Err(error) => {
+                    this.language.open = true;
+                    this.language.error = Some(tr::save_language(error));
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            }
+            cx.notify();
+        });
     }
 }
 

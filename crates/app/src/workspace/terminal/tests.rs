@@ -1,4 +1,4 @@
-use super::super::{Profiles, Target, Workspace, appearance};
+use super::super::{Hint, Profiles, Target, Workspace, appearance};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Entity, TestAppContext, base::Root, px, size, test::TestWindowExt,
 };
@@ -6,6 +6,13 @@ use std::time::Instant;
 
 fn workspace(
     cx: &mut TestAppContext,
+) -> (tokio::runtime::Runtime, Entity<Workspace>, AnyWindowHandle) {
+    with_profiles(cx, Profiles::default())
+}
+
+fn with_profiles(
+    cx: &mut TestAppContext,
+    profiles: Profiles,
 ) -> (tokio::runtime::Runtime, Entity<Workspace>, AnyWindowHandle) {
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -20,7 +27,7 @@ fn workspace(
         let workspace = cx.new(|cx| {
             Workspace::with_profiles(
                 runtime.handle().clone(),
-                Ok(Profiles::default()),
+                Ok(profiles),
                 Default::default(),
                 w,
                 cx,
@@ -229,13 +236,11 @@ fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn shortcut_changes_wait_for_a_successful_save(cx: &mut TestAppContext) {
-    use crate::workspace::{Binding, shortcuts};
-    let (_runtime, view, handle) = workspace(cx);
+    use crate::workspace::Binding;
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("shortcuts.json");
+    let (_runtime, view, handle) = with_profiles(cx, Profiles::open(temp.path()).unwrap());
     cx.simulate_window_resize(handle, size(px(580.), px(430.)));
     cx.update_window(handle, |_, w, cx| {
-        shortcuts::init(cx, Some(path.clone()));
         view.update(cx, |v, cx| {
             v.start(Target::Local, w, cx);
             v.current_mut().unwrap().state = rusterm_session::SessionState::Ready;
@@ -261,7 +266,16 @@ fn shortcut_changes_wait_for_a_successful_save(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, w, cx| {
         assert!(view.read(cx).shortcuts.is_none());
         assert_eq!(Binding::Commands.hint(cx), "Ctrl+Shift+G");
-        shortcuts::init(cx, Some(path));
+        assert_eq!(
+            Profiles::open(temp.path())
+                .unwrap()
+                .settings
+                .unwrap()
+                .unwrap()
+                .shortcuts
+                .label(Binding::Find),
+            "Ctrl+Shift+P"
+        );
         assert_eq!(Binding::Find.hint(cx), "Ctrl+Shift+P");
         w.press("ctrl-shift-p", cx);
         w.render_frame(cx);
@@ -289,13 +303,9 @@ fn shortcut_changes_wait_for_a_successful_save(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn failed_shortcut_save_keeps_existing_bindings(cx: &mut TestAppContext) {
-    use crate::workspace::{Binding, shortcuts};
+    use crate::workspace::Binding;
     let (_runtime, view, handle) = workspace(cx);
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("file");
-    std::fs::write(&path, "unchanged").unwrap();
     cx.update_window(handle, |_, w, cx| {
-        shortcuts::init(cx, Some(path.join("shortcuts.json")));
         w.render_frame(cx);
         w.press("ctrl-shift-k", cx);
         w.click(("shortcut", Binding::Commands as usize), cx);
@@ -308,7 +318,6 @@ fn failed_shortcut_save_keeps_existing_bindings(cx: &mut TestAppContext) {
         w.render_frame(cx);
         assert!(view.read(cx).shortcuts.is_some());
         assert_eq!(Binding::Commands.hint(cx), "Ctrl+Shift+P");
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "unchanged");
         w.press("escape", cx);
         assert!(view.read(cx).shortcuts.is_none());
     })

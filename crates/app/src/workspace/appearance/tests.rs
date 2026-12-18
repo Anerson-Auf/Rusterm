@@ -70,7 +70,9 @@ fn editor_keeps_font_and_cursor_independent_of_color_presets(cx: &mut TestAppCon
                 palette: editor.value(cx).unwrap(),
                 typography: editor.text.draft.clone(),
             };
-            v.apply_colors(appearance, w, cx);
+            v.refresh_terminal_colors(appearance.palette);
+            apply(appearance, cx);
+            v.close_colors(w, cx);
         });
         w.render_frame(cx);
         let screen = &view.read(cx).current().unwrap().screen;
@@ -163,7 +165,9 @@ fn preview_cancel_and_apply_to_open_terminals(cx: &mut TestAppContext) {
                 let editor = this.editor.as_ref().unwrap();
                 assert_eq!(editor.value(cx).unwrap(), custom);
                 assert!(editor.error.is_none());
-                this.apply_colors(custom.into(), w, cx);
+                this.refresh_terminal_colors(custom);
+                apply(custom, cx);
+                this.close_colors(w, cx);
                 this.start(Target::Local, w, cx);
             });
             w.render_frame(cx);

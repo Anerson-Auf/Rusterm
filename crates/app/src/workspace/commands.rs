@@ -13,6 +13,7 @@ enum Action {
     Jump,
     Appearance,
     Shortcuts,
+    Settings,
     SaveLayout,
     ClearLayout,
     NewWindow,
@@ -43,6 +44,7 @@ impl Action {
             Self::Appearance => tr::appearance(),
             Self::Language => tr::switch_language(),
             Self::Shortcuts => tr::shortcuts(),
+            Self::Settings => tr::portable_settings(),
             Self::SaveLayout => tr::save_layout(),
             Self::ClearLayout => tr::clear_layout(),
             Self::Find => tr::open_find(),
@@ -73,6 +75,11 @@ impl Action {
             Self::Broadcast => ("broadcast рассылка", SquareTerminal, None),
             Self::Jump => ("proxyjump bastion промежуточный", Globe, None),
             Self::Appearance => ("font theme color", Palette, None),
+            Self::Settings => (
+                "settings import export настройки импорт экспорт",
+                Settings2,
+                None,
+            ),
             Self::Language => ("english русский", Globe, None),
             Self::Find => ("search", Search, Some(Binding::Find)),
             Self::Pin => ("pin", SquareTerminal, Some(Binding::Pin)),
@@ -101,6 +108,7 @@ impl Workspace {
             && self.broadcast.is_none()
             && self.text_editor.is_none()
             && self.shortcuts.is_none()
+            && self.settings.is_none()
     }
 
     pub(super) fn commands_allowed(&self) -> bool {
@@ -188,6 +196,7 @@ impl Workspace {
                 Action::Equipment,
                 Action::Appearance,
                 Action::Shortcuts,
+                Action::Settings,
                 Action::Language,
             ] {
                 add(action);
@@ -306,6 +315,7 @@ impl Workspace {
             Action::Local => self.start(Target::Local, w, cx),
             Action::Appearance => self.open_colors(w, cx),
             Action::Shortcuts => self.open_shortcuts(w, cx),
+            Action::Settings => self.open_settings(w, cx),
             Action::SaveLayout => self.request_layout(true, cx),
             Action::ClearLayout => self.request_layout(false, cx),
             Action::Equipment => {

@@ -244,6 +244,18 @@ labels! {
     details: "Details", "Детали";
     session_error: "Session error", "Ошибка сеанса";
     inactive: "Inactive", "Не запущено";
+    portable_settings: "Import or export settings", "Перенос настроек";
+    settings_busy: "Another window is saving settings. Try again.", "В другом окне сохраняются настройки. Повтори попытку.";
+    settings_info: "Only the language, appearance and shortcuts are included.", "В файл входят только язык, оформление и сочетания клавиш.";
+    settings_applied: "Settings applied to all windows.", "Настройки применены во всех окнах.";
+    settings_exported: "Settings exported.", "Настройки экспортированы.";
+    settings_changed: "Settings changed in another window. Reopen this panel.", "Настройки изменились в другом окне. Открой панель заново.";
+    settings_import: "Import…", "Импорт…";
+    settings_export: "Export…", "Экспорт…";
+    settings_apply: "Apply to all windows", "Применить во всех окнах";
+    settings_current: "Current", "Сейчас";
+    settings_proposed: "From file", "Из файла";
+    bad_settings: "Invalid or incomplete Rusterm settings file.", "Некорректный или неполный файл настроек Rusterm.";
     bad_layout: "Cannot restore this layout. A layout supports up to 100 tabs and 16 nested splits.", "Не удаётся открыть раскладку. Допускается до 100 вкладок и 16 уровней деления.";
     save_layout: "Save current layout for startup", "Сохранить текущую раскладку для запуска";
     clear_layout: "Forget startup layout", "Забыть стартовую раскладку";

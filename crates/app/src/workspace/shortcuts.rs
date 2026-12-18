@@ -1,11 +1,8 @@
 use super::*;
 mod model;
-use model::{ACTIONS, Keys, Preferences, current};
-pub(super) use model::{Binding, binding};
-
-pub(crate) fn init(cx: &mut App, path: Option<std::path::PathBuf>) {
-    cx.set_global(Preferences::load(path));
-}
+use model::chord;
+pub(super) use model::{Binding, Hint, binding, current, legacy};
+use rusterm_session::settings::{ACTIONS, Keys};
 
 pub(super) struct Editor {
     previous: Option<FocusHandle>,
@@ -62,7 +59,7 @@ impl Workspace {
                     editor.error = None;
                 }
             } else if let Some(action) = editor.listening {
-                editor.error = editor.draft.assign(action, key).err();
+                editor.error = editor.draft.assign(action, chord(key).unwrap_or("")).err();
                 if editor.error.is_none() {
                     editor.listening = None;
                 }
@@ -90,49 +87,25 @@ impl Workspace {
         else {
             return;
         };
-        let Some(path) = cx
-            .try_global::<Preferences>()
-            .and_then(|prefs| prefs.path.clone())
-        else {
-            editor.error = Some(tr::config_missing().into());
-            cx.notify();
-            return;
-        };
-        let prefs = cx.global_mut::<Preferences>();
-        if prefs.saving || prefs.keys != editor.initial {
+        if current(cx) != editor.initial {
             editor.error = Some(tr::shortcuts_changed().into());
             cx.notify();
             return;
         }
-        prefs.saving = true;
         editor.saving = true;
         let keys = editor.draft;
-        cx.notify();
-        let write = cx
-            .background_executor()
-            .spawn(async move { keys.save(&path) });
-        cx.spawn_in(w, async move |view, cx| {
-            let result = write.await;
-            AsyncApp::update(cx, |cx| {
-                let preferences = cx.global_mut::<Preferences>();
-                preferences.saving = false;
-                if result.is_ok() {
-                    preferences.keys = keys;
-                    cx.refresh_windows();
+        let mut next = self.active_settings(cx);
+        next.shortcuts = keys;
+        self.write_settings(next, w, cx, |this, result, w, cx| match result {
+            Ok(()) => this.close_shortcuts(w, cx),
+            Err(err) => {
+                if let Some(editor) = &mut this.shortcuts {
+                    editor.saving = false;
+                    editor.error = Some(tr::shortcut_save(err));
                 }
-            });
-            let _ = view.update_in(cx, |this, w, cx| match result {
-                Ok(()) => this.close_shortcuts(w, cx),
-                Err(err) => {
-                    if let Some(editor) = &mut this.shortcuts {
-                        editor.saving = false;
-                        editor.error = Some(tr::shortcut_save(err));
-                    }
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+                cx.notify();
+            }
+        });
     }
 
     pub(super) fn shortcut_page(&self, editor: &Editor, cx: &Context<Self>) -> Div {

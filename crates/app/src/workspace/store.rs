@@ -8,6 +8,10 @@ enum Request {
         fingerprint: Option<String>,
         password: Option<rusterm_session::PasswordSave>,
     },
+    Settings(
+        Box<rusterm_session::settings::Settings>,
+        tokio::sync::oneshot::Sender<anyhow::Result<()>>,
+    ),
     Library(ServerChange),
     Snippets(library::Change),
     Startup(Option<rusterm_session::layout::Layout>),
@@ -84,6 +88,10 @@ impl Store {
                                 };
                                 Update::Session(id, trust, result)
                             }
+                            Request::Settings(settings, reply) => {
+                                let _ = reply.send(writer.save_settings(&settings));
+                                continue;
+                            }
                             Request::Snippets(change) => Update::Snippets(writer.snippets(change)),
                             Request::Library(change) => Update::Library(writer.edit(change)),
                             Request::Startup(layout) => Update::Startup(
@@ -146,6 +154,15 @@ impl Store {
 
     fn enqueue(&self, request: Request) -> bool {
         self.0.try_send((self.1, request)).is_ok()
+    }
+
+    pub fn settings(
+        &self,
+        settings: rusterm_session::settings::Settings,
+    ) -> tokio::sync::oneshot::Receiver<anyhow::Result<()>> {
+        let (send, recv) = tokio::sync::oneshot::channel();
+        self.enqueue(Request::Settings(Box::new(settings), send));
+        recv
     }
 
     pub fn startup(&self, layout: Option<rusterm_session::layout::Layout>) -> bool {

@@ -21,7 +21,7 @@ Under Assets, run the file ending in `-windows-x64-setup.exe`. It installs Ruste
 
 ## Language
 
-Use the globe in the tab bar to choose English, Russian or System. System follows the first supported language in your Windows preferences and defaults to English. Switching keeps your tabs and form entries in place. Rusterm stores the choice in `%LOCALAPPDATA%\Rusterm\language`.
+Use the globe in the tab bar to choose English, Russian or System. System follows the first supported language in your Windows preferences and defaults to English. Switching keeps your tabs and form entries in place. To move your language, theme, font and shortcuts to another PC, open the command palette and choose [Import or export settings](docs/settings.md).
 
 ## First connection
 
