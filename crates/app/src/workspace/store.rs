@@ -1,5 +1,5 @@
 use super::*;
-use rusterm_session::SessionId;
+use rusterm_session::{ProfileWriter, SessionId};
 
 struct Request {
     id: SessionId,
@@ -9,37 +9,43 @@ struct Request {
 
 pub(super) struct Store(tokio::sync::mpsc::Sender<Request>);
 
+type Update = (SessionId, bool, anyhow::Result<Profiles>);
+
 impl Store {
-    pub fn new(runtime: &Handle, mut profiles: Profiles, cx: &mut Context<Workspace>) -> Self {
+    fn start(
+        runtime: &Handle,
+        writer: Option<ProfileWriter>,
+    ) -> (Self, tokio::sync::mpsc::Receiver<Update>) {
         let (send, mut jobs) = tokio::sync::mpsc::channel::<Request>(64);
-        let (updates, mut recv) = tokio::sync::mpsc::channel(64);
-        runtime.spawn(async move {
-            while let Some(Request {
-                id,
-                profile,
-                fingerprint,
-            }) = jobs.recv().await
-            {
-                let trust = fingerprint.is_some();
-                let mut next = profiles.clone();
-                let result = tokio::task::spawn_blocking(move || {
-                    match fingerprint {
-                        Some(pin) => next.trust(&profile, pin)?,
-                        None => next.remember(profile)?,
+        let (updates, recv) = tokio::sync::mpsc::channel(64);
+        if let Some(mut writer) = writer {
+            runtime.spawn_blocking(move || {
+                while let Some(Request {
+                    id,
+                    profile,
+                    fingerprint,
+                }) = jobs.blocking_recv()
+                {
+                    let trust = fingerprint.is_some();
+                    let result = match fingerprint {
+                        Some(pin) => writer.trust(&profile, &pin),
+                        None => writer.remember(&profile),
+                    };
+                    if updates.blocking_send((id, trust, result)).is_err() {
+                        break;
                     }
-                    Ok::<_, anyhow::Error>(next)
-                })
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|r| r);
-                if let Ok(ref snapshot) = result {
-                    profiles = snapshot.clone();
                 }
-                if updates.send((id, trust, result)).await.is_err() {
-                    break;
-                }
-            }
-        });
+            });
+        }
+        (Self(send), recv)
+    }
+
+    pub fn new(
+        runtime: &Handle,
+        writer: Option<ProfileWriter>,
+        cx: &mut Context<Workspace>,
+    ) -> Self {
+        let (store, mut recv) = Self::start(runtime, writer);
         cx.spawn(async move |view, cx| {
             while let Some((id, trust, result)) = recv.recv().await {
                 if view
@@ -69,7 +75,7 @@ impl Store {
             }
         })
         .detach();
-        Self(send)
+        store
     }
 
     pub fn save(&self, tab: &mut Tab, fingerprint: Option<String>) {
@@ -92,5 +98,53 @@ impl Store {
         } else {
             tab.error = Some(tr::store_unavailable().into());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn queue_publishes_only_committed_snapshots_in_request_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let initial = Profiles::open(dir.path()).unwrap();
+        let (store, mut updates) = Store::start(&Handle::current(), initial.writer);
+        let profile = Profile {
+            host: "db.example".into(),
+            user: "ops".into(),
+            port: 22,
+            key: None,
+        };
+        for (index, fingerprint) in [Some("pin"), Some("replacement"), None]
+            .into_iter()
+            .enumerate()
+        {
+            store
+                .0
+                .send(Request {
+                    id: SessionId(index as u64),
+                    profile: profile.clone(),
+                    fingerprint: fingerprint.map(String::from),
+                })
+                .await
+                .unwrap();
+        }
+        drop(store);
+        let (id, trust, first) = updates.recv().await.unwrap();
+        assert_eq!(id, SessionId(0));
+        assert!(trust);
+        assert!(first.unwrap().recent.is_empty());
+        let (id, trust, denied) = updates.recv().await.unwrap();
+        assert_eq!(id, SessionId(1));
+        assert!(trust && denied.is_err());
+        let (id, trust, saved) = updates.recv().await.unwrap();
+        assert_eq!(id, SessionId(2));
+        assert!(!trust);
+        let saved = saved.unwrap();
+        assert!(saved.writer.is_none());
+        assert_eq!(saved.fingerprint(&profile).as_deref(), Some("pin"));
+        assert!(updates.recv().await.is_none());
+        assert_eq!(Profiles::open(dir.path()).unwrap().recent, [profile]);
     }
 }

@@ -1,6 +1,6 @@
 # SSH and SFTP in the same tab
 
-Use the controls above the shell to switch between the terminal, a split workspace and a full file browser. Switching views keeps the session and both folders open. Drag the divider to adjust the split. In a narrow window the split shows the remote directory next to the terminal. Use the full file browser to see both directories.
+Use the controls above the shell to switch between the terminal, a split workspace and a full file browser. Switching views keeps the session and both folders open. Drag the divider to adjust the split. The split ratio and collapsed state of the transfer panel apply across tabs and are saved when you exit. In a narrow window the split shows the remote directory next to the terminal. Use the full file browser to see both directories.
 
 The computer pane opens in Downloads or your home directory. Use the folder button to choose another location or drive. The server pane starts in the SSH account's working directory.
 
@@ -9,6 +9,8 @@ The computer pane opens in Downloads or your home directory. Use the folder butt
 Click a parent name in the path to jump to that folder. Click the current folder to select the full path and see every parent up to the root.
 
 Enter a full path such as `D:\Releases` on your computer or `/var/log` on the server. Press Enter to open it or Esc to cancel. The copy button copies the full path, even if the pane is narrow.
+
+Type part of an absolute folder path to see matching directories. Use the arrow keys to select a suggestion. Tab or a click completes the folder and lets you continue typing. Enter opens the selected folder or the exact path you typed. Esc cancels the edit. Windows drive paths match regardless of case, while server paths are case-sensitive.
 
 The mouse Back and Forward buttons act on the pane under the pointer. To return to a folder after a jump, use Back. Up opens the parent instead.
 
@@ -23,6 +25,8 @@ Rusterm checks the source type, file size and available timestamps again before 
 ## Copy files
 
 Drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. The queue handles one file at a time and stops on an error or cancellation. Files already copied stay at the destination.
+
+Each pane shows the number and combined size of selected files. The Transfers panel shows progress, average speed and pending files. Remove a waiting item with its close button or stop the whole queue from the panel header, even when collapsed. The sidebar shortcut opens the transfer panel. History keeps the last 100 results for this connection in memory.
 
 Uploads go to a temporary file. Rusterm checks the destination name with `LSTAT` before writing and again before renaming. An existing file or link, including a dangling link, stops the upload. A server that cannot check the name also stops the upload. The final [SFTP rename](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-6.5) relies on the server rejecting an occupied name. A lost connection can leave a `.rusterm-*.part` file on the server.
 

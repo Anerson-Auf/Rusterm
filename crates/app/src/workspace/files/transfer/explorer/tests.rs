@@ -46,6 +46,8 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let paths = [a.path().join("файл.txt"), b.path().join("other.bin")];
+    let removed = b.path().join("skip.txt");
+    std::fs::write(&removed, b"skip").unwrap();
     for path in &paths {
         std::fs::write(path, b"sample").unwrap();
     }
@@ -91,7 +93,9 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
         for event in [
             FileDropEvent::Entered {
                 position,
-                paths: ExternalPaths(paths.clone().into_iter().collect()),
+                paths: ExternalPaths(
+                    vec![paths[0].clone(), removed.clone(), paths[1].clone()].into(),
+                ),
             },
             FileDropEvent::Pending { position },
             FileDropEvent::Submit { position },
@@ -102,6 +106,9 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
             })
             .unwrap();
             cx.run_until_parked();
+        }
+        if confirm {
+            cx.simulate_window_resize(handle.into(), size(px(880.), px(750.)));
         }
         cx.update_window(handle.into(), |_, w, cx| {
             w.render_frame(cx);
@@ -114,6 +121,12 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
                 return;
             }
             w.click("upload-drop", cx);
+            w.render_frame(cx);
+            assert_eq!(view.read(cx).current().unwrap().files.remaining(), 2);
+            w.click(
+                SharedString::from(format!("remove-queued-{id}-skip.txt")),
+                cx,
+            );
             for (index, path) in paths.iter().enumerate() {
                 let job = jobs.try_recv().unwrap();
                 assert_eq!(job.directory, "/var/log");

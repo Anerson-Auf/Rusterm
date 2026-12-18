@@ -134,17 +134,15 @@ fn connection_form_and_terminal_layout(cx: &mut TestAppContext) {
                     <= window.find("equipment-password").bounds().left()
             );
             view.update(cx, |workspace, cx| {
-                workspace.equipment.rows = (0..1000)
-                    .map(|_| {
-                        (
-                            rusterm_session::equipment::Device {
-                                ip: "2001:db8::1".parse().unwrap(),
-                                name: "a".repeat(200),
-                            },
-                            rusterm_session::equipment::Status::Untrusted,
-                        )
-                    })
-                    .collect();
+                workspace.equipment.replace_devices((0..1000).map(|_| {
+                    (
+                        rusterm_session::equipment::Device {
+                            ip: "2001:db8::1".parse().unwrap(),
+                            name: "a".repeat(200),
+                        },
+                        rusterm_session::equipment::Status::Untrusted,
+                    )
+                }));
                 cx.notify();
             });
             window.render_frame(cx);
