@@ -1,0 +1,337 @@
+use super::*;
+use rusterm_session::SessionId;
+use std::collections::{BTreeSet, VecDeque};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Side {
+    Local,
+    Remote,
+}
+
+#[derive(Clone)]
+pub(super) struct DragFile {
+    id: SessionId,
+    side: Side,
+    name: String,
+}
+
+impl Render for DragFile {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        row()
+            .px_3()
+            .py_2()
+            .bg(rgb(PANEL))
+            .border_1()
+            .border_color(rgb(ACCENT))
+            .rounded_md()
+            .text_color(rgb(INK))
+            .max_w(px(280.))
+            .child(Icon::new(IconName::File).small())
+            .child(div().truncate().child(self.name.clone()))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Queue {
+    names: VecDeque<String>,
+    target: Option<String>,
+    side: Option<Side>,
+    pub current: Option<String>,
+}
+
+impl Browser {
+    fn selection(&self, side: Side) -> &BTreeSet<String> {
+        match side {
+            Side::Local => &self.selected_local,
+            Side::Remote => &self.selected_remote,
+        }
+    }
+    fn select(&mut self, side: Side, name: &str, additive: bool) {
+        let selected = match side {
+            Side::Local => &mut self.selected_local,
+            Side::Remote => &mut self.selected_remote,
+        };
+        if !additive {
+            selected.clear();
+        }
+        if !selected.remove(name) {
+            selected.insert(name.to_owned());
+        }
+    }
+    pub(super) fn remaining(&self) -> usize {
+        self.queue.names.len()
+    }
+}
+
+impl Tab {
+    fn start_copy(&mut self, side: Side, dragged: Option<&str>, target: Option<String>) {
+        let files = &mut self.files;
+        if !self.state.ready() || files.busy() || files.list.is_none() || files.local.path.is_none()
+        {
+            return;
+        }
+        let selected = files.selection(side);
+        let names = match dragged {
+            Some(name) if !selected.contains(name) => VecDeque::from([name.to_owned()]),
+            _ => selected.iter().cloned().collect(),
+        };
+        if names.is_empty() {
+            return;
+        }
+        files.queue = Queue {
+            names,
+            side: Some(side),
+            target,
+            current: None,
+        };
+        self.next_copy();
+    }
+
+    fn next_copy(&mut self) {
+        let files = &mut self.files;
+        let Some(name) = files.queue.names.pop_front() else {
+            return;
+        };
+        let Some(local) = files.local.path.as_ref() else {
+            return;
+        };
+        let Some(side) = files.queue.side else { return };
+        let mut path = files.path();
+        let target = files.queue.target.as_deref();
+        let action = match side {
+            Side::Local => {
+                if let Some(folder) = target {
+                    let Ok(child) = join(&path, folder) else {
+                        return;
+                    };
+                    path = child;
+                }
+                FileAction::Upload(local.join(&name))
+            }
+            Side::Remote => {
+                let dest = target.map_or_else(|| local.clone(), |folder| local.join(folder));
+                FileAction::Download(name.clone(), dest)
+            }
+        };
+        files.queue.current = Some(name);
+        self.request(path, action);
+    }
+
+    pub(in crate::workspace) fn finish_file(&mut self, listing: Listing) -> bool {
+        let files = &mut self.files;
+        let stopped = files.pending.as_ref().is_some_and(|t| t.is_cancelled());
+        let reload = files.refresh_local;
+        let nested = files.queue.side == Some(Side::Local) && files.queue.target.is_some();
+        if nested {
+            // The worker lists the target folder after a drop, not the folder being viewed.
+            files.pending = None;
+            files.progress = None;
+            files.status = Some("Передача завершена".into());
+        } else {
+            files.loaded(listing);
+        }
+        if stopped || files.queue.names.is_empty() {
+            if stopped {
+                files.status = Some("Очередь остановлена".into());
+            }
+            files.queue = Queue::default();
+            files.selected_local.clear();
+            files.selected_remote.clear();
+            return reload;
+        }
+        self.next_copy();
+        false
+    }
+}
+
+impl Workspace {
+    pub(super) fn drop_zone(
+        element: Stateful<Div>,
+        side: Side,
+        folder: Option<String>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        element
+            .drag_over::<DragFile>(move |style, drag, _, _| {
+                if drag.side != side {
+                    style.bg(rgb(0x40382c)).border_color(rgb(ACCENT))
+                } else {
+                    style
+                }
+            })
+            .on_drop(cx.listener(move |this, drag: &DragFile, _, cx| {
+                cx.stop_propagation();
+                if drag.side == side {
+                    return;
+                }
+                if let Some(tab) = this.current_mut().filter(|t| t.session.id == drag.id) {
+                    let Some(remote) = tab.files.list.as_ref() else {
+                        return;
+                    };
+                    let local = &tab.files.local.entries;
+                    let (from, to) = match side {
+                        Side::Local => (&remote.entries, local),
+                        Side::Remote => (local, &remote.entries),
+                    };
+                    if !from.iter().any(|e| !e.directory && e.name == drag.name)
+                        || folder
+                            .as_ref()
+                            .is_some_and(|s| !to.iter().any(|e| e.directory && &e.name == s))
+                    {
+                        return;
+                    }
+                    tab.start_copy(drag.side, Some(&drag.name), folder.clone());
+                    cx.notify();
+                }
+            }))
+    }
+
+    pub(super) fn file_row(
+        tab: &Tab,
+        side: Side,
+        entry: &Entry,
+        i: usize,
+        busy: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let name = entry.name.clone();
+        let id = tab.session.id;
+        let local = side == Side::Local;
+        let selected = tab.files.selection(side).contains(&name);
+        let mut item = row()
+            .id(SharedString::from(format!(
+                "{}-{}-{name}",
+                id.0,
+                if local { "local" } else { "remote" }
+            )))
+            .w_full()
+            .h(px(32.))
+            .rounded_md()
+            .px_2()
+            .child(
+                Icon::new(if entry.directory {
+                    IconName::Folder
+                } else {
+                    IconName::File
+                })
+                .small()
+                .text_color(rgb(if entry.directory { ACCENT } else { MUTED })),
+            )
+            .child(div().min_w_0().flex_1().truncate().child(name.clone()))
+            .when(selected, |d| d.bg(rgb(0x314251)))
+            .when(!busy, |d| {
+                d.role(Role::Button)
+                    .aria_label(name.clone())
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .focus_visible(|d| d.bg(rgb(0x353535)))
+                    .hover(|d| d.bg(rgb(0x292929)))
+            });
+        if entry.directory {
+            item = item.child(
+                Icon::new(IconName::ChevronRight)
+                    .small()
+                    .text_color(rgb(MUTED)),
+            );
+            if busy {
+                return item;
+            }
+            return Self::drop_zone(item, side, Some(name.clone()), cx).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    let Some(tab) = this
+                        .current_mut()
+                        .filter(|t| t.session.id == id && !t.files.busy())
+                    else {
+                        return;
+                    };
+                    if local {
+                        let path = tab.files.local.path.as_ref().map(|p| p.join(&name));
+                        this.read_local(id, path, Navigation::Open, cx);
+                    } else if let Ok(path) = join(&tab.files.path(), &name) {
+                        tab.request(path, FileAction::List);
+                        cx.notify();
+                    }
+                },
+            ));
+        }
+        let download = name.clone();
+        item.aria_selected(selected)
+            .child(muted().child(pretty(entry.size)))
+            .when(!local, |d| {
+                d.child(
+                    icon(("download", i), IconName::ArrowDown, "Скачать в папку")
+                        .accessibility_label(format!("Скачать {name}"))
+                        .tooltip(format!("Скачать {name}"))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.choose_transfer(Some(download.clone()), cx);
+                        })),
+                )
+            })
+            .when(!busy, |d| {
+                d.on_drag(
+                    DragFile {
+                        id,
+                        side,
+                        name: name.clone(),
+                    },
+                    |drag, _, _, cx| cx.new(|_| drag.clone()),
+                )
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    if let Some(tab) = this
+                        .current_mut()
+                        .filter(|t| t.session.id == id && !t.files.busy())
+                    {
+                        tab.files.select(side, &name, event.modifiers().control);
+                        cx.notify();
+                    }
+                }))
+            })
+    }
+
+    pub(super) fn transfer_buttons(
+        &self,
+        files: &Browser,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let disabled = files.busy() || files.list.is_none() || files.local.path.is_none();
+        row()
+            .px_2()
+            .h(px(38.))
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(div().flex_1().text_size(px(13.)).child("SFTP"))
+            .children(
+                [
+                    (Side::Local, "to-server", "На сервер", IconName::ArrowRight),
+                    (
+                        Side::Remote,
+                        "to-computer",
+                        "На компьютер",
+                        IconName::ArrowLeft,
+                    ),
+                ]
+                .map(|(side, id, label, icon)| {
+                    let count = files.selection(side).len();
+                    Button::new(id)
+                        .small()
+                        .icon(icon)
+                        .label(if count > 0 {
+                            format!("{label} ({count})")
+                        } else {
+                            label.into()
+                        })
+                        .disabled(disabled || count == 0)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(tab) = this.current_mut() {
+                                tab.start_copy(side, None, None);
+                                cx.notify();
+                            }
+                        }))
+                }),
+            )
+    }
+}

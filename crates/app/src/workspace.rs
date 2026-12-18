@@ -260,6 +260,7 @@ impl Workspace {
                         return false;
                     };
                     let mut redraw = this.active == Some(id);
+                    let mut reload_local = false;
                     for event in std::iter::once(first)
                         .chain(std::iter::from_fn(|| events.try_recv().ok()).take(31))
                     {
@@ -281,7 +282,7 @@ impl Workspace {
                                 } else if state.closed() {
                                     tab.trust = None;
                                     tab.error = state.message().map(String::from);
-                                    tab.files.visible = false;
+                                    tab.files.layout = files::Layout::Terminal;
                                     tab.files.cancel();
                                 }
                                 tab.state = state;
@@ -290,10 +291,16 @@ impl Workspace {
                                 let response = tab.screen.feed(&bytes);
                                 tab.send(response);
                             }
-                            Event::Files(list) => tab.files.loaded(list),
-                            Event::FileError(error) => tab.files.failed(error),
+                            Event::Files(list) => reload_local |= tab.finish_file(list),
+                            Event::FileError(error) => {
+                                reload_local |= tab.files.was_downloading();
+                                tab.files.failed(error);
+                            }
                             Event::Progress(n, total) => tab.files.progress = Some((n, total)),
                         }
+                    }
+                    if reload_local {
+                        this.refresh_downloads(attempt, cx);
                     }
                     if redraw {
                         cx.notify();
@@ -321,7 +328,7 @@ impl Workspace {
                     });
                     tab.error = tab.state.message().map(String::from);
                     tab.trust = None;
-                    tab.files.visible = false;
+                    tab.files.layout = files::Layout::Terminal;
                     tab.files.cancel();
                     cx.notify();
                 }
@@ -486,6 +493,12 @@ impl Workspace {
             && !tab.state.ready()
         {
             self.cancel(tab.id, w, cx);
+        } else if k.key == "escape"
+            && self
+                .current()
+                .is_some_and(|t| t.files.layout == files::Layout::Files && !t.files.creating())
+        {
+            self.set_layout(files::Layout::Together, w, cx);
         } else if k.key == "escape" && self.equipment.visible {
             self.switch(None, w, cx);
         } else if k.key == "escape" && self.active.is_none() && !self.tabs.is_empty() {

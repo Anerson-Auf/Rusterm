@@ -1,0 +1,203 @@
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::workspace) enum Layout {
+    Terminal,
+    Together,
+    Files,
+}
+
+#[derive(Clone)]
+pub(in crate::workspace) struct Divider;
+
+impl Render for Divider {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+impl Workspace {
+    pub(in crate::workspace) fn set_layout(
+        &mut self,
+        layout: Layout,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self
+            .current_mut()
+            .filter(|t| t.profile.is_some() && t.state.ready())
+        else {
+            return;
+        };
+        tab.files.layout = layout;
+        tab.files.create = false;
+        if layout != Layout::Terminal {
+            if tab.files.list.is_none() {
+                tab.request(".".into(), FileAction::List);
+            }
+            if tab.files.local.path.is_none() && !tab.files.local.loading {
+                let id = tab.session.id;
+                self.read_local(id, None, Navigation::Open, cx);
+            }
+        }
+        self.focus.focus(w, cx);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn file_modes(
+        &self,
+        tab: &Tab,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let small = w.viewport_size().width < px(760.);
+        row().gap_1().children(
+            [
+                (
+                    "terminal-only",
+                    Layout::Terminal,
+                    "Терминал",
+                    IconName::SquareTerminal,
+                ),
+                ("together", Layout::Together, "Вместе", IconName::PanelRight),
+                ("files", Layout::Files, "Файлы", IconName::FolderOpen),
+            ]
+            .map(|(key, mode, label, glyph)| {
+                let active = tab.files.layout == mode;
+                Button::new(key)
+                    .small()
+                    .icon(glyph)
+                    .accessibility_label(label)
+                    .tooltip(label)
+                    .when(!small, |b| b.label(label))
+                    .when(active, |b| b.primary())
+                    .when(!active, |b| b.ghost())
+                    .on_click(cx.listener(move |this, _, w, cx| this.set_layout(mode, w, cx)))
+            }),
+        )
+    }
+
+    pub(in crate::workspace) fn workspace_files(
+        &self,
+        tab: &Tab,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let width = f32::from(w.viewport_size().width);
+        let full = tab.files.layout == Layout::Files;
+        let paired = full || width >= 832.;
+        let space = if full {
+            width
+        } else if paired {
+            (width * tab.files.split).clamp(526., width - 298.)
+        } else {
+            258.
+        };
+        let files = &tab.files;
+        let mut group = column()
+            .h_full()
+            .min_w_0()
+            .flex_1()
+            .bg(rgb(PANEL))
+            .when(paired, |d| d.child(self.transfer_buttons(files, cx)));
+        let mut panes = row().flex_1().items_stretch().min_h_0().gap_0();
+        if paired {
+            panes = panes.child(self.local_panel(tab, cx));
+        }
+        panes = panes.child(self.file_panel(tab, cx));
+        group = group.child(panes);
+        if files.pending.is_some() {
+            let name = files.queue.current.as_deref().unwrap_or(if files.transfer {
+                "Передача"
+            } else {
+                "Чтение папки"
+            });
+            let left = files.remaining();
+            let label = if left > 0 {
+                format!("{name}, в очереди {left}")
+            } else {
+                name.to_string()
+            };
+            group = group.child(
+                row()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .px_2()
+                    .py_1()
+                    .child(muted().min_w_0().flex_1().truncate().child(label))
+                    .when_some(files.progress, |d, (n, total)| {
+                        d.child(muted().child(format!("{} / {}", pretty(n), pretty(total))))
+                    })
+                    .when(files.transfer, |d| {
+                        d.child(
+                            icon("stop", IconName::Close, "Остановить очередь").on_click(
+                                cx.listener(|this, _, _, _| {
+                                    if let Some(t) = this.current() {
+                                        t.files.cancel();
+                                    }
+                                }),
+                            ),
+                        )
+                    }),
+            );
+            if let Some((n, total)) = files.progress {
+                group = group.child(
+                    div()
+                        .h(px(3.))
+                        .w(relative((n as f32 / total.max(1) as f32).min(1.)))
+                        .bg(rgb(ACCENT)),
+                );
+            }
+        }
+        group = group.when_some(files.status.clone(), |d, status| {
+            d.child(
+                muted()
+                    .px_2()
+                    .py_1()
+                    .max_h(px(66.))
+                    .overflow_hidden()
+                    .child(status),
+            )
+        });
+        row()
+            .gap_0()
+            .items_stretch()
+            .min_h_0()
+            .h_full()
+            .when(full, |d| d.flex_1().min_w_0().track_focus(&self.focus))
+            .when(!full, |d| d.w(px(space)).flex_shrink_0())
+            .when(paired && !full, |d| {
+                d.child(
+                    div()
+                        .id("files-divider")
+                        .h_full()
+                        .w(px(6.))
+                        .flex_shrink_0()
+                        .bg(rgb(BORDER))
+                        .cursor(CursorStyle::ResizeLeftRight)
+                        .hover(|s| s.bg(rgb(ACCENT)))
+                        .on_drag(Divider, |d, _, _, cx| cx.new(|_| d.clone()))
+                        .test_support(),
+                )
+            })
+            .child(group)
+    }
+
+    pub(in crate::workspace) fn resize_files(
+        &mut self,
+        e: &DragMoveEvent<Divider>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let width = f32::from(w.viewport_size().width);
+        if width >= 832.
+            && let Some(tab) = self
+                .current_mut()
+                .filter(|t| t.files.layout == Layout::Together)
+        {
+            tab.files.split =
+                ((width - f32::from(e.event.position.x)).clamp(526., width - 298.)) / width;
+            cx.notify();
+        }
+    }
+}
