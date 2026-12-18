@@ -1,7 +1,7 @@
 use super::*;
 use gpui_kit::base::TestSupportExt as _;
 
-fn latency_text(value: Duration) -> String {
+pub(super) fn latency_text(value: Duration) -> String {
     if value < Duration::from_millis(1) {
         tr::rtt("<1")
     } else {

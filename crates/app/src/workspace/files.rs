@@ -90,7 +90,7 @@ impl Notice {
     }
 }
 
-fn pretty(n: u64) -> String {
+pub(super) fn pretty(n: u64) -> String {
     if n < 1024 {
         tr::bytes(n)
     } else if n < 1048576 {

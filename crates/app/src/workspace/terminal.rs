@@ -342,6 +342,7 @@ impl Workspace {
                     let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) else {
                         return;
                     };
+                    let start=std::time::Instant::now();
                     tab.terminal.origin = bounds.origin;
                     let size = tab.terminal.configure(
                         &tab.screen,
@@ -365,6 +366,7 @@ impl Workspace {
                     };
                     tab.terminal
                         .paint(colors.background, cursor, bounds.origin, w, cx);
+                    tab.metrics.painted(start.elapsed());
                 });
             },
         )
