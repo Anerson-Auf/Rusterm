@@ -28,6 +28,12 @@ Uploads go to a temporary file. Rusterm checks the destination name with `LSTAT`
 
 Directories open for browsing. Directory trees and symbolic links are excluded from drag and drop.
 
+## Upload from Windows Explorer
+
+Drag files from Explorer onto the server pane or a folder inside it. Check the SSH account, destination folder and list of source paths. Choose To server to start the queue or press Esc to cancel. The computer pane can stay in a different folder.
+
+Drop up to 1,000 files at once. Folders, links, reparse points, UNC paths and duplicate file names in one drop stop the batch before confirmation. Rusterm checks each source again before opening it. A change to the size or last write time since the preview stops that upload.
+
 ## Filter and sort files
 
 Open the search button in either pane. Type part of a name to filter that folder. Each pane has its own search. Use Name or Size to change the sort field, the arrow to reverse the order and the eye to hide or show hidden files. Folders stay above files. Rusterm treats names starting with a period and local files with the Windows hidden attribute as hidden.

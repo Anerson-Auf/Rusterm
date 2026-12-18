@@ -296,7 +296,12 @@ impl Workspace {
             },
         )
         .aria_selected(open)
-        .disabled(!available || files.local.loading || files.pending.is_some())
+        .disabled(
+            !available
+                || files.local.loading
+                || files.pending.is_some()
+                || files.checking_drop.is_some(),
+        )
         .on_click(cx.listener(move |this, _, w, cx| this.toggle_filter(side, w, cx)))
     }
 
@@ -313,7 +318,8 @@ impl Workspace {
             hide,
         } = filter.options;
         let local = side == Side::Local;
-        let disabled = files.local.loading || files.pending.is_some();
+        let disabled =
+            files.local.loading || files.pending.is_some() || files.checking_drop.is_some();
         let change = |update: fn(&mut Options)| {
             cx.listener(move |this, _, _, cx| {
                 if let Some(tab) = this.current_mut()

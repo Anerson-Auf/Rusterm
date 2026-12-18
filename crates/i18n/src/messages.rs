@@ -260,6 +260,9 @@ labels! {
     confirm_delete_file: "Permanently delete this file?", "Удалить этот файл без возможности восстановления?";
     confirm_delete_folder: "Delete this folder? Only empty folders can be deleted.", "Удалить папку? Можно удалить только пустую папку.";
     changed_refresh: "Saved the change. Refresh the folder to see it.", "Изменение сохранено. Обнови папку, чтобы увидеть результат.";
+    checking_files: "Checking dropped files", "Проверка файлов из Проводника";
+    drop_count: "Drop up to 1,000 files at a time.", "Перетащи не более 1 000 файлов за раз.";
+    drop_names: "Two dropped files have the same name.", "Среди выбранных файлов есть одинаковые имена.";
     changing_item: "Applying changes", "Сохранение изменений";
     folder_changed: "This folder changed or is a link. Open it again.", "Папка изменилась или оказалась ссылкой. Открой её заново.";
     item_changed: "The item changed. Refresh the folder and try again.", "Объект изменился. Обнови папку и повтори действие.";

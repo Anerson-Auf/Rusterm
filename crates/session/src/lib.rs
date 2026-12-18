@@ -43,7 +43,7 @@ pub enum FileAction {
     List,
     Refresh,
     Change(rusterm_sftp_engine::Change),
-    Upload(PathBuf),
+    Upload(rusterm_sftp_engine::UploadSource),
     Download(String, PathBuf),
 }
 

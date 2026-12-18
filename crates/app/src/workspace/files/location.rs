@@ -28,21 +28,11 @@ pub(super) fn validate_path(side: Side, path: &str) -> Result<(), &'static str> 
     }
     match side {
         Side::Remote if !path.starts_with('/') => Err(tr::remote_root()),
-        Side::Local if !local_path(Path::new(path)) => Err(tr::local_root()),
+        Side::Local if !rusterm_sftp_engine::local::absolute(Path::new(path)) => {
+            Err(tr::local_root())
+        }
         _ => Ok(()),
     }
-}
-
-#[cfg(windows)]
-fn local_path(path: &Path) -> bool {
-    use std::path::{Component, Prefix};
-    path.is_absolute()
-        && matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
-}
-
-#[cfg(not(windows))]
-fn local_path(path: &Path) -> bool {
-    path.is_absolute()
 }
 
 impl Workspace {

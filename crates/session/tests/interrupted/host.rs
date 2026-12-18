@@ -163,6 +163,11 @@ impl russh_sftp::server::Handler for Payload {
     }
 
     async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
+        if path == "/" {
+            let mut attrs = FileAttributes::empty();
+            attrs.set_dir(true);
+            return Ok(Attrs { id, attrs });
+        }
         assert_eq!(path.to_str().unwrap(), "/payload.bin");
         if self.upload.occupied.load(Ordering::Acquire) {
             return Ok(Attrs {

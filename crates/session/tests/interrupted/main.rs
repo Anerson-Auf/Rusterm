@@ -89,7 +89,7 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
             .send(Job {
                 directory: "/".into(),
                 action: if upload {
-                    FileAction::Upload(target.clone())
+                    FileAction::Upload(rusterm_sftp_engine::UploadSource::inspect(target.clone())?)
                 } else {
                     FileAction::Download(NAME.into(), dir.path().into())
                 },

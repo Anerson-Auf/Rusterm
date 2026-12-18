@@ -31,6 +31,10 @@ impl Workspace {
         };
         tab.files.layout = layout;
         tab.files.draft = None;
+        tab.files.drop_review = None;
+        if tab.files.checking_drop.take().is_some() {
+            tab.files.status = None;
+        }
         tab.files.location = None;
         if layout != Layout::Terminal {
             if tab.files.list.is_none() {
@@ -108,7 +112,9 @@ impl Workspace {
             .when(paired, |d| d.child(self.transfer_buttons(files, cx)));
         let mut panes = row().flex_1().items_stretch().min_h_0().gap_0();
         let width = if paired { space / 2. } else { space };
-        if let Some(draft) = &files.draft {
+        if let Some(review) = &files.drop_review {
+            panes = panes.child(self.drop_panel(tab, review, cx));
+        } else if let Some(draft) = &files.draft {
             panes = panes.child(self.change_panel(files, draft, cx));
         } else {
             if paired {

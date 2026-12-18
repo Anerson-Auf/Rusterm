@@ -169,6 +169,11 @@ impl russh_sftp::server::Handler for Directory {
         Ok(ok(id))
     }
     async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
+        if path == "/" {
+            let mut attrs = FileAttributes::empty();
+            attrs.set_dir(true);
+            return Ok(Attrs { id, attrs });
+        }
         self.attrs(id, path.as_bytes())
     }
     async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
@@ -432,6 +437,7 @@ async fn exercise_transfers(files: &Files) -> anyhow::Result<()> {
     let data: Vec<u8> = (0..180000).map(|i| (i % 251) as u8).collect();
     std::fs::write(&path, &data)?;
     let cancel = CancellationToken::new();
+    let path = rusterm_sftp_engine::UploadSource::inspect(path)?;
     files.upload("/", &path, &cancel, |_, _| {}).await?;
     assert!(files.upload("/", &path, &cancel, |_, _| {}).await.is_err());
     let cancelled = CancellationToken::new();
