@@ -8,6 +8,7 @@ enum Action {
     Local,
     Equipment,
     Tunnels,
+    Jump,
     Appearance,
     Shortcuts,
     SaveLayout,
@@ -34,6 +35,7 @@ impl Action {
             Self::Local => tr::local(),
             Self::Equipment => tr::equipment(),
             Self::Tunnels => tr::port_forwarding(),
+            Self::Jump => tr::jump_start(),
             Self::Appearance => tr::appearance(),
             Self::Language => tr::switch_language(),
             Self::Shortcuts => tr::shortcuts(),
@@ -63,6 +65,7 @@ impl Action {
             Self::Local => ("PowerShell PTY", SquareTerminal, None),
             Self::Equipment => ("devices", FolderClosed, None),
             Self::Tunnels => ("ssh tunnels socks5 туннели", Globe, None),
+            Self::Jump => ("proxyjump bastion промежуточный", Globe, None),
             Self::Appearance => ("font theme color", Palette, None),
             Self::Language => ("english русский", Globe, None),
             Self::Find => ("search", Search, Some(Binding::Find)),
@@ -202,6 +205,9 @@ impl Workspace {
                 }
                 if tab.profile.is_some() && tab.state.ready() {
                     add(Action::Tunnels);
+                    if tab.session.gateway().is_some() {
+                        add(Action::Jump);
+                    }
                     for layout in [
                         files::Layout::Terminal,
                         files::Layout::Together,
@@ -286,6 +292,7 @@ impl Workspace {
             }
             Action::Language => self.language.open = true,
             Action::Tunnels => self.open_tunnels(w, cx),
+            Action::Jump => self.through_current(w, cx),
             Action::Find => self.open_find(w, cx),
             Action::Pin => {
                 if let Some(id) = self.active {

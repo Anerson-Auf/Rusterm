@@ -7,7 +7,11 @@ use russh::{
 };
 use std::{sync::Arc, time::Duration};
 
-struct Echo(Option<Channel<Msg>>);
+struct Echo {
+    channel: Option<Channel<Msg>>,
+    next: Option<u16>,
+    shell: Option<ChannelId>,
+}
 impl server::Handler for Echo {
     type Error = russh::Error;
 
@@ -52,7 +56,7 @@ impl server::Handler for Echo {
     }
     async fn channel_open_direct_tcpip(
         &mut self,
-        _: Channel<Msg>,
+        channel: Channel<Msg>,
         host: &str,
         port: u32,
         _: &str,
@@ -60,7 +64,16 @@ impl server::Handler for Echo {
         reply: server::ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
-        if host == "127.0.0.1" && port == 1234 {
+        if let Some(next) = self.next {
+            if host == "inside.test" && port == u32::from(next) {
+                let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", next)).await?;
+                reply.accept().await;
+                tokio::spawn(async move {
+                    let _ = tokio::io::copy_bidirectional(&mut channel.into_stream(), &mut stream)
+                        .await;
+                });
+            }
+        } else if host == "127.0.0.1" && port == 1234 {
             reply.accept().await;
         }
         Ok(())
@@ -72,7 +85,7 @@ impl server::Handler for Echo {
         reply: server::ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
-        self.0 = Some(channel);
+        self.channel = Some(channel);
         reply.accept().await;
         Ok(())
     }
@@ -94,7 +107,8 @@ impl server::Handler for Echo {
         id: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        self.0 = None;
+        self.channel = None;
+        self.shell = Some(id);
         session.channel_success(id)
     }
     async fn data(
@@ -103,6 +117,9 @@ impl server::Handler for Echo {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.next.is_some() && self.shell != Some(id) {
+            return Ok(());
+        }
         if data == b"disconnect" {
             return session.disconnect(Disconnect::ByApplication, "test", "en");
         }
@@ -111,6 +128,10 @@ impl server::Handler for Echo {
 }
 
 pub(crate) async fn echo() -> (u16, String) {
+    hop(None, 1).await
+}
+
+pub(crate) async fn hop(next: Option<u16>, attempts: usize) -> (u16, String) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
@@ -122,10 +143,19 @@ pub(crate) async fn echo() -> (u16, String) {
         ..Default::default()
     });
     tokio::spawn(async move {
-        let (socket, _) = listener.accept().await.unwrap();
-        drop(listener);
-        if let Ok(session) = server::run_stream(config, socket, Echo(None)).await {
-            let _ = session.await;
+        for _ in 0..attempts {
+            let (socket, _) = listener.accept().await.unwrap();
+            let config = config.clone();
+            tokio::spawn(async move {
+                let peer = Echo {
+                    channel: None,
+                    next,
+                    shell: None,
+                };
+                if let Ok(session) = server::run_stream(config, socket, peer).await {
+                    let _ = session.await;
+                }
+            });
         }
     });
     (port, fingerprint)

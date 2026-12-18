@@ -142,6 +142,7 @@ pub(super) fn parse(text: &str, default_user: &str) -> Result<Vec<Server>> {
         let user = login.user.unwrap_or_else(|| default_user.to_owned());
         ensure!(!user.is_empty(), tr::server_user_missing());
         let entry = Entry {
+            via: vec![],
             host: login.host.unwrap_or_else(|| alias.clone()),
             name: alias,
             user,

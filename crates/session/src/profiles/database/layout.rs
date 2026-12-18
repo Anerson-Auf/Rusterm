@@ -23,6 +23,8 @@ pub enum Tab {
         port: u16,
         user: String,
         server: Option<i64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        via: Vec<crate::Hop>,
         files: View,
         width: f32,
     },
@@ -74,12 +76,19 @@ impl Pane {
 }
 
 impl Tab {
-    pub fn ssh(profile: &Profile, server: Option<i64>, files: View, width: f32) -> Self {
+    pub fn ssh(
+        profile: &Profile,
+        server: Option<i64>,
+        files: View,
+        width: f32,
+        via: Vec<crate::Hop>,
+    ) -> Self {
         Self::Ssh {
             host: profile.host.clone(),
             port: profile.port,
             user: profile.user.clone(),
             server,
+            via,
             files,
             width,
         }
@@ -90,6 +99,7 @@ impl Tab {
             port,
             user,
             server,
+            via,
             width,
             ..
         } = self
@@ -103,13 +113,14 @@ impl Tab {
                     && *width > 0.,
                 tr::bad_layout()
             );
-            Profile {
+            let destination = Profile {
                 host: host.clone(),
                 port: *port,
                 user: user.clone(),
                 key: None,
-            }
-            .validate()?;
+            };
+            destination.validate()?;
+            crate::Hop::validate(via, &destination)?;
         }
         Ok(())
     }

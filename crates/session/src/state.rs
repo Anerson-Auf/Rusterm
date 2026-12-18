@@ -11,6 +11,7 @@ pub enum DisconnectReason {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Failure {
     Connect,
+    Jump,
     Timeout,
     HostKeyChanged,
     Authentication,
@@ -35,6 +36,7 @@ pub struct SessionError {
 impl SessionError {
     pub fn from_error(error: anyhow::Error, local: bool) -> Self {
         let kind = match error.downcast_ref::<SshError>() {
+            Some(SshError::JumpClosed | SshError::JumpFailed(_)) => Failure::Jump,
             Some(SshError::HostKeyChanged { .. }) => Failure::HostKeyChanged,
             Some(SshError::AuthenticationRejected | SshError::AuthenticationFailed(_)) => {
                 Failure::Authentication
@@ -111,6 +113,7 @@ impl SessionState {
             Self::Disconnected(DisconnectReason::TransportLost) => Some(tr::lost_detail()),
             Self::Failed(error) => Some(match error.kind {
                 Failure::Connect => tr::connect_error(),
+                Failure::Jump => tr::jump_failed(),
                 Failure::Timeout => tr::timeout(),
                 Failure::HostKeyChanged => tr::host_key_changed(),
                 Failure::Authentication => tr::auth_error(),

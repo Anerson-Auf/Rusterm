@@ -37,13 +37,25 @@ A saved password belongs to one entry and Windows account on this computer. Othe
 
 If an entry was removed outside Rusterm, forget the stale reference and save the password again. If Windows or Rusterm stops during a save, an unlinked generic credential may remain under `Rusterm/SSH/` in Credential Manager.
 
+## Jump hosts
+
+1. Connect to the first jump host and check its SSH fingerprint.
+2. In that tab press `Ctrl+Shift+P` and choose Connect through this tab. The new form lists the jump host above the destination fields.
+3. Enter the next host or select a saved connection. Check the route and choose Connect. Verify the destination key separately. Repeat from the new tab for another hop.
+
+Rusterm opens an SSH channel on the existing connection. The last jump host resolves the destination address. Each server has its own login, shell and host key check. Up to four different jump hosts can precede the destination. Closing a jump tab disconnects its children. Closing a child leaves its parent running.
+
+Save a server from this form to remember the route. Open the intermediary tabs in order in the same window before using the saved destination. If the route is unavailable, Connect remains disabled. To clear the route and any typed password, select Use a direct connection. A restored layout retains the route and opens no network connections.
+
+Jump destinations stay out of Recent and do not authorize device checks. Use manual credentials, a key, an agent or interactive prompts for the destination. Saved Windows passwords are for direct connections only. Forget the saved password before changing a server to a jump route.
+
 ## Session options
 
 Open Session options when saving a server. Rusterm sends an SSH keepalive after 20 seconds of inactivity by default. Enter a whole number of seconds from 1 to 65535, or 0 to turn it off.
 
 Choose Custom terminal font to set the font family, size, line gap and cursor for that entry. Choose Use app settings to follow changes to the global font again.
 
-Changes apply on the next connection. Reopen uses the latest settings for the same saved login. Changing the host, port, user or key in the form without saving uses the app defaults. Recent connections and imported servers also start with the defaults. The export omits session options.
+Changes apply on the next connection. Reopen uses the latest settings for the same saved login. Changing the host, port, user or key in the form without saving uses the app defaults. Recent connections and imported servers also start with the defaults. The export omits terminal and keepalive settings.
 
 ## Import and export
 
@@ -53,6 +65,6 @@ The OpenSSH reader accepts literal `Host` aliases, `Host *` defaults, `HostName`
 
 Rusterm puts these entries in the OpenSSH folder. It skips `IdentityFile` and `IdentitiesOnly`. Configure authentication in Rusterm after importing. Unsupported directives, including `Include`, `Match`, `ProxyCommand` and `ProxyJump`, stop the import at the indicated line. No command runs and no other file is opened by the parser.
 
-Use the up arrow to save all saved servers to a new JSON file. The file contains names, groups, tags, colors, favorites, addresses, ports and usernames. Keep it private. The export excludes authentication methods, paths to key files, SSH agent identities, passwords, trusted fingerprints and login history.
+Use the up arrow to save all saved servers to a new JSON file. The file contains names, groups, tags, colors, favorites, addresses, ports and usernames, including the addresses and accounts in jump routes. Keep it private. The export excludes authentication methods, paths to key files, SSH agent identities, passwords, trusted fingerprints and login history.
 
 Each file can contain up to 5,000 servers and 8 MiB. Rusterm skips a duplicate when the folder, name, address, port and username all match an existing entry. It leaves the original labels and login method intact.

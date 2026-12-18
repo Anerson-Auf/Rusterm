@@ -43,10 +43,9 @@ pub(super) fn references(db: &Connection) -> Result<BTreeMap<i64, CredentialId>>
 impl Profiles {
     fn password_entry(&self, id: i64, profile: &Profile) -> bool {
         profile.key.is_none()
-            && self
-                .saved
-                .iter()
-                .any(|s| s.id == id && s.server.profile == *profile)
+            && self.saved.iter().any(|s| {
+                s.id == id && s.server.profile == *profile && s.server.options.via.is_empty()
+            })
     }
 
     pub fn can_store_passwords(&self) -> bool {
@@ -123,11 +122,17 @@ impl SavedLogin {
 }
 
 fn current_login(db: &Connection, server: i64) -> Result<Profile> {
-    let json: String = db.query_row(
-        "SELECT profile FROM saved_servers WHERE id=?1",
+    let (json, settings): (String, String) = db.query_row(
+        "SELECT profile,settings FROM saved_servers WHERE id=?1",
         [server],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    ensure!(
+        serde_json::from_str::<crate::ServerOptions>(&settings)?
+            .via
+            .is_empty(),
+        tr::password_unavailable()
+    );
     Ok(serde_json::from_str(&json)?)
 }
 

@@ -39,7 +39,13 @@ impl Workspace {
                         let (view, width) = tab
                             .restore_files
                             .unwrap_or((tab.files.layout, tab.files.split));
-                        layout::Tab::ssh(profile, tab.server_id, view, width)
+                        layout::Tab::ssh(
+                            profile,
+                            tab.server_id,
+                            view,
+                            width,
+                            tab.options.via.clone(),
+                        )
                     }
                 })
                 .collect(),
@@ -67,6 +73,7 @@ impl Workspace {
                 port,
                 user,
                 server,
+                via,
                 files,
                 width,
             } = saved
@@ -80,6 +87,7 @@ impl Workspace {
                 if let Some(entry) = self.profiles.saved.iter().find(|entry| {
                     let p = &entry.server.profile;
                     Some(entry.id) == server
+                        && entry.server.options.via == via
                         && p.host == profile.host
                         && p.port == profile.port
                         && p.user == profile.user
@@ -88,6 +96,7 @@ impl Workspace {
                     tab.server_id = Some(entry.id);
                     tab.options = entry.server.options.clone();
                 }
+                tab.options.via = via;
                 tab.profile = Some(profile);
                 tab.restore_files = Some((files, width));
             }

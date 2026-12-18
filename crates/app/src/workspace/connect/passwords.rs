@@ -14,6 +14,10 @@ impl Workspace {
         profile: Profile,
         cx: &App,
     ) -> anyhow::Result<(Target, Option<PasswordSave>)> {
+        anyhow::ensure!(
+            self.form.via.path.is_empty() || matches!(action, LoginAction::Manual),
+            tr::password_unavailable()
+        );
         let typed = self.form.secret.read(cx).value();
         let selected = || self.server_for(&profile).map(|s| s.id);
         let pending = match action {
@@ -57,7 +61,10 @@ impl Workspace {
     }
 
     pub(super) fn password_controls(&self, cx: &Context<Self>) -> Option<Div> {
-        if self.storage_error.is_some() || !self.profiles.can_store_passwords() {
+        if !self.form.via.path.is_empty()
+            || self.storage_error.is_some()
+            || !self.profiles.can_store_passwords()
+        {
             return None;
         }
         self.form.library.selected_id()?;

@@ -24,6 +24,12 @@ pub enum SshError {
     #[error("connection timed out")]
     ConnectionTimeout,
 
+    #[error("SSH jump server is no longer connected")]
+    JumpClosed,
+
+    #[error("connection through the SSH jump server failed: {0}")]
+    JumpFailed(#[source] russh::Error),
+
     #[error("connection failed: {0}")]
     ConnectionFailed(#[source] russh::Error),
 
