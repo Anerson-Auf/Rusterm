@@ -98,6 +98,7 @@ pub struct Workspace {
     manager: SessionManager,
     retry: Option<usize>,
     paste: Option<paste::Preview>,
+    find: Option<terminal::find::Bar>,
     shutting_down: bool,
     store: store::Store,
     equipment: equipment::Equipment,
@@ -135,6 +136,7 @@ impl Workspace {
             store: store::Store::new(&runtime, profiles.writer.take(), cx),
             retry: None,
             paste: None,
+            find: None,
             shutting_down: false,
             equipment: equipment::Equipment::new(window, cx),
             language,
@@ -217,6 +219,7 @@ impl Workspace {
         self.search = None;
         self.retry = None;
         self.paste = None;
+        self.find = None;
         self.equipment.visible = false;
         self.language.open = false;
         self.active = id;

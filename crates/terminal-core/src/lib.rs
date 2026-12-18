@@ -1,3 +1,4 @@
+mod find;
 mod frame;
 mod keys;
 mod mouse;

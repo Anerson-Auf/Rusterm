@@ -84,6 +84,69 @@ fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn find_stays_local_and_does_not_resize_the_shell(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.simulate_window_resize(handle, size(px(580.), px(430.)));
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            for _ in 0..2 {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+                tab.screen.feed("error: 1\r\nok\r\nerror: 2".as_bytes());
+            }
+        });
+        w.render_frame(cx);
+        let initial_size = view.read(cx).current().unwrap().screen.size();
+        let matched_row = |cx: &gpui_kit::App| {
+            let screen = &view.read(cx).current().unwrap().screen;
+            screen
+                .runs(false)
+                .iter()
+                .find(|r| r.style.bg == screen.colors().selection)
+                .map(|r| r.row)
+        };
+        w.press("ctrl-shift-f", cx);
+        w.render_frame(cx);
+        assert!(w.find("terminal-query").visible());
+        w.input("error", cx);
+        w.press("enter", cx);
+        assert_eq!(matched_row(cx), Some(0));
+        w.press("shift-enter", cx);
+        assert_eq!(matched_row(cx), Some(2));
+        w.click("next-match", cx);
+        assert_eq!(matched_row(cx), Some(0));
+        w.click("previous-match", cx);
+        assert_eq!(matched_row(cx), Some(2));
+        assert_eq!(view.read(cx).current().unwrap().screen.size(), initial_size);
+        w.press("ctrl-shift-f", cx);
+        w.input("missing", cx);
+        w.press("enter", cx);
+        assert_eq!(matched_row(cx), None);
+        w.press("escape", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).focus.is_focused(w));
+        assert!(view.read(cx).find.is_none());
+        // With the runtime parked, even one stray byte would overflow this write.
+        assert!(
+            view.read(cx)
+                .current()
+                .unwrap()
+                .session
+                .write(vec![0; 2 * 1024 * 1024])
+                .is_ok()
+        );
+        w.click("terminal-find", cx);
+        w.input("separate", cx);
+        w.press("ctrl-tab", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(0));
+        assert!(view.read(cx).find.is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn terminal_clicks_and_menu_share_the_keyboard_clipboard_rules(cx: &mut TestAppContext) {
     use gpui_kit::{
         ClipboardItem, InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point,
