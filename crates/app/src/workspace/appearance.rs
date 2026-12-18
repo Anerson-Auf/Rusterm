@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 mod typography;
+pub(super) use typography::Controls as FontControls;
 
 use super::*;
 use gpui_kit::component::{Theme, ThemeMode, input::InputEvent};

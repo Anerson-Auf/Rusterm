@@ -8,6 +8,7 @@ enum Action {
     Tab(usize),
     Profile(Profile),
     Connect,
+    Library,
     Local,
     Equipment,
     Appearance,
@@ -57,7 +58,7 @@ impl Workspace {
             for t in &self.tabs {
                 add(
                     t.label(),
-                    format!("{} · {}", tr::open_tab(), t.state.label()),
+                    format!("{}, {}", tr::open_tab(), t.state.label()),
                     IconName::SquareTerminal,
                     Action::Tab(t.id),
                 );
@@ -66,13 +67,14 @@ impl Workspace {
         for p in &self.profiles.recent {
             add(
                 p.label(),
-                format!("SSH · {}", p.port),
+                format!("{} {}", tr::port(), p.port),
                 IconName::HardDrive,
                 Action::Profile(p.clone()),
             );
         }
         for (text, glyph, action) in [
             (tr::new_connection(), IconName::Plus, Action::Connect),
+            (tr::servers(), IconName::HardDrive, Action::Library),
             (tr::local_shell(), IconName::SquareTerminal, Action::Local),
             (tr::equipment(), IconName::Network, Action::Equipment),
             (tr::appearance(), IconName::Palette, Action::Appearance),
@@ -157,6 +159,7 @@ impl Workspace {
             Action::Tab(id) => self.switch(Some(id), w, cx),
             Action::Profile(p) => self.load_profile(&p, w, cx),
             Action::Connect => self.switch(None, w, cx),
+            Action::Library => self.open_library(w, cx),
             Action::Local => self.start(Target::Local, w, cx),
             Action::Equipment => self.show_equipment(w, cx),
             Action::Appearance => self.open_colors(w, cx),
@@ -422,7 +425,7 @@ impl Workspace {
                     tr::servers(),
                     self.active.is_none() && !self.equipment.visible,
                 )
-                .on_click(cx.listener(|this, _, w, cx| this.open_search(true, w, cx))),
+                .on_click(cx.listener(|this, _, w, cx| this.open_library(w, cx))),
             )
             .child(
                 rail_button(
