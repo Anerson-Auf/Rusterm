@@ -5,6 +5,7 @@ mod connect;
 mod equipment;
 mod files;
 pub(crate) mod language;
+mod paste;
 mod store;
 mod tabs;
 mod terminal;
@@ -91,6 +92,7 @@ pub struct Workspace {
     runtime: Handle,
     manager: SessionManager,
     retry: Option<usize>,
+    paste: Option<paste::Preview>,
     shutting_down: bool,
     store: store::Store,
     equipment: equipment::Equipment,
@@ -125,6 +127,7 @@ impl Workspace {
             manager: SessionManager::new(runtime.clone()),
             store: store::Store::new(&runtime, profiles.clone(), cx),
             retry: None,
+            paste: None,
             shutting_down: false,
             equipment: equipment::Equipment::new(window, cx),
             language,
@@ -201,6 +204,7 @@ impl Workspace {
 
     fn switch(&mut self, id: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.retry = None;
+        self.paste = None;
         self.equipment.visible = false;
         self.language.open = false;
         self.active = id;
@@ -281,6 +285,11 @@ impl Workspace {
                                 tab.trust = Some((key, answer));
                             }
                             Event::State(state) => {
+                                if !state.ready()
+                                    && this.paste.as_ref().is_some_and(|p| p.session == attempt)
+                                {
+                                    this.paste = None;
+                                }
                                 if state.ready() {
                                     if tab.had_shell {
                                         tab.screen.new_shell();
@@ -449,6 +458,8 @@ impl Workspace {
         if self.language.open && k.key == "escape" {
             self.language.open = false;
             cx.notify();
+        } else if k.key == "escape" && self.paste.is_some() {
+            self.finish_paste(false, w, cx);
         } else if k.modifiers.control && k.modifiers.shift && k.key == "t" {
             self.switch(None, w, cx);
         } else if k.modifiers.control
@@ -499,6 +510,15 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = if self.editor.is_some() {
             self.appearance_page(cx).into_any_element()
+        } else if let Some(paste) = &self.paste {
+            div()
+                .track_focus(&self.focus)
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(paste.render(cx))
+                .into_any_element()
         } else {
             match self.current() {
                 None if self.equipment.visible => self.equipment_page(cx).into_any_element(),

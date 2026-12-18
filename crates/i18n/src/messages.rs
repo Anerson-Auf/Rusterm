@@ -72,6 +72,11 @@ labels! {
     saving: "Saving…", "Сохранение…";
     trust_connect: "Trust and connect", "Доверять и подключиться";
     paste_limit: "Paste up to 1 MiB of text", "Для вставки выбери текст до 1 МиБ";
+    paste_control: "Paste blocked. Remove control characters from the text.", "Вставка заблокирована. Убери управляющие символы из текста.";
+    paste_warning: "Line breaks can run commands immediately. Check the text and destination before pasting.", "Переносы строк могут сразу запустить команды. Перед вставкой проверь текст и адрес подключения.";
+    paste_marks: "↵ marks a line break, ⇥ marks a tab", "↵ означает перенос строки, ⇥ означает табуляцию";
+    paste_action: "Paste", "Вставить";
+    paste_content: "Clipboard preview", "Предпросмотр вставки";
     details: "Details", "Детали";
     session_error: "Session error", "Ошибка сеанса";
     reopen: "Reconnect", "Открыть снова";
@@ -249,6 +254,7 @@ messages! {
     read_profiles(error: impl Display): "Could not read profiles.json. {error}", "Не удалось прочитать profiles.json. {error}";
     save_profile(error: impl Display): "Could not save the profile. {error}", "Не удалось сохранить профиль. {error}";
     save_palette(error: impl Display): "Could not save the palette. {error}", "Не удалось сохранить палитру. {error}";
+    paste_to(target: &str): "Paste into {target}?", "Вставить в {target}?";
     save_language(error: impl Display): "Could not save the language. {error}", "Не удалось сохранить язык. {error}";
     hex_digits(index: usize): "Enter six hex digits in field {index}", "Укажи шесть цифр HEX в поле {index}";
     bytes(count: u64): "{count} B", "{count} Б";

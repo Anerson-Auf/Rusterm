@@ -84,6 +84,86 @@ fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn paste_preview_requires_the_original_active_session(cx: &mut TestAppContext) {
+    use gpui_kit::ClipboardItem;
+    let (_runtime, view, handle) = workspace(cx);
+    cx.simulate_window_resize(handle, size(px(580.), px(430.)));
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            for _ in 0..2 {
+                v.start(Target::Local, w, cx);
+                let tab = v.current_mut().unwrap();
+                tab.state = rusterm_session::SessionState::Ready;
+                tab.screen.feed(b"original");
+            }
+        });
+        w.render_frame(cx);
+        view.update(cx, |v, _| {
+            let tab = v.current_mut().unwrap();
+            tab.screen.select(0, 0, false, true);
+            tab.screen.select(7, 0, true, false);
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("one\r\ntwo\t2\n".into()));
+        w.press("ctrl-shift-v", cx);
+        w.render_frame(cx);
+        assert!(w.find("input-state").visible());
+        assert_eq!(w.find("input-state").value(), Some("one↵\ntwo⇥2↵\n"));
+        assert!(w.find("paste-confirm").bounds().bottom() <= px(430.));
+        w.click("input-state", cx);
+        w.input("not inserted", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("input-state").value(), Some("one↵\ntwo⇥2↵\n"));
+        assert_eq!(
+            view.read(cx)
+                .current()
+                .unwrap()
+                .screen
+                .selected()
+                .as_deref(),
+            Some("original")
+        );
+        w.press("escape", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+        assert!(view.read(cx).current().unwrap().screen.selected().is_some());
+        w.press("shift-insert", cx);
+        w.render_frame(cx);
+        view.update(cx, |v, _| v.current_mut().unwrap().session.id.0 += 1000);
+        w.click("paste-confirm", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+        assert!(view.read(cx).current().unwrap().screen.selected().is_some());
+        w.press("ctrl-shift-v", cx);
+        w.render_frame(cx);
+        w.press("ctrl-tab", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).active, Some(0));
+        assert!(view.read(cx).paste.is_none());
+        w.press("ctrl-tab", cx);
+        w.render_frame(cx);
+        w.press("ctrl-shift-v", cx);
+        w.render_frame(cx);
+        cx.write_to_clipboard(ClipboardItem::new_string("different\n".into()));
+        w.click("paste-confirm", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+        assert!(view.read(cx).current().unwrap().screen.selected().is_none());
+        cx.write_to_clipboard(ClipboardItem::new_string("single line".into()));
+        w.press("ctrl-shift-v", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+        cx.write_to_clipboard(ClipboardItem::new_string("row\n".repeat(10_000)));
+        w.press("ctrl-shift-v", cx);
+        w.render_frame(cx);
+        assert!(w.find("paste-cancel").visible());
+        w.click("paste-cancel", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn colored_output_limits_cached_layouts_without_dropping_text(cx: &mut TestAppContext) {
     let (_runtime, view, handle) = workspace(cx);
     cx.update_window(handle, |_, w, cx| {
