@@ -7,10 +7,15 @@ use russh::{
 
 use crate::{errors::SshError, handler::SshHandler};
 
-/// Choose password or key method.
 pub enum AuthMethod {
     /// With password.
     WithPassword { password: String },
+
+    /// Only offer the selected agent key after the server key has been verified.
+    Agent {
+        agent: crate::Agent,
+        fingerprint: String,
+    },
 
     /// With private key.
     PrivateKey {
@@ -21,7 +26,7 @@ pub enum AuthMethod {
 
 impl AuthMethod {
     pub(crate) async fn authenticate(
-        &self,
+        self,
         handle: &mut Handle<SshHandler>,
         username: &str,
     ) -> Result<(), SshError> {
@@ -31,9 +36,11 @@ impl AuthMethod {
                 .await
                 .map_err(SshError::AuthenticationFailed)?,
 
+            Self::Agent { agent, fingerprint } => {
+                agent.authenticate(handle, username, &fingerprint).await?
+            }
+
             Self::PrivateKey { path, passphrase } => {
-                let path = path.clone();
-                let passphrase = passphrase.clone();
                 let key = Arc::new(
                     tokio::task::spawn_blocking(move || {
                         load_secret_key(path, passphrase.as_deref())
