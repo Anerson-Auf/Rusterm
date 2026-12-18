@@ -14,6 +14,8 @@ The mouse Back and Forward buttons act on the pane under the pointer. To return 
 
 Drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. The queue handles one file at a time and stops on an error or cancellation. Files already copied stay at the destination.
 
+Uploads go to a temporary file. Rusterm checks the destination name with `LSTAT` before writing and again before renaming. An existing file or link, including a dangling link, stops the upload. A server that cannot check the name also stops the upload. The final [SFTP rename](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-6.5) relies on the server rejecting an occupied name. A lost connection can leave a `.rusterm-*.part` file on the server.
+
 Directories open for browsing. Directory trees and symbolic links are excluded from drag and drop.
 
 ## Folder history

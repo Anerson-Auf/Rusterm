@@ -171,6 +171,9 @@ impl russh_sftp::server::Handler for Directory {
     async fn close(&mut self, id: u32, _: SftpHandle) -> Result<Status, StatusCode> {
         Ok(ok(id))
     }
+    async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
+        self.attrs(id, path.as_bytes())
+    }
     async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
         self.attrs(id, path.as_bytes())
     }

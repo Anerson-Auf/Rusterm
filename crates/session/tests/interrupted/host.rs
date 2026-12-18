@@ -8,12 +8,17 @@ use russh_sftp::protocol::{
     Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status,
     StatusCode,
 };
-use std::sync::{Arc, OnceLock};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 
 #[derive(Default)]
 pub(super) struct Upload {
     pub partial: Notify,
+    pub occupied: AtomicBool,
+    pub cleaned: AtomicBool,
     pub published: OnceLock<Vec<u8>>,
 }
 
@@ -153,6 +158,25 @@ impl russh_sftp::server::Handler for Payload {
 
     fn unimplemented(&self) -> StatusCode {
         StatusCode::OpUnsupported
+    }
+
+    async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
+        assert_eq!(path.to_str().unwrap(), "/payload.bin");
+        if self.upload.occupied.load(Ordering::Acquire) {
+            return Ok(Attrs {
+                id,
+                attrs: FileAttributes::empty(),
+            });
+        }
+        Err(StatusCode::NoSuchFile)
+    }
+
+    async fn remove(&mut self, id: u32, path: SftpString) -> Result<Status, StatusCode> {
+        let path = path.to_str().unwrap();
+        assert!(path.starts_with("/.rusterm-") && path.ends_with(".part"));
+        self.staged.clear();
+        self.upload.cleaned.store(true, Ordering::Release);
+        Ok(ok(id))
     }
 
     async fn stat(&mut self, _: u32, _: SftpString) -> Result<Attrs, StatusCode> {

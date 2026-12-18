@@ -18,6 +18,7 @@ enum Interruption {
     UploadLost,
     TabClosed,
     LocalConflict,
+    RemoteConflict,
 }
 
 async fn wait_for_partial(path: &Path) -> anyhow::Result<()> {
@@ -51,7 +52,10 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let target = dir.path().join(NAME);
     let mut previous = None;
-    let upload = mode == Interruption::UploadLost;
+    let upload = matches!(
+        mode,
+        Interruption::UploadLost | Interruption::RemoteConflict
+    );
     if upload {
         fs::write(&target, bytes(0, SIZE))?;
     }
@@ -135,6 +139,23 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
                 drop(tab);
                 DisconnectReason::User
             }
+            Interruption::RemoteConflict => {
+                use std::sync::atomic::Ordering;
+                endpoint.upload.occupied.store(true, Ordering::Release);
+                resume.notify_one();
+                let result = next_event(&events).await?;
+                assert!(
+                    endpoint.upload.published.get().is_none(),
+                    "renamed temporary file over an occupied destination"
+                );
+                assert!(
+                    matches!(result, Event::FileError(error) if error == rusterm_i18n::file_exists())
+                );
+                assert!(endpoint.upload.cleaned.load(Ordering::Acquire));
+                assert!(fs::read(&target)? == bytes(0, SIZE));
+                tab.disconnect();
+                break;
+            }
             Interruption::LocalConflict => {
                 fs::write(&target, b"created while downloading")?;
                 resume.notify_one();
@@ -185,6 +206,15 @@ async fn transport_loss_during_upload_then_reconnect() -> anyhow::Result<()> {
 #[tokio::test]
 async fn closing_a_tab_during_download_then_reconnecting() -> anyhow::Result<()> {
     timeout(Duration::from_secs(20), exercise(Interruption::TabClosed)).await?
+}
+
+#[tokio::test]
+async fn remote_name_claimed_during_upload_prevents_rename() -> anyhow::Result<()> {
+    timeout(
+        Duration::from_secs(20),
+        exercise(Interruption::RemoteConflict),
+    )
+    .await?
 }
 
 #[tokio::test]
