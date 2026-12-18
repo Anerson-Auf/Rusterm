@@ -21,4 +21,10 @@ Run the same command at `689cb7b` and `b5d0112` to reproduce the table. The test
 cargo test --locked -p app --bin app measure_terminal_frames -- --ignored --nocapture --test-threads=1
 ```
 
+## Output processing
+
+Each tab submits up to 32 adjacent output packets or 64 KiB to the background executor at a time. The next batch waits for the previous one, including replies to terminal queries. File events, connection state changes and disconnects keep their position in the stream.
+
+For the visible terminal the worker replaces changed rows in a single pending frame. Painting takes ownership of those rows and releases the grid lock before shaping text. Selection, scrolling and resizing can still invalidate rows while a frame is pending.
+
 The terminal keeps prepared rows for the visible grid. Background tabs parse output and defer text layout until they become visible. A new scale factor, palette, grid size or shell forces a fresh layout. The tab strip mounts only the visible range with a small buffer. Ctrl+Tab and Ctrl+Shift+Tab bring the selected tab into view.

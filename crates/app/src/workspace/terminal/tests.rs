@@ -233,7 +233,7 @@ fn terminal_clicks_and_menu_share_the_keyboard_clipboard_rules(cx: &mut TestAppC
     press(cx, "escape");
     view.update(cx, |v, _| {
         let tab = v.current_mut().unwrap();
-        tab.screen.bottom();
+        tab.screen.with(rusterm_terminal::Screen::bottom);
         tab.screen.feed(b"\x1b[?1002h");
     });
     click(cx, MouseButton::Left, 2, false);
@@ -259,8 +259,10 @@ fn paste_preview_requires_the_original_active_session(cx: &mut TestAppContext) {
         w.render_frame(cx);
         view.update(cx, |v, _| {
             let tab = v.current_mut().unwrap();
-            tab.screen.select(0, 0, false, true);
-            tab.screen.select(7, 0, true, false);
+            tab.screen.with(|screen| {
+                screen.select(0, 0, false, true);
+                screen.select(7, 0, true, false);
+            });
         });
         cx.write_to_clipboard(ClipboardItem::new_string("one\r\ntwo\t2\n".into()));
         w.press("ctrl-shift-v", cx);
@@ -432,6 +434,41 @@ fn colored_output_limits_cached_layouts_without_dropping_text(cx: &mut TestAppCo
             v.current_mut().unwrap().screen.feed(b"\x1b[2J\x1b[H");
             cx.notify();
         });
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).current().unwrap().terminal.retained, 0);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn painting_consumes_only_the_latest_worker_rows(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            v.current_mut().unwrap().state = rusterm_session::SessionState::Ready;
+        });
+        w.render_frame(cx);
+        let parser = view.read(cx).current().unwrap().screen.clone();
+        let parse = |bytes: &'static [u8]| {
+            let parser = parser.clone();
+            std::thread::spawn(move || parser.parse(vec![bytes.into()], true))
+                .join()
+                .unwrap()
+        };
+        parse(b"original\r\nsecond");
+        parse(b"\x1b[H\x1b[2Knew");
+        view.update(cx, |_, cx| cx.notify());
+        w.render_frame(cx);
+        let cache = &view.read(cx).current().unwrap().terminal;
+        for (row, expected) in cache.rows.iter().zip(["new", "second"]) {
+            let super::Glyphs::Cached(line) = &row[0].text else {
+                panic!("missing layout for {expected}");
+            };
+            assert_eq!(line.text.trim_end(), expected);
+        }
+        parse(b"\x1b[2J\x1b[H");
+        view.update(cx, |_, cx| cx.notify());
         w.render_frame(cx);
         assert_eq!(view.read(cx).current().unwrap().terminal.retained, 0);
     })

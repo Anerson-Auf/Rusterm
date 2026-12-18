@@ -236,7 +236,7 @@ impl Workspace {
         let p = settings.palette;
         apply(settings, cx);
         for tab in &mut self.tabs {
-            tab.screen.set_colors(terminal(p));
+            tab.screen.with(|screen| screen.set_colors(terminal(p)));
         }
         self.close_colors(w, cx);
         cx.refresh_windows();

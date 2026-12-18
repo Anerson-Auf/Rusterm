@@ -58,7 +58,7 @@ struct Tab {
     id: usize,
     profile: Option<Profile>,
     session: Session,
-    screen: Screen,
+    screen: terminal::Worker,
     terminal: terminal::FrameCache,
     state: SessionState,
     had_shell: bool,
@@ -258,7 +258,7 @@ impl Workspace {
                 screen: {
                     let mut screen = Screen::default();
                     screen.set_colors(appearance::terminal(colors(cx).palette));
-                    screen
+                    terminal::Worker::new(screen)
                 },
                 state: SessionState::Connecting,
                 had_shell: false,
@@ -270,57 +270,72 @@ impl Workspace {
         }
         self.switch(Some(id), window, cx);
         cx.spawn(async move |view, cx| {
-            while let Ok(first) = events.recv().await {
-                let output = matches!(first, Event::Output(_));
+            let mut pending = None;
+            loop {
+                let event = match pending.take() {
+                    Some(event) => event,
+                    None => match events.recv().await {
+                        Ok(event) => event,
+                        Err(_) => break,
+                    },
+                };
+                let mut parse = None;
                 let exists = view.update(cx, |this, cx| {
                     let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == attempt) else {
                         return false;
                     };
-                    let mut redraw = this.active == Some(id);
+                    let redraw = this.active == Some(id)
+                        || matches!(event, Event::State(_) | Event::Verify(..));
                     let mut reload_local = false;
-                    for event in std::iter::once(first)
-                        .chain(std::iter::from_fn(|| events.try_recv().ok()).take(31))
-                    {
-                        redraw |= matches!(event, Event::State(_) | Event::Verify(..));
-                        match event {
-                            Event::Verify(key, answer) => {
-                                tab.state = SessionState::VerifyingHost;
-                                tab.trust = Some((key, answer));
-                            }
-                            Event::State(state) => {
-                                if !state.ready()
-                                    && this.paste.as_ref().is_some_and(|p| p.session == attempt)
-                                {
-                                    this.paste = None;
-                                }
-                                if state.ready() {
-                                    if tab.had_shell {
-                                        tab.screen.new_shell();
-                                    }
-                                    tab.had_shell = true;
-                                    if this.storage_error.is_none() {
-                                        this.store.save(tab, None);
-                                    }
-                                } else if state.closed() {
-                                    tab.trust = None;
-                                    tab.error = state.message().map(String::from);
-                                    tab.files.layout = files::Layout::Terminal;
-                                    tab.files.cancel();
-                                }
-                                tab.state = state;
-                            }
-                            Event::Output(bytes) => {
-                                let response = tab.screen.feed(&bytes);
-                                tab.send(response);
-                            }
-                            Event::Files(list) => reload_local |= tab.finish_file(list),
-                            Event::FileError(error) => {
-                                reload_local |= tab.files.was_downloading();
-                                tab.files.failed(error);
-                            }
-                            Event::Progress(n, total) => tab.files.progress = Some((n, total)),
+                    match event {
+                        Event::Verify(key, answer) => {
+                            tab.state = SessionState::VerifyingHost;
+                            tab.trust = Some((key, answer));
                         }
+                        Event::State(state) => {
+                            if !state.ready()
+                                && this.paste.as_ref().is_some_and(|p| p.session == attempt)
+                            {
+                                this.paste = None;
+                            }
+                            if state.ready() {
+                                if tab.had_shell {
+                                    tab.screen.with(Screen::new_shell);
+                                }
+                                tab.had_shell = true;
+                                if this.storage_error.is_none() {
+                                    this.store.save(tab, None);
+                                }
+                            } else if state.closed() {
+                                tab.trust = None;
+                                tab.error = state.message().map(String::from);
+                                tab.files.layout = files::Layout::Terminal;
+                                tab.files.cancel();
+                            }
+                            tab.state = state;
+                        }
+                        Event::Output(bytes) => {
+                            let screen = tab.screen.clone();
+                            let visible = redraw && tab.files.layout != files::Layout::Files;
+                            let packets = terminal::output_batch(
+                                bytes,
+                                || events.try_recv().ok(),
+                                &mut pending,
+                            );
+                            parse = Some(
+                                cx.background_executor()
+                                    .spawn(async move { screen.parse(packets, visible) }),
+                            );
+                            return true;
+                        }
+                        Event::Files(list) => reload_local |= tab.finish_file(list),
+                        Event::FileError(error) => {
+                            reload_local |= tab.files.was_downloading();
+                            tab.files.failed(error);
+                        }
+                        Event::Progress(n, total) => tab.files.progress = Some((n, total)),
                     }
+
                     if reload_local {
                         this.refresh_downloads(attempt, cx);
                     }
@@ -332,10 +347,27 @@ impl Workspace {
                 if !matches!(exists, Ok(true)) {
                     break;
                 }
-                if output {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(8))
-                        .await;
+                if let Some(task) = parse {
+                    let reply = task.await;
+                    let exists = view.update(cx, |this, cx| {
+                        let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == attempt)
+                        else {
+                            return false;
+                        };
+                        tab.send(reply);
+                        if this.active == Some(id) && tab.files.layout != files::Layout::Files {
+                            cx.notify();
+                        }
+                        true
+                    });
+                    if !matches!(exists, Ok(true)) {
+                        break;
+                    }
+                    if pending.is_none() || matches!(pending, Some(Event::Output(_))) {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(8))
+                            .await;
+                    }
                 }
             }
             let _ = view.update(cx, |this, cx| {
