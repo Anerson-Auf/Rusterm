@@ -18,7 +18,18 @@ struct Echo {
 impl server::Handler for Echo {
     type Error = russh::Error;
 
-    async fn auth_password(&mut self, user: &str, _: &str) -> Result<server::Auth, Self::Error> {
+    async fn auth_password(
+        &mut self,
+        user: &str,
+        password: &str,
+    ) -> Result<server::Auth, Self::Error> {
+        if let Some(disk) = &self.files {
+            disk.0
+                .lock()
+                .unwrap()
+                .empty_password
+                .push(password.is_empty());
+        }
         match user {
             "two-step" | "reject" => Ok(server::Auth::Reject {
                 proceed_with_methods: Some((&[russh::MethodKind::KeyboardInteractive][..]).into()),
@@ -103,6 +114,9 @@ impl server::Handler for Echo {
         _: &[(Pty, u32)],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if let Some(disk) = &self.files {
+            disk.0.lock().unwrap().ptys += 1;
+        }
         session.channel_success(id)
     }
     async fn subsystem_request(
@@ -127,6 +141,9 @@ impl server::Handler for Echo {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         self.channel = None;
+        if let Some(disk) = &self.files {
+            disk.0.lock().unwrap().shells += 1;
+        }
         self.shell = Some(id);
         session.channel_success(id)
     }

@@ -41,6 +41,11 @@ use std::path::PathBuf;
 use tokio::{runtime::Handle, sync::oneshot};
 use tokio_util::sync::CancellationToken;
 
+pub enum RemoteProgram {
+    Shell(Option<TmuxSession>),
+    Sftp,
+}
+
 pub enum Target {
     Local,
     Saved(SavedLogin),
@@ -141,7 +146,7 @@ impl SessionManager {
         size: Size,
         keepalive: u16,
     ) -> (Session, SessionEvents) {
-        self.start_routed(target, size, keepalive, None, None)
+        self.start_routed(target, size, keepalive, None, RemoteProgram::Shell(None))
     }
 
     pub fn start_routed(
@@ -150,12 +155,15 @@ impl SessionManager {
         size: Size,
         keepalive: u16,
         via: Option<Gateway>,
-        tmux: Option<TmuxSession>,
+        program: RemoteProgram,
     ) -> (Session, SessionEvents) {
         let id = SessionId::next();
         let stop = self.shutdown.child_token();
         let (input, rx) = input::channel(stop.clone(), size);
         let queue = input.queue.clone();
+        if matches!(program, RemoteProgram::Sftp) && !matches!(target, Target::Local) {
+            queue.close();
+        }
         let (files, jobs) = bounded(1);
         let (tx, finish, events) = SessionEvents::channel();
         let (timing, latency) = watch::channel(None);
@@ -174,10 +182,10 @@ impl SessionManager {
             let result=match target {
                 Target::Local=>local::run(rx,tx.clone(),cancel.clone()).await,
                 Target::Saved(login)=>remote::run(
-                    remote::Login::saved(login, keepalive).with_session(via, tmux), rx, jobs, tx.clone(), cancel.clone(), timing, link
+                    remote::Login::saved(login, keepalive).with_session(via, program), rx, jobs, tx.clone(), cancel.clone(), timing, link
                 ).await,
                 Target::Ssh{profile,secret,pin}=>remote::run(
-                    remote::Login::manual(profile, secret, pin, keepalive).with_session(via, tmux), rx, jobs, tx.clone(), cancel.clone(), timing, link
+                    remote::Login::manual(profile, secret, pin, keepalive).with_session(via, program), rx, jobs, tx.clone(), cancel.clone(), timing, link
                 ).await,
             };
             cancel.cancel();

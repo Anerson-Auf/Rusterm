@@ -1,6 +1,8 @@
 mod actions;
 mod cache;
 mod crumbs;
+#[cfg(test)]
+mod dedicated;
 pub(super) mod editor;
 mod filter;
 mod history;

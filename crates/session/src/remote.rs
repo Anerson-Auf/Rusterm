@@ -11,7 +11,7 @@ static TRANSFERS: LazyLock<TransferManager> = LazyLock::new(TransferManager::def
 pub(super) struct Login {
     profile: Profile,
     via: Option<Gateway>,
-    tmux: Option<TmuxSession>,
+    program: RemoteProgram,
     secret: zeroize::Zeroizing<String>,
     password: Option<SavedLogin>,
     pin: Option<String>,
@@ -19,8 +19,8 @@ pub(super) struct Login {
 }
 
 impl Login {
-    pub fn with_session(mut self, via: Option<Gateway>, tmux: Option<TmuxSession>) -> Self {
-        self.tmux = tmux;
+    pub fn with_session(mut self, via: Option<Gateway>, program: RemoteProgram) -> Self {
+        self.program = program;
         self.via = via;
         self
     }
@@ -28,7 +28,7 @@ impl Login {
     pub fn manual(profile: Profile, secret: String, pin: Option<String>, keepalive: u16) -> Self {
         Self {
             via: None,
-            tmux: None,
+            program: RemoteProgram::Shell(None),
             profile,
             secret: secret.into(),
             pin,
@@ -40,7 +40,7 @@ impl Login {
     pub fn saved(login: SavedLogin, keepalive: u16) -> Self {
         Self {
             via: None,
-            tmux: None,
+            program: RemoteProgram::Shell(None),
             profile: login.profile().clone(),
             pin: Some(login.pin().to_owned()),
             password: Some(login),
@@ -161,7 +161,7 @@ pub(super) async fn run(
     link: forwarding::Link,
 ) -> Result<DisconnectReason> {
     let interval = login.keepalive;
-    let tmux = login.tmux.take();
+    let program = std::mem::replace(&mut login.program, RemoteProgram::Shell(None));
     let mut path = login
         .via
         .as_ref()
@@ -180,22 +180,45 @@ pub(super) async fn run(
         _=parent.cancelled()=>return Err(SshError::JumpClosed.into()),
         result=connect(login,&tx)=>result?,
     };
-    let _ = tx.send(Event::State(SessionState::OpeningShell)).await;
-    let size = rx.initial_size();
-    let mut shell = tokio::select! {
-        _=stop.cancelled()=>return Ok(DisconnectReason::User),
-        _=parent.cancelled()=>return Err(SshError::JumpClosed.into()),
-        result=session.open_terminal(size.cols,size.rows,tmux.as_ref())=>result?,
+    let (mut shell, reader) = match program {
+        RemoteProgram::Shell(tmux) => {
+            let _ = tx.send(Event::State(SessionState::OpeningShell)).await;
+            let size = rx.initial_size();
+            let shell = tokio::select! {
+                _=stop.cancelled()=>return Ok(DisconnectReason::User),
+                _=parent.cancelled()=>return Err(SshError::JumpClosed.into()),
+                result=session.open_terminal(size.cols,size.rows,tmux.as_ref())=>result?,
+            };
+            (Some(shell), None)
+        }
+        RemoteProgram::Sftp => {
+            let _ = tx.send(Event::State(SessionState::OpeningSftp)).await;
+            let reader = tokio::select! {
+                _=stop.cancelled()=>return Ok(DisconnectReason::User),
+                _=parent.cancelled()=>return Err(SshError::JumpClosed.into()),
+                result=DirectoryReader::connect(&session)=>result?,
+            };
+            (None, Some(reader))
+        }
     };
-    tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64,"ssh_ready");
+    tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64, sftp_only=shell.is_none(),"ssh_ready");
     let session = Arc::new(session);
-    link.attach(&session, path);
+    if shell.is_some() {
+        link.attach(&session, path);
+    }
     if tx.send(Event::State(SessionState::Ready)).await.is_err() {
         return Ok(DisconnectReason::User);
     }
+    let (input, output) = match &mut shell {
+        Some(shell) => (Some(&shell.input), Some(&mut shell.output)),
+        None => (None, None),
+    };
     let read = async {
+        let Some(output) = output else {
+            return std::future::pending().await;
+        };
         loop {
-            match shell.output.recv().await {
+            match output.recv().await {
                 Ok(Some(data)) => {
                     if tx.send(Event::Output(data)).await.is_err() {
                         return DisconnectReason::User;
@@ -208,10 +231,13 @@ pub(super) async fn run(
         }
     };
     let write = async {
-        while let Some(input) = rx.next().await {
-            let result = match input {
-                Input::Data(bytes) => shell.input.write(bytes).await,
-                Input::Resize(size) => shell.input.resize(size.cols, size.rows).await,
+        let Some(input) = input else {
+            return std::future::pending().await;
+        };
+        while let Some(event) = rx.next().await {
+            let result = match event {
+                Input::Data(bytes) => input.write(bytes).await,
+                Input::Resize(size) => input.resize(size.cols, size.rows).await,
             };
             if result.is_err() {
                 return DisconnectReason::TransportLost;
@@ -219,7 +245,7 @@ pub(super) async fn run(
         }
         DisconnectReason::User
     };
-    let files = file_worker(&session, jobs, &tx, &stop);
+    let files = file_worker(&session, reader, jobs, &tx, &stop);
     tokio::pin!(files);
     let mut disconnected = session.subscribe();
     let (reason, finished) = tokio::select! {
@@ -237,7 +263,9 @@ pub(super) async fn run(
     if !finished {
         let _ = tokio::time::timeout(Duration::from_secs(3), files).await;
     }
-    let _ = tokio::time::timeout(Duration::from_secs(2), shell.input.close()).await;
+    if let Some(shell) = shell {
+        let _ = tokio::time::timeout(Duration::from_secs(2), shell.input.close()).await;
+    }
     let _ = tokio::time::timeout(
         Duration::from_secs(3),
         session.disconnect(Disconnect::ByApplication, "Closed"),
@@ -291,12 +319,12 @@ impl rusterm_sftp_engine::Monitor for Monitor<'_> {
 
 async fn file_worker(
     session: &SshSession,
+    mut reader: Option<DirectoryReader>,
     jobs: Receiver<Job>,
     tx: &Sender<Event>,
     stop: &CancellationToken,
 ) {
     let mut files = None;
-    let mut reader = None;
     loop {
         let job = tokio::select! {
             biased;

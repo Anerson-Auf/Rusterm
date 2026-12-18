@@ -40,7 +40,9 @@ impl Workspace {
 
     pub(super) fn session_status(&self, tab: &Tab, wide: bool, cx: &Context<Self>) -> Div {
         let grid = tab.screen.size();
-        let protocol = if tab.options.tmux.is_some() {
+        let protocol = if tab.file_only {
+            "SFTP"
+        } else if tab.options.tmux.is_some() {
             "SSH / tmux"
         } else if tab.profile.is_some() {
             "SSH"
@@ -75,15 +77,16 @@ impl Workspace {
                     .test_support(),
             )
             .child(protocol)
-            .child("UTF-8")
-            .child(
-                div()
-                    .id("status-grid")
-                    .aria_label(grid_label.clone())
-                    .flex_shrink_0()
-                    .child(grid_label)
-                    .test_support(),
-            )
+            .when(!tab.file_only, |row| {
+                row.child("UTF-8").child(
+                    div()
+                        .id("status-grid")
+                        .aria_label(grid_label.clone())
+                        .flex_shrink_0()
+                        .child(grid_label)
+                        .test_support(),
+                )
+            })
             .when_some(measured, |row, text| {
                 row.child(
                     div()
@@ -97,12 +100,12 @@ impl Workspace {
             })
             .when(
                 tab.profile.is_some()
-                    && tab.state.ready()
+                    && tab.shell_ready()
                     && self.commands.is_none()
                     && self.commands_allowed(),
                 |row| row.child(self.tunnel_button(tab, wide, cx)),
             )
-            .when(wide, |row| {
+            .when(wide && !tab.file_only, |row| {
                 row.child(div().flex_1().min_w_0().truncate().child(tr::copy_paste()))
             })
     }

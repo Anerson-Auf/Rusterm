@@ -27,6 +27,8 @@ pub enum Tab {
         via: Vec<crate::Hop>,
         files: View,
         width: f32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        file_only: bool,
     },
 }
 
@@ -82,6 +84,7 @@ impl Tab {
         files: View,
         width: f32,
         via: Vec<crate::Hop>,
+        file_only: bool,
     ) -> Self {
         Self::Ssh {
             host: profile.host.clone(),
@@ -91,6 +94,7 @@ impl Tab {
             via,
             files,
             width,
+            file_only,
         }
     }
     fn check(&self) -> Result<()> {
@@ -133,7 +137,19 @@ impl Layout {
             (1..=100).contains(&n) && self.pinned <= n && self.active.is_none_or(|index| index < n),
             tr::bad_layout()
         );
-        let mut seen = vec![false; n];
+        let mut seen: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                matches!(
+                    tab,
+                    Tab::Ssh {
+                        file_only: true,
+                        ..
+                    }
+                )
+            })
+            .collect();
         ensure!(
             self.groups.iter().all(|group| group.valid(&mut seen, 0)),
             tr::bad_layout()

@@ -38,7 +38,7 @@ impl Workspace {
             }
             LoginAction::Save(id) => {
                 anyhow::ensure!(
-                    selected() == Some(id) && !self.form.library.busy(),
+                    !self.form.file_only && selected() == Some(id) && !self.form.library.busy(),
                     tr::password_save_failed()
                 );
                 Some(self.profiles.save_on_login(id, &profile, &typed)?)
@@ -76,6 +76,9 @@ impl Workspace {
         let empty = self.form.secret.read(cx).value().is_empty();
         let busy = self.form.library.busy();
         let Some(reference) = self.profiles.password_reference(id) else {
+            if self.form.file_only {
+                return None;
+            }
             return Some(
                 row().child(
                     Button::new("save-password")

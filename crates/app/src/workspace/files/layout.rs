@@ -40,6 +40,9 @@ impl Workspace {
         else {
             return;
         };
+        if tab.file_only && layout != Layout::Files {
+            return;
+        }
         tab.files.layout = layout;
         tab.files.draft = None;
         tab.files.drop_review = None;

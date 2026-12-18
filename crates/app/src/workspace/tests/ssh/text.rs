@@ -16,6 +16,9 @@ pub(crate) struct State {
     pub race: Option<Vec<u8>>,
     pub posix: bool,
     pub replaced: usize,
+    pub ptys: usize,
+    pub empty_password: Vec<bool>,
+    pub shells: usize,
 }
 
 #[derive(Default, Clone)]

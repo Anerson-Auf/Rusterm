@@ -45,6 +45,7 @@ impl Workspace {
                             view,
                             width,
                             tab.options.via.clone(),
+                            tab.file_only,
                         )
                     }
                 })
@@ -76,6 +77,7 @@ impl Workspace {
                 via,
                 files,
                 width,
+                file_only,
             } = saved
             {
                 let mut profile = Profile {
@@ -98,7 +100,15 @@ impl Workspace {
                 }
                 tab.options.via = via;
                 tab.profile = Some(profile);
-                tab.restore_files = Some((files, width));
+                tab.file_only = file_only;
+                tab.restore_files = Some((
+                    if file_only {
+                        files::Layout::Files
+                    } else {
+                        files
+                    },
+                    width,
+                ));
             }
             self.tabs.push(tab);
         }

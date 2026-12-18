@@ -355,6 +355,10 @@ labels! {
     connecting: "Connecting", "Подключение";
     verifying_host: "Checking host key", "Проверка ключа";
     authenticating: "Authenticating", "Аутентификация";
+    opening_sftp: "Opening SFTP", "Открываю SFTP";
+    sftp_dedicated: "Open a separate SFTP connection", "Отдельное подключение SFTP";
+    sftp_only: "SFTP only", "Только SFTP";
+    sftp_no_shell: "Browse and transfer files without starting a shell or tmux.", "Просмотр и передача файлов без запуска оболочки и tmux.";
     opening_shell: "Opening shell", "Запуск терминала";
     ready: "Connected", "Подключён";
     disconnecting: "Disconnecting", "Завершение сеанса";

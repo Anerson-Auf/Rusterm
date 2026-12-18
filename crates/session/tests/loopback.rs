@@ -798,7 +798,7 @@ async fn tmux_exec_reconnect_and_refusal_do_not_fall_back_to_shell() -> anyhow::
                 Default::default(),
                 0,
                 None,
-                Some(TmuxSession::new(name).unwrap()),
+                rusterm_session::RemoteProgram::Shell(Some(TmuxSession::new(name).unwrap())),
             )
         };
         for _ in 0..2 {

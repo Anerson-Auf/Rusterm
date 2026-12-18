@@ -18,7 +18,7 @@ struct Recipient {
 
 impl Recipient {
     fn from_tab(t: &Tab) -> Option<Self> {
-        let p = t.profile.as_ref().filter(|_| t.state.ready())?;
+        let p = t.profile.as_ref().filter(|_| t.shell_ready())?;
         let mut label = format!("#{}   {}@{}", t.id, p.user, p.endpoint());
         if !t.options.via.is_empty() {
             let path = t
@@ -52,7 +52,7 @@ impl Recipient {
             .find(|t| {
                 t.session.id == self.id
                     && t.id == self.tab
-                    && t.state.ready()
+                    && t.shell_ready()
                     && t.profile.is_some()
             })
             .map(|t| &t.session)

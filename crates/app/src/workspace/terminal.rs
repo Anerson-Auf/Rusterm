@@ -473,6 +473,8 @@ impl Workspace {
                     }))
                     .child(if tab.state.closed() {
                         tab.state.label()
+                    } else if tab.file_only {
+                        "SFTP"
                     } else if tab.profile.is_some() {
                         "SSH"
                     } else {
@@ -480,8 +482,10 @@ impl Workspace {
                     }),
             )
             .child(div().flex_1().min_w_0().truncate().child(tab.label()))
-            .child(muted(cx).child(format!("{} × {}", grid.cols, grid.rows)));
-        if tab.files.layout != files::Layout::Files {
+            .when(!tab.file_only, |d| {
+                d.child(muted(cx).child(format!("{} × {}", grid.cols, grid.rows)))
+            });
+        if !tab.file_only && tab.files.layout != files::Layout::Files {
             top = top.child(self.pane_controls(tab, cx)).child(
                 icon("terminal-find", IconName::Search, tr::open_find())
                     .tooltip(format!("{} ({})", tr::open_find(), Binding::Find.hint(cx)))
@@ -520,6 +524,7 @@ impl Workspace {
             let profile = tab.profile.clone();
             let server_id = tab.server_id;
             let via = tab.options.via.clone();
+            let file_only = tab.file_only;
             top = top.child(
                 Button::new("retry")
                     .small()
@@ -531,6 +536,7 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if let Some(p) = &profile {
                             this.load_profile(p, w, cx);
+                            this.form.file_only = file_only;
                             this.form.via = connect::JumpRoute::saved(via.clone());
                             this.restore_server(server_id, p);
                             this.retry = Some(id);
@@ -540,7 +546,7 @@ impl Workspace {
                         }
                     })),
             );
-        } else if tab.profile.is_some() {
+        } else if tab.profile.is_some() && !tab.file_only {
             top = top.child(self.file_modes(tab, w, cx));
         }
         let mut body = row()
@@ -549,8 +555,11 @@ impl Workspace {
             .gap_0()
             .items_stretch()
             .on_drag_move(cx.listener(Self::resize_files));
-        if tab.files.layout != files::Layout::Files {
+        if !tab.file_only && tab.files.layout != files::Layout::Files {
             body = body.child(self.terminal_group(tab, cx));
+        }
+        if tab.file_only && tab.state.closed() {
+            body = body.items_center().justify_center().child(muted(cx).child(tr::session_closed()));
         }
         if tab.files.layout != files::Layout::Terminal {
             body = body.child(self.workspace_files(tab, w, cx));

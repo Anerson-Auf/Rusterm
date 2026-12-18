@@ -20,6 +20,7 @@ fn example() -> Layout {
                     port: 22,
                     user: "ops".into(),
                 }],
+                false,
             ),
             Tab::Local,
         ],
@@ -131,6 +132,23 @@ fn reject_invalid_indices_duplicates_bad_ratios_and_unknown_fields() {
     }
     deep.groups = vec![tree];
     assert!(deep.check().is_err());
+}
+
+#[test]
+fn sftp_only_tabs_round_trip_but_cannot_join_terminal_splits() {
+    let old = serde_json::to_value(example()).unwrap();
+    assert!(old["tabs"][0]["Ssh"].get("file_only").is_none());
+    let mut layout = serde_json::from_value::<Layout>(old).unwrap();
+    let Tab::Ssh { file_only, .. } = &mut layout.tabs[0] else {
+        panic!()
+    };
+    assert!(!*file_only);
+    *file_only = true;
+    assert!(layout.check().is_err());
+    layout.groups.clear();
+    layout.check().unwrap();
+    let data = serde_json::to_vec(&layout).unwrap();
+    assert_eq!(serde_json::from_slice::<Layout>(&data).unwrap(), layout);
 }
 
 #[test]

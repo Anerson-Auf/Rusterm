@@ -67,7 +67,7 @@ impl Workspace {
                 };
                 &self.tabs[at % count]
             })
-            .find(|t| t.state.ready() && self.panes.group(t.id).is_none());
+            .find(|t| t.shell_ready() && self.panes.group(t.id).is_none());
         if let Some(tab) = candidate {
             self.pick_tab(tab.id, w, cx);
         }
@@ -76,8 +76,8 @@ impl Workspace {
     pub(super) fn pick_tab(&mut self, id: usize, w: &mut Window, cx: &mut Context<Self>) {
         if let Some((source, direction)) = self.panes.pending.take() {
             if self.active != Some(source)
-                || !self.current().is_some_and(|tab| tab.state.ready())
-                || !self.tabs.iter().any(|t| t.id == id && t.state.ready())
+                || !self.current().is_some_and(|tab| tab.shell_ready())
+                || !self.tabs.iter().any(|t| t.id == id && t.shell_ready())
                 || !self.panes.join(source, id, direction)
             {
                 cx.notify();
@@ -133,7 +133,7 @@ impl Workspace {
         let other = self
             .tabs
             .iter()
-            .any(|t| t.id != id && t.state.ready() && self.panes.group(t.id).is_none());
+            .any(|t| t.id != id && t.shell_ready() && self.panes.group(t.id).is_none());
         let zoom = self.panes.zoomed == Some(id);
         row()
             .gap_0()
@@ -154,7 +154,7 @@ impl Workspace {
                     ),
                 ]
                 .map(|(direction, key, glyph, hint)| {
-                    let allowed = other && tab.state.ready();
+                    let allowed = other && tab.shell_ready();
                     icon(key, glyph, if other { hint } else { tr::split_another() })
                         .disabled(!allowed)
                         .on_click(cx.listener(move |this, _, w, cx| {
