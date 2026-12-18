@@ -36,7 +36,15 @@ impl SshSession {
         cfg: Config,
         authenticating: impl FnOnce() -> F,
     ) -> Result<Self, SshError> {
-        let (sender, receiver) = watch::channel(SessionState::Connecting);
+        Self::connect_with_prompts(cfg, authenticating, None).await
+    }
+
+    pub async fn connect_with_prompts<F: Future<Output = ()>>(
+        cfg: Config,
+        authenticating: impl FnOnce() -> F,
+        ask: Option<&(dyn Fn(crate::Challenge) -> bool + Sync)>,
+    ) -> Result<Self, SshError> {
+        let (sender, mut receiver) = watch::channel(SessionState::Connecting);
 
         let ssh_config = Arc::new(client::Config {
             keepalive_interval: (!cfg.keep_alive_cfg.interval.is_zero())
@@ -70,12 +78,23 @@ impl SshSession {
         })?;
 
         authenticating().await;
-        timeout(
+        let next = timeout(
             cfg.auth_timeout,
             cfg.auth.authenticate(&mut handle, &cfg.username),
         )
         .await
         .map_err(|_| SshError::AuthenticationTimeout)??;
+
+        if matches!(next, crate::auth::Next::Prompt) {
+            let ask = ask.ok_or(SshError::AuthenticationRejected)?;
+            let login = crate::challenge::exchange(&mut handle, &cfg.username, ask);
+            tokio::select! {
+                _ = receiver.changed() => return Err(SshError::Disconnected),
+                result = timeout(Duration::from_secs(120), login) => {
+                    result.map_err(|_| SshError::AuthenticationTimeout)??;
+                }
+            }
+        }
 
         let connected = sender.send_if_modified(|state| {
             if *state == SessionState::Connecting {

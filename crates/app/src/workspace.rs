@@ -1,6 +1,7 @@
 use rusterm_i18n as tr;
 pub(crate) mod appearance;
 use appearance::colors;
+mod challenge;
 mod commands;
 mod connect;
 mod equipment;
@@ -76,6 +77,7 @@ struct Tab {
     saving: bool,
     error: Option<String>,
     trust: Option<(String, tokio::sync::oneshot::Sender<()>)>,
+    challenge: Option<challenge::Form>,
     files: files::Browser,
     restore_files: Option<(files::Layout, f32)>,
 }
@@ -106,6 +108,7 @@ impl Tab {
             saving: false,
             error: None,
             trust: None,
+            challenge: None,
             files: files::Browser::new(window, cx),
             restore_files: None,
         }
@@ -295,6 +298,9 @@ impl Workspace {
         self.language.open = false;
         self.switch_pane(id);
         self.active = id;
+        if let Some(form) = self.current_mut().and_then(|t| t.challenge.as_mut()) {
+            form.focus = true;
+        }
         self.reveal_active_tab();
         if id.is_none() {
             self.form
@@ -349,6 +355,7 @@ impl Workspace {
             tab.session = session;
             tab.state = SessionState::Connecting;
             tab.trust = None;
+            tab.challenge = None;
             tab.saving = false;
             tab.error = None;
             tab.files = files::Browser::new(window, cx);
@@ -383,9 +390,17 @@ impl Workspace {
                         return false;
                     };
                     let redraw = this.active == Some(id)
-                        || matches!(event, Event::State(_) | Event::Verify(..));
+                        || matches!(
+                            event,
+                            Event::State(_) | Event::Verify(..) | Event::Challenge(_)
+                        );
                     let mut reload_local = false;
                     match event {
+                        Event::Challenge(request) => {
+                            if matches!(tab.state, SessionState::Authenticating) {
+                                tab.challenge = Some(challenge::Form::new(request));
+                            }
+                        }
                         Event::Verify(key, answer) => {
                             tab.state = SessionState::VerifyingHost;
                             tab.trust = Some((key, answer));
@@ -407,6 +422,7 @@ impl Workspace {
                             } else if state.closed() {
                                 tab.save_password = None;
                                 tab.trust = None;
+                                tab.challenge = None;
                                 tab.error = state.message().map(String::from);
                                 tab.files.layout = files::Layout::Terminal;
                                 tab.files.cancel();
@@ -498,6 +514,7 @@ impl Workspace {
                     tab.save_password = None;
                     tab.error = tab.state.message().map(String::from);
                     tab.trust = None;
+                    tab.challenge = None;
                     tab.files.layout = files::Layout::Terminal;
                     tab.files.cancel();
                     cx.notify();
@@ -511,6 +528,7 @@ impl Workspace {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id && t.had_shell) {
             tab.state = SessionState::Disconnecting;
             tab.trust = None;
+            tab.challenge = None;
             tab.session.disconnect();
             cx.notify();
         } else {
@@ -621,6 +639,12 @@ impl Workspace {
             self.command_keys(event, w, cx);
             return;
         }
+        if self.current().is_some_and(|tab| tab.challenge.is_some())
+            && k.key != "escape"
+            && !(k.modifiers.control && k.key == "tab")
+        {
+            return;
+        }
         let action = binding(k, cx);
         if action == Some(Binding::Settings) && self.commands_allowed() {
             self.open_shortcuts(w, cx);
@@ -713,7 +737,11 @@ impl Render for Workspace {
                 .child(paste.render(cx))
                 .into_any_element()
         } else {
+            self.prepare_challenge(window, cx);
             match self.current() {
+                Some(tab) if tab.challenge.is_some() => {
+                    self.challenge_page(tab, cx).into_any_element()
+                }
                 None if self.equipment.visible => self.equipment_page(cx).into_any_element(),
                 None => self.connect_page(window, cx).into_any_element(),
                 Some(tab) if tab.trust.is_some() => self.verify_page(tab, cx).into_any_element(),

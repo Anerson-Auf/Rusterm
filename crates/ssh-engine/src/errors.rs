@@ -30,6 +30,9 @@ pub enum SshError {
     #[error("authentication timed out")]
     AuthenticationTimeout,
 
+    #[error("invalid keyboard-interactive challenge")]
+    InvalidChallenge,
+
     #[error("authentication rejected")]
     AuthenticationRejected,
 

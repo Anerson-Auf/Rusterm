@@ -18,6 +18,14 @@ Click the entry, change its connection details and choose Edit server. Save upda
 
 Rusterm saves the path to a key file or the selected agent fingerprint. The [profile database](profile-storage.md) contains no passwords, passphrases or private key material.
 
+## Interactive sign-in
+
+If the server uses keyboard-interactive as its first login method, select Prompts in the SSH form. For a password or key followed by a verification code, choose your usual password or key instead. Rusterm shows the extra step when the server accepts the first factor and requests keyboard-interactive.
+
+Check the account and host above the message. The server supplies the instructions, field names and visibility of each answer. Enter moves to the next field and submits the last one. Choose Continue to acknowledge a message with no fields. Esc cancels the connection.
+
+A prompt exchange can take up to two minutes, with up to eight rounds of eight fields each. Rusterm remembers the login method. It never saves the answers in the profile or uses them for equipment checks. Reconnecting requests fresh answers.
+
 ## Saved passwords on Windows
 
 1. Save a server with a username and no key. Enter its password and choose Save password and connect. Ordinary Connect and Enter leave the password unsaved.

@@ -92,6 +92,9 @@ mod tests {
 #[serde(untagged, deny_unknown_fields)]
 pub enum LoginKey {
     File(PathBuf),
+    Interactive {
+        keyboard_interactive: bool,
+    },
     Agent {
         agent: AgentProvider,
         fingerprint: String,
@@ -126,6 +129,12 @@ impl Profile {
                 && !self.user.chars().any(char::is_control),
             tr::invalid_host()
         );
+        if let Some(LoginKey::Interactive {
+            keyboard_interactive,
+        }) = &self.key
+        {
+            ensure!(*keyboard_interactive, tr::auth_error());
+        }
         if let Some(LoginKey::Agent { fingerprint, .. }) = &self.key {
             ensure!(
                 fingerprint

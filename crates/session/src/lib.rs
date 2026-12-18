@@ -31,7 +31,7 @@ pub use profiles::{
     SavedLogin, SavedServer, Server, ServerChange, ServerOptions,
 };
 use rusterm_sftp_engine::Listing;
-pub use rusterm_ssh_engine::AgentKey;
+pub use rusterm_ssh_engine::{AgentKey, Challenge};
 use rusterm_terminal::Input;
 use std::path::PathBuf;
 use tokio::{runtime::Handle, sync::oneshot};
@@ -67,6 +67,7 @@ pub struct Job {
 pub use rusterm_transfer::{Pause, Progress};
 
 pub enum Event {
+    Challenge(Challenge),
     Verify(String, oneshot::Sender<()>),
     State(SessionState),
     Output(Bytes),

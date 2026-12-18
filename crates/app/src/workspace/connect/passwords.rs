@@ -40,7 +40,7 @@ impl Workspace {
                 Some(self.profiles.save_on_login(id, &profile, &typed)?)
             }
         };
-        let secret = if self.form.agent.is_some() {
+        let secret = if self.form.interactive || self.form.agent.is_some() {
             String::new()
         } else {
             typed.to_string()

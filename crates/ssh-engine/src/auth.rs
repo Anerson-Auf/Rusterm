@@ -8,6 +8,8 @@ use russh::{
 use crate::{errors::SshError, handler::SshHandler};
 
 pub enum AuthMethod {
+    KeyboardInteractive,
+
     /// With password.
     WithPassword { password: String },
 
@@ -27,13 +29,19 @@ pub enum AuthMethod {
     },
 }
 
+pub(crate) enum Next {
+    Accepted,
+    Prompt,
+}
+
 impl AuthMethod {
     pub(crate) async fn authenticate(
         self,
         handle: &mut Handle<SshHandler>,
         username: &str,
-    ) -> Result<(), SshError> {
+    ) -> Result<Next, SshError> {
         let res = match self {
+            Self::KeyboardInteractive => return Ok(Next::Prompt),
             Self::WithPassword { password } => handle
                 .authenticate_password(username, password)
                 .await
@@ -80,10 +88,15 @@ impl AuthMethod {
             }
         };
 
-        if !res.success() {
-            return Err(SshError::AuthenticationRejected);
+        match res {
+            russh::client::AuthResult::Success => Ok(Next::Accepted),
+            russh::client::AuthResult::Failure {
+                partial_success: true,
+                remaining_methods,
+            } if remaining_methods.contains(&russh::MethodKind::KeyboardInteractive) => {
+                Ok(Next::Prompt)
+            }
+            _ => Err(SshError::AuthenticationRejected),
         }
-
-        Ok(())
     }
 }

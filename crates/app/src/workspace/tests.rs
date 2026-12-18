@@ -1,3 +1,4 @@
+pub(super) mod ssh;
 use super::{Profile, Profiles, Target, Workspace};
 use gpui_kit::{AppContext, TestAppContext, px, size};
 use gpui_kit::{base::Root, test::TestWindowExt};

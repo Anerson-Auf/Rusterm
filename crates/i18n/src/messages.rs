@@ -84,6 +84,12 @@ labels! {
     port: "Port", "Порт";
     user: "Username", "Пользователь";
     manual_login: "Password or file", "Пароль или файл";
+    prompts: "Prompts", "По запросу";
+    interactive_login: "Keyboard-interactive", "Запросы сервера";
+    interactive_hint: "Answer the server’s prompts after verifying its host key.", "После проверки ключа хоста ответь на запросы сервера.";
+    invalid_challenge: "The server sent an invalid sign-in prompt.", "Сервер прислал недопустимый запрос для входа.";
+    login_continue: "Continue", "Продолжить";
+    login_response: "Answer", "Ответ";
     agent_choose: "Select an agent key", "Выбери ключ агента";
     agent_loading: "Reading keys from the agent…", "Получаем ключи агента…";
     agent_empty: "No public keys. Add a key to the agent and refresh.", "Нет ключей. Добавь ключ в агент и обнови список.";
