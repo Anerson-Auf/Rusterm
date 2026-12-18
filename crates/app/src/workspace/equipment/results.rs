@@ -35,6 +35,9 @@ impl Filter {
                     Status::Untrusted
                     | Status::ChangedKey
                     | Status::AuthFailed
+                    | Status::HandshakeFailed
+                    | Status::CommandFailed(..)
+                    | Status::ExecRejected(_)
                     | Status::Uncertain(_) => Self::Issues,
                 }
     }
@@ -128,6 +131,9 @@ impl Equipment {
 
 #[derive(Default)]
 pub(super) struct Pass {
+    pub total: usize,
+    pub checked: usize,
+    pub blocked: bool,
     remaining: usize,
     offline: usize,
     pub deadline: Option<Instant>,
@@ -136,6 +142,7 @@ pub(super) struct Pass {
 impl Pass {
     pub fn start(count: usize) -> Self {
         Self {
+            total: count,
             remaining: count,
             ..Default::default()
         }
@@ -143,6 +150,8 @@ impl Pass {
 
     pub fn observe(&mut self, status: Status, now: Instant) {
         self.deadline = None;
+        self.blocked |= status.blocks_run();
+        self.checked += usize::from(status == Status::Checked);
         if !matches!(status, Status::Offline | Status::Checked) {
             return;
         }
@@ -179,6 +188,7 @@ mod tests {
         assert!(pass.next_round(now).is_none());
         pass.observe(Status::Offline, now);
         assert_eq!(pass.next_round(now), Some((2, 30)));
+        assert_eq!((pass.checked, pass.total), (1, 3));
         assert_eq!(
             pass.next_round(now + Duration::from_millis(29_200)),
             Some((2, 1))
@@ -191,5 +201,17 @@ mod tests {
         assert_eq!(pass.next_round(now), Some((1, 30)));
         pass.observe(Status::Checked, now);
         assert!(pass.next_round(now).is_none());
+        assert_eq!((pass.checked, pass.total), (3, 3));
+        assert!(!pass.blocked);
+    }
+
+    #[test]
+    fn failed_commands_block_only_the_current_run() {
+        let mut pass = Pass::start(1);
+        pass.observe(Status::CommandFailed(1, 2), Instant::now());
+        assert!(pass.blocked);
+        assert_eq!(pass.checked, 0);
+        assert!(pass.deadline.is_none());
+        assert!(!Pass::start(2).blocked);
     }
 }
