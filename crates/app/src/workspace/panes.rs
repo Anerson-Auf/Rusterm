@@ -26,11 +26,16 @@ impl Workspace {
             return false;
         }
         id == active.id
+            || self.beside() == Some(id)
             || (self.panes.zoomed.is_none()
                 && self
                     .panes
                     .group(active.id)
                     .is_some_and(|tree| tree.contains(id)))
+    }
+
+    pub(super) fn has_split(&self, id: usize) -> bool {
+        self.panes.group(id).is_some()
     }
 
     pub(super) fn choosing_pane(&self) -> bool {

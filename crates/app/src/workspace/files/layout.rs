@@ -23,6 +23,9 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if layout != Layout::Terminal {
+            self.pair = None;
+        }
         let Some(tab) = self
             .current_mut()
             .filter(|t| t.profile.is_some() && t.state.ready())
@@ -128,7 +131,12 @@ impl Workspace {
                 group.child(self.activity(tab, !paired, w.viewport_size().height < px(570.), cx));
         }
         if files.pending.is_some() && !files.transfer {
-            group = group.child(muted(cx).px_2().py_1().child(tr::reading_folder()));
+            let status = if files.preview.is_some() {
+                tr::cached_folder()
+            } else {
+                tr::reading_folder()
+            };
+            group = group.child(muted(cx).px_2().py_1().child(status));
         }
         group = group.when_some(files.status.as_ref().map(Notice::text), |d, status| {
             d.child(

@@ -46,24 +46,30 @@ impl Browser {
             Side::Remote => &self.selected_remote,
         }
     }
-    pub(super) fn selection_summary(&self, side: Side, cx: &App) -> Div {
+    pub(super) fn selection_label(&self, side: Side) -> (String, bool) {
         let selected = self.selection(side);
-        let text = if selected.is_empty() {
+        let active = !selected.is_empty() && (side == Side::Local || self.preview.is_none());
+        let text = if !active {
             let count = match side {
                 Side::Local => self.local.entries.len(),
-                Side::Remote => self.list.as_ref().map_or(0, |l| l.entries.len()),
+                Side::Remote => self.displayed().map_or(0, |l| l.entries.len()),
             };
             tr::folder_items(count)
         } else {
             tr::selected_files(selected.len(), &pretty(self.selected_bytes[side as usize]))
         };
+        (text, active)
+    }
+
+    pub(super) fn selection_summary(&self, side: Side, cx: &App) -> Div {
+        let (text, active) = self.selection_label(side);
         muted(cx)
             .h(px(22.))
             .flex_shrink_0()
             .pt_1()
             .border_t_1()
             .border_color(rgb(colors(cx).border))
-            .when(!selected.is_empty(), |r| {
+            .when(active, |r| {
                 r.text_color(rgb(colors(cx).palette.accent))
             })
             .truncate()
@@ -230,7 +236,8 @@ impl Workspace {
         let name = entry.name.clone();
         let id = tab.session.id;
         let local = side == Side::Local;
-        let selected = tab.files.selection(side).contains(&name);
+        let selected =
+            (local || tab.files.preview.is_none()) && tab.files.selection(side).contains(&name);
         let mut item = row()
             .id(SharedString::from(format!(
                 "{}-{}-{name}",
