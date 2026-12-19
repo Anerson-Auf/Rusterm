@@ -56,6 +56,7 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
             (start..=100_000)
                 .map(|i| Entry {
                     hidden: false,
+                    stamp: None,
                     name: format!("file-{i:06}"),
                     directory: false,
                     size: 123,
@@ -203,6 +204,7 @@ fn streamed_page_is_read_only_and_cancel_keeps_the_last_confirmed_folder(cx: &mu
         entries: (from..from + 1000)
             .map(|i| Entry {
                 hidden: false,
+                stamp: None,
                 name: format!("file-{i:06}"),
                 directory: false,
                 size: 32,
@@ -288,7 +290,7 @@ fn remote_writes_invalidate_previews_even_if_refresh_fails(cx: &mut TestAppConte
             };
             for action in [
                 FileAction::Upload("new.txt".into()),
-                FileAction::CreateDirectory("new".into()),
+                FileAction::Change(super::Change::NewFolder("new".into())),
             ] {
                 first.loaded(Listing {
                     path: "/from".into(),
@@ -356,6 +358,7 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                     (0..100_000)
                         .map(|i| Entry {
                             hidden: false,
+                            stamp: None,
                             name: format!("{kind}-{i}"),
                             directory: i == 1,
                             size: 456,
@@ -510,6 +513,7 @@ fn path_suggestions_preserve_the_listing_until_enter(cx: &mut TestAppContext) {
                     .into_iter()
                     .map(|name| Entry {
                         hidden: false,
+                        stamp: None,
                         name: name.into(),
                         directory: name != "файл",
                         size: 0,

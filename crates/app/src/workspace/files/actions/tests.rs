@@ -1,0 +1,163 @@
+use super::super::{Change, Entry, local};
+use super::local::apply;
+use std::fs;
+
+fn entry(root: &std::path::Path, name: &str) -> Entry {
+    local::read(Some(root.into()))
+        .unwrap()
+        .1
+        .into_iter()
+        .find(|e| e.name == name)
+        .unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn local_changes_use_exclusive_destinations_and_never_delete_a_tree() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    apply(root, Change::NewFolder("архив".into()))?;
+    apply(root, Change::NewFile("a.txt".into()))?;
+    fs::write(root.join("a.txt"), b"first")?;
+    fs::write(root.join("b.txt"), b"second")?;
+    let src = entry(root, "a.txt");
+    assert!(apply(root, Change::NewFile("b.txt".into())).is_err());
+    assert!(apply(root, Change::Rename(src.clone(), "b.txt".into())).is_err());
+    assert_eq!(fs::read(root.join("b.txt"))?, b"second");
+    for name in ["..", r"..\other", "file:stream", "CON.txt", "nul", "x."] {
+        assert!(apply(root, Change::NewFile(name.into())).is_err());
+    }
+    let folder = root.join("архив");
+    let archive = folder.to_str().unwrap();
+    apply(root, Change::Rename(src, "renamed".into()))?;
+    apply(root, Change::Move(entry(root, "renamed"), archive.into()))?;
+    assert_eq!(fs::read(folder.join("renamed"))?, b"first");
+    assert!(apply(root, Change::Delete(entry(root, "архив"))).is_err());
+    let old = entry(&folder, "renamed");
+    fs::write(folder.join("renamed"), b"changed")?;
+    assert!(apply(&folder, Change::Delete(old)).is_err());
+    assert_eq!(fs::read(folder.join("renamed"))?, b"changed");
+    apply(&folder, Change::Delete(entry(&folder, "renamed")))?;
+    apply(root, Change::Delete(entry(root, "архив")))?;
+    assert!(!folder.exists());
+    Ok(())
+}
+
+#[gpui_kit::test]
+fn actions_stay_with_the_confirmed_folder_and_delete_requires_an_explicit_click(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use super::super::{
+        FileAction, Layout, Listing, Profile, Profiles, SessionState, Target, Workspace,
+        tests::init,
+    };
+    use gpui_kit::{AppContext, base::Root, px, size, test::TestWindowExt};
+    init(cx);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut view = None;
+    let handle = cx.open_window(size(px(580.), px(480.)), |w, cx| {
+        let workspace = cx.new(|cx| {
+            Workspace::with_profiles(
+                runtime.handle().clone(),
+                Ok(Profiles::default()),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        view = Some(workspace.clone());
+        Root::new(workspace, w, cx)
+    });
+    let view = view.unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let (sender, jobs) = gpui_kit::base::async_util::unbounded();
+    cx.update_window(handle.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.session.files = sender;
+            tab.state = SessionState::Ready;
+            tab.profile = Some(Profile {
+                host: "host".into(),
+                port: 22,
+                user: "ops".into(),
+                key: None,
+            });
+            tab.files.layout = Layout::Files;
+            tab.files.local.path = Some(temp.path().into());
+            tab.files.loaded(Listing {
+                path: "/var".into(),
+                entries: vec![Entry {
+                    name: "log".into(),
+                    directory: true,
+                    size: 0,
+                    hidden: false,
+                    stamp: None,
+                }],
+                skipped: 0,
+            });
+        });
+        w.render_frame(cx);
+        w.click("local-new", cx);
+        w.click("create-file", cx);
+        w.click("change-value", cx);
+        w.input("данные", cx);
+        w.click("save-change", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        assert!(temp.path().join("данные").is_file());
+        assert_eq!(
+            view.read(cx).current().unwrap().files.local.entries.len(),
+            1
+        );
+        assert!(jobs.is_empty());
+        let open = ("remote-actions", 0usize);
+        w.click(open, cx);
+        assert_eq!(w.find("change-value").value(), Some("log"));
+        w.click("move-item", cx);
+        assert_eq!(w.find("change-value").value(), Some("/var"));
+        w.click("delete-item", cx);
+        w.press("enter", cx);
+        assert!(jobs.is_empty());
+        w.press("escape", cx);
+        w.render_frame(cx);
+        assert!(w.find_all("confirm-delete").is_empty());
+        assert!(jobs.is_empty());
+        w.click(open, cx);
+        w.click("delete-item", cx);
+        view.update(cx, |v, cx| {
+            let f = &mut v.current_mut().unwrap().files;
+            std::sync::Arc::get_mut(f.list.as_mut().unwrap())
+                .unwrap()
+                .path = "/changed".into();
+            cx.notify();
+        });
+        w.click("confirm-delete", cx);
+        assert!(jobs.is_empty());
+        view.update(cx, |v, cx| {
+            let f = &mut v.current_mut().unwrap().files;
+            std::sync::Arc::get_mut(f.list.as_mut().unwrap())
+                .unwrap()
+                .path = "/var".into();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(open, cx);
+        w.click("delete-item", cx);
+        w.click("confirm-delete", cx);
+        let job = jobs.try_recv().unwrap();
+        assert_eq!(job.directory, "/var");
+        let FileAction::Change(Change::Delete(item)) = job.action else {
+            panic!("expected a delete request");
+        };
+        assert_eq!(item.name, "log");
+        assert!(item.directory);
+        assert!(jobs.is_empty());
+    })
+    .unwrap();
+}

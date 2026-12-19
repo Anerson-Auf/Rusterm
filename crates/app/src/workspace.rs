@@ -550,6 +550,10 @@ impl Workspace {
             cx.notify();
         } else if k.key == "escape" && self.paste.is_some() {
             self.finish_paste(false, w, cx);
+        } else if k.key == "escape" && self.cancel_change(w, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
         } else if k.modifiers.control && k.modifiers.shift && k.key == "t" {
             self.switch(None, w, cx);
         } else if k.modifiers.control

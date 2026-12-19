@@ -264,7 +264,6 @@ impl Workspace {
                 scroll
             };
             *files.filter_slot(side) = Some(filter);
-            files.create = false;
             files.location = None;
         } else {
             self.focus.focus(w, cx);

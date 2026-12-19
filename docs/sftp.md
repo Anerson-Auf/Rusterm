@@ -14,6 +14,14 @@ Type part of an absolute folder path to see matching directories. Use the arrow 
 
 The mouse Back and Forward buttons act on the pane under the pointer. To return to a folder after a jump, use Back. Up opens the parent instead.
 
+## Manage files and folders
+
+Use the plus button in either pane to create a folder or an empty file. Open File actions next to a name to rename it, move it to an existing folder on the same side, or delete it. Move takes the full path of a destination folder. Local moves stay on one Windows volume.
+
+Check the pane, folder and name before confirming. Delete is permanent and only removes a single file or an empty folder. Press Esc to cancel. A move, rename or creation stops if the target name is already in use.
+
+Rusterm checks the source type, file size and available timestamps again before a change. It rejects links and local reparse points. Changes to a file with the same size and timestamp, or a replacement between the check and the operation, may go undetected. Refresh after a disconnect before retrying.
+
 ## Copy files
 
 Drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. The queue handles one file at a time and stops on an error or cancellation. Files already copied stay at the destination.
@@ -40,7 +48,7 @@ Interactive browsing stops if entry records and filenames exceed 64 MiB in one l
 
 Returning to a recently opened remote folder shows the last listing while Rusterm checks the server. Scroll through the preview while it refreshes. Copy, drag and folder actions wait for a fresh listing. A failed refresh returns you to the previous folder without changing Back or Forward.
 
-Each SSH tab keeps up to eight previous listings in memory with an 8 MiB limit on their entry and name buffers. Uploads and folder creation clear the cache. Nothing is written to disk.
+Each SSH tab keeps up to eight previous listings in memory with an 8 MiB limit on their entry and name buffers. Uploads and changes on the server clear the cache. Nothing is written to disk.
 
 ## Folder history
 

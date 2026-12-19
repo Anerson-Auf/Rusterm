@@ -33,6 +33,15 @@ pub(super) fn read(path: Option<PathBuf>) -> anyhow::Result<(PathBuf, Vec<Entry>
     Ok((path, entries, skipped))
 }
 
+pub(super) fn stamp(meta: &std::fs::Metadata) -> Option<std::time::SystemTime> {
+    // On Windows a directory listing can lag the folder's last write after a child is removed.
+    #[cfg(windows)]
+    if meta.is_dir() {
+        return meta.created().ok();
+    }
+    meta.modified().ok()
+}
+
 fn regular_entry(item: std::fs::DirEntry) -> Option<Entry> {
     let m = item.metadata().ok()?;
     if m.is_symlink() || !(m.is_dir() || m.is_file()) {
@@ -59,6 +68,7 @@ fn regular_entry(item: std::fs::DirEntry) -> Option<Entry> {
     };
     Some(Entry {
         hidden,
+        stamp: stamp(&m),
         name,
         directory: m.is_dir(),
         size: m.len(),
@@ -178,6 +188,7 @@ impl Workspace {
                 row()
                     .child(div().min_w_0().flex_1().truncate().child(tr::computer()))
                     .child(self.filter_button(&tab.files, Side::Local, cx))
+                    .child(self.new_item_button(Side::Local, busy || local.path.is_none(), cx))
                     .child(
                         icon("pick-local", IconName::FolderOpen, tr::pick_local())
                             .disabled(busy)
