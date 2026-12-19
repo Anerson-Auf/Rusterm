@@ -60,7 +60,7 @@ Each pane shows the number and combined size of selected files. The Transfers pa
 
 Pause stops at a block boundary and frees a slot for another tab. The open file and its temporary copy stay with the SSH session. Resume waits for a slot, checks the source size and modification time and continues from the same offset. A changed or missing timestamp stops the copy. A replacement with the same size and timestamp can go undetected. Stop also works while paused. For a lost connection, see the recovery steps below.
 
-Rusterm refreshes the destination once at the end of an upload queue, including when you stop after a successful copy. Downloads leave the remote listing alone. A drop into a child folder keeps the parent open.
+Short uploads refresh the destination once at the end, including when you stop after a successful copy. During longer batches, the visible server pane can also refresh between files at most once every 15 seconds. Stop cancels the rest of the queue. If an intermediate read fails, uploads continue and the pane tries again at the end. Downloads leave the remote listing alone. A drop into a child folder keeps the parent open.
 
 If the server confirms the copy but refuses to list the folder, the transfer stays in history and the queue continues. Use Refresh to read the folder again without repeating a copy.
 

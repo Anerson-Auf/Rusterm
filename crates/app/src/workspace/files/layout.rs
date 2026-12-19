@@ -171,7 +171,9 @@ impl Workspace {
                 group.child(self.activity(tab, !paired, w.viewport_size().height < px(570.), cx));
         }
         if files.pending.is_some() && !files.transfer {
-            let status = if !files.reading {
+            let status = if files.queue.refreshing {
+                tr::refreshing_queue()
+            } else if !files.reading {
                 tr::changing_item()
             } else if files.preview.as_ref().is_some_and(|p| p.cached) {
                 tr::cached_folder()
@@ -185,12 +187,20 @@ impl Workspace {
                     .child(muted(cx).min_w_0().flex_1().truncate().child(status))
                     .when(files.reading, |d| {
                         d.child(
-                            icon("stop-reading-folder", IconName::Close, tr::stop_folder())
-                                .on_click(cx.listener(|this, _, _, _| {
-                                    if let Some(tab) = this.current() {
-                                        tab.files.cancel();
-                                    }
-                                })),
+                            icon(
+                                "stop-reading-folder",
+                                IconName::Close,
+                                if files.queue.refreshing {
+                                    tr::stop_queue()
+                                } else {
+                                    tr::stop_folder()
+                                },
+                            )
+                            .on_click(cx.listener(|this, _, _, _| {
+                                if let Some(tab) = this.current() {
+                                    tab.files.cancel();
+                                }
+                            })),
                         )
                     }),
             );

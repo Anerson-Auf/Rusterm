@@ -454,6 +454,7 @@ labels! {
     toggle_transfers: "Toggle transfer details", "Свернуть или раскрыть передачи";
     remove_queued: "Remove from queue", "Убрать из очереди";
     transfer: "Transfer", "Передача";
+    refreshing_queue: "Refreshing folder between uploads", "Обновление папки между загрузками";
     stop_folder: "Stop reading folder", "Остановить чтение папки";
     folder_stopped: "Stopped reading the folder.", "Чтение папки остановлено.";
     folder_too_large: "The folder listing exceeds 64 MiB.", "Размер списка файлов превышает 64 МиБ.";
