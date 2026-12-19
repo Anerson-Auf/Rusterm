@@ -57,6 +57,21 @@ impl Bar {
                         .small(),
                 ),
             )
+            .child(
+                Button::new("match-case")
+                    .small()
+                    .label("Aa")
+                    .tooltip(tr::match_case())
+                    .accessibility_label(tr::match_case())
+                    .aria_selected(!self.search.ignore_case())
+                    .when(!self.search.ignore_case(), |b| b.primary())
+                    .on_click(cx.listener(|v, _, w, cx| {
+                        if let Some(bar) = &mut v.find {
+                            bar.search.set_ignore_case(!bar.search.ignore_case());
+                        }
+                        v.step_find(false, w, cx);
+                    })),
+            )
             .child(muted(cx).child(status))
             .child(
                 icon("previous-match", IconName::ArrowUp, tr::find_previous())

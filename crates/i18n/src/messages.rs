@@ -279,7 +279,8 @@ labels! {
     tunnel_stopping: "Stopping…", "Остановка…";
     tunnel_starting: "Opening…", "Открытие…";
     open_find: "Find in terminal", "Поиск в терминале";
-    find_hint: "Find text, match case", "Найти текст с учётом регистра";
+    find_hint: "Find text", "Найти текст";
+    match_case: "Match case", "Учитывать регистр";
     find_next: "Next match (Enter)", "Следующее совпадение (Enter)";
     find_previous: "Previous match (Shift+Enter)", "Предыдущее совпадение (Shift+Enter)";
     find_none: "No matches", "Нет совпадений";

@@ -7,9 +7,35 @@ const MAX_HITS: usize = 16_384;
 /// Keep at most one query's positions for the lifetime of the search bar.
 #[derive(Default)]
 pub struct Search {
+    ignore_case: bool,
     epoch: Option<Arc<()>>,
     query: String,
     hits: Vec<(Point, Point)>,
+}
+
+impl Search {
+    pub fn ignore_case(&self) -> bool {
+        self.ignore_case
+    }
+    pub fn set_ignore_case(&mut self, ignore: bool) {
+        if self.ignore_case != ignore {
+            self.ignore_case = ignore;
+            self.epoch = None;
+            self.hits.clear();
+        }
+    }
+}
+
+fn symbols(ch: char, ignore: bool) -> impl Iterator<Item = char> {
+    let mut lower = (ignore && !ch.is_ascii()).then(|| ch.to_lowercase());
+    let first = if let Some(chars) = &mut lower {
+        chars.next().unwrap_or(ch)
+    } else if ignore {
+        ch.to_ascii_lowercase()
+    } else {
+        ch
+    };
+    std::iter::once(first).chain(lower.into_iter().flatten())
 }
 
 struct Pattern {
@@ -20,8 +46,8 @@ struct Pattern {
 }
 
 impl Pattern {
-    fn new(query: &str) -> Self {
-        let chars: Vec<_> = query.chars().collect();
+    fn new(query: &str, ignore: bool) -> Self {
+        let chars: Vec<_> = query.chars().flat_map(|ch| symbols(ch, ignore)).collect();
         let mut prefix = vec![0; chars.len()];
         // Prefix lengths let a failed partial match resume without rescanning the grid.
         for i in 1..chars.len() {
@@ -105,7 +131,7 @@ impl Screen {
         }
         search.epoch = None;
         search.hits.clear();
-        let mut pattern = Pattern::new(query);
+        let mut pattern = Pattern::new(query, search.ignore_case);
         let mut count = 0;
         let mut target = None;
         let mut wrap = None;
@@ -127,7 +153,10 @@ impl Screen {
                 }
                 let end = Point::new(line, col);
                 let marks = cell.zerowidth().into_iter().flatten().copied();
-                for ch in std::iter::once(cell.c).chain(marks) {
+                for ch in std::iter::once(cell.c)
+                    .chain(marks)
+                    .flat_map(|ch| symbols(ch, search.ignore_case))
+                {
                     let Some(start) = pattern.push(ch, end) else {
                         continue;
                     };
