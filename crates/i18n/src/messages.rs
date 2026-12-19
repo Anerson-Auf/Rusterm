@@ -313,6 +313,18 @@ labels! {
     monitor_tx: "Sent", "Отправка";
     monitor_high: "High usage", "Высокая нагрузка";
     portable_settings: "Import or export settings", "Перенос настроек";
+    bundle_layout: "Startup layout", "Стартовая раскладка";
+    bundle_invalid: "Invalid library file or size limit exceeded", "Неверный файл библиотеки или превышен лимит размера";
+    bundle_export: "Export library", "Экспорт библиотеки";
+    bundle_import: "Import library", "Импорт библиотеки";
+    bundle_warning: "Check commands for secrets. Each selected item replaces its match or adds a new record.", "Проверь команды на наличие секретов. Выбранные записи заменят совпадения или добавятся в библиотеку.";
+    bundle_new: "Add", "Добавить";
+    bundle_replace: "Replace", "Заменить";
+    bundle_proposed: "Proposed", "Предложено";
+    bundle_none: "No changes", "Нет изменений";
+    bundle_done: "Library saved", "Библиотека сохранена";
+    bundle_failed: "Could not apply the selection. Check the file and reopen the review.", "Не удалось применить выбор. Проверь файл и открой просмотр заново.";
+    bundle_select: "New items except commands", "Новые записи без команд";
     settings_busy: "Another window is saving settings. Try again.", "В другом окне сохраняются настройки. Повтори попытку.";
     settings_info: "Only the language, appearance and shortcuts are included.", "В файл входят только язык, оформление и сочетания клавиш.";
     settings_applied: "Settings applied to all windows.", "Настройки применены во всех окнах.";

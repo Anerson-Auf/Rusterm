@@ -26,9 +26,9 @@ struct Archive {
 
 // Keep the portable fields explicit. Adding a login method to Profile must
 // never add a credential, key path or host pin to an export.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Entry {
+pub(super) struct Entry {
     name: String,
     folder: String,
     tags: Vec<String>,
@@ -113,7 +113,7 @@ pub struct Preview {
     pub unsupported: usize,
 }
 
-fn identity(s: &Server) -> (String, String, String, u16, String, Vec<crate::Hop>) {
+pub(super) fn identity(s: &Server) -> (String, String, String, u16, String, Vec<crate::Hop>) {
     (
         s.folder.clone(),
         s.name.clone(),

@@ -2,6 +2,10 @@ use super::*;
 use rusterm_session::bookmarks;
 use rusterm_session::{ProfileWriter, ServerChange, SessionId, snippets as library};
 
+use rusterm_session::{bundle, settings::Settings};
+use std::sync::Arc;
+type Install = (Settings, Arc<bundle::Plan>, Vec<bool>);
+
 enum Request {
     Session {
         id: SessionId,
@@ -21,6 +25,11 @@ enum Request {
         bookmarks::Change,
         tokio::sync::oneshot::Sender<anyhow::Result<Vec<String>>>,
     ),
+    Bundle(
+        Box<Settings>,
+        tokio::sync::oneshot::Sender<anyhow::Result<bundle::Bundle>>,
+    ),
+    Install(Box<Install>),
     Snippets(library::Change),
     Startup(Option<rusterm_session::layout::Layout>),
 }
@@ -34,6 +43,7 @@ pub(super) struct Store {
 }
 
 enum Update {
+    Installed(Box<(Settings, anyhow::Result<bundle::Applied>)>),
     UpgradeFailed(String),
     Session(SessionId, bool, anyhow::Result<Profiles>),
     ReplaceHost(anyhow::Result<Profiles>),
@@ -45,6 +55,7 @@ enum Update {
 impl Update {
     fn apply(self, this: &mut Workspace, w: &mut Window, cx: &mut Context<Workspace>) {
         let (id, trust, result) = match self {
+            Update::Installed(_) => return,
             Update::UpgradeFailed(message) => {
                 this.storage_error = Some(message.clone());
                 this.update = updater::Update::Message(tr::read_profiles(message));
@@ -143,6 +154,15 @@ impl Store {
                             Request::ReplaceHost(profile, change, verified) => Update::ReplaceHost(
                                 writer.replace_host_key(&profile, &change, &verified),
                             ),
+                            Request::Bundle(active, reply) => {
+                                let _ = reply.send(writer.bundle(&active));
+                                continue;
+                            }
+                            Request::Install(data) => {
+                                let (settings, plan, choices) = *data;
+                                let result = writer.apply_bundle(&settings, &plan, &choices);
+                                Update::Installed(Box::new((settings, result)))
+                            }
                             Request::Settings(settings, reply) => {
                                 let _ = reply.send(writer.save_settings(&settings));
                                 continue;
@@ -197,6 +217,11 @@ impl Store {
         let replacing = store.replacing.clone();
         cx.spawn(async move |_, cx| {
             while let Some((origin, update)) = recv.recv().await {
+                if let Update::Installed(outcome) = update {
+                    let (before, result) = *outcome;
+                    cx.update(|cx| settings::installed(&windows.all(), origin, before, result, cx));
+                    continue;
+                }
                 if matches!(&update, Update::ReplaceHost(_)) {
                     replacing.borrow_mut().take();
                 }
@@ -236,6 +261,19 @@ impl Store {
 
     fn enqueue(&self, request: Request) -> bool {
         self.jobs.try_send((self.window, request)).is_ok()
+    }
+
+    pub fn bundle(
+        &self,
+        active: Settings,
+    ) -> tokio::sync::oneshot::Receiver<anyhow::Result<bundle::Bundle>> {
+        let (send, recv) = tokio::sync::oneshot::channel();
+        self.enqueue(Request::Bundle(Box::new(active), send));
+        recv
+    }
+
+    pub fn install(&self, active: Settings, plan: Arc<bundle::Plan>, choices: Vec<bool>) -> bool {
+        self.enqueue(Request::Install(Box::new((active, plan, choices))))
     }
 
     pub fn settings(

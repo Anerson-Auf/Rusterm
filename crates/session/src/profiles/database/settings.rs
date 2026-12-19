@@ -22,7 +22,7 @@ pub struct Settings {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct File {
+pub(super) struct File {
     format: u8,
     language: String,
     colors: Palette,
@@ -69,7 +69,7 @@ impl Settings {
         Ok(())
     }
 
-    fn encode(&self) -> Result<Vec<u8>> {
+    pub(super) fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
         let data = File {
             format: 1,
@@ -83,7 +83,7 @@ impl Settings {
         Ok(bytes)
     }
 
-    fn decode(bytes: &[u8]) -> Result<Self> {
+    pub(super) fn decode(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() <= LIMIT, tr::bad_settings());
         let data: File =
             serde_json::from_slice(bytes).map_err(|_| anyhow::anyhow!(tr::bad_settings()))?;
@@ -139,14 +139,18 @@ pub(super) fn read(db: &Connection) -> Result<Option<Settings>> {
 
 impl ProfileWriter {
     pub fn save_settings(&mut self, settings: &Settings) -> Result<()> {
-        let payload = settings.encode()?;
-        self.db.execute(
-            "INSERT INTO settings(slot,payload) VALUES(1,?1)
-             ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload",
-            [payload],
-        )?;
-        Ok(())
+        write(&self.db, settings)
     }
+}
+
+pub(super) fn write(db: &Connection, settings: &Settings) -> Result<()> {
+    let payload = settings.encode()?;
+    db.execute(
+        "INSERT INTO settings(slot,payload) VALUES(1,?1)
+             ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload",
+        [payload],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
