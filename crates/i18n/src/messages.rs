@@ -211,6 +211,10 @@ labels! {
     log_loading: "Reading log…", "Читаем журнал…";
     log_invalid: "This part contains binary data, control codes or invalid UTF-8.", "В этой части есть двоичные данные, управляющие коды или ошибки UTF-8.";
     log_offset: "Bytes", "Байты";
+    log_find: "Find", "Поиск";
+    log_end: "No further matches. Enter starts over.", "Больше совпадений нет. Enter начнёт поиск сначала.";
+    log_split: "The match starts in the previous block.", "Совпадение начинается в предыдущем блоке.";
+    log_more: "Scanned 64 blocks. Press Enter to continue.", "Проверено 64 блока. Enter продолжит поиск.";
     log_empty: "The file is empty.", "Файл пуст.";
     text_file_only: "Open a regular UTF-8 text file up to 256 KiB without control codes.", "Нужен обычный текстовый файл UTF-8 до 256 КиБ без управляющих кодов.";
     text_newlines: "This file mixes line endings. Editing could change untouched lines.", "В файле разные окончания строк. При сохранении могут измениться нетронутые строки.";

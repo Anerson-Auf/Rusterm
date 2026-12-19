@@ -77,6 +77,22 @@ fn read_bounded_pages_over_ssh_and_keep_the_last_valid_block(cx: &mut TestAppCon
         assert!(w.find(("log-row", b.lines.len() - 1)).visible());
         assert!(w.try_find(("log-row", 0usize)).is_none());
         assert!(disk.0.lock().unwrap().read_bytes <= 65540);
+        w.press("ctrl-f", cx);
+        w.render_frame(cx);
+        w.input("END", cx);
+        w.press("enter", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    cx.update_window(handle, |_, w, cx| {
+        let p = view.read(cx).log_viewer.as_ref().unwrap();
+        assert_eq!(
+            p.search.as_ref().unwrap().line,
+            Some(p.block.as_ref().unwrap().lines.len() - 1)
+        );
+        w.render_frame(cx);
+        w.press("escape", cx);
+        assert!(view.read(cx).log_viewer.as_ref().unwrap().find.is_none());
         w.press("home", cx);
     })
     .unwrap();

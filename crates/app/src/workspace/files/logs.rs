@@ -2,6 +2,7 @@ use super::*;
 use rusterm_session::SessionId;
 use rusterm_sftp_engine::editor::log::{Page, Position};
 
+mod search;
 #[cfg(test)]
 mod tests;
 
@@ -39,6 +40,8 @@ pub(in crate::workspace) struct Viewer {
     loading: Option<Task<()>>,
     follow: Option<Task<()>>,
     rotated: bool,
+    find: Option<Entity<InputState>>,
+    search: Option<search::Search>,
     error: Option<String>,
 }
 
@@ -71,6 +74,8 @@ impl Workspace {
             loading: None,
             follow: None,
             rotated: false,
+            find: None,
+            search: None,
             error: None,
         });
         self.focus.focus(w, cx);
@@ -90,6 +95,8 @@ impl Workspace {
             return;
         }
         panel.rotated = false;
+        panel.search = None;
+        panel.find = None;
         panel.follow = Some(cx.spawn(async move |view, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
@@ -122,6 +129,7 @@ impl Workspace {
                 panel.loading = None;
             }
             panel.rotated = false;
+            panel.search = None;
         }
         self.read_log(position, cx);
     }
@@ -174,10 +182,22 @@ impl Workspace {
                 match result {
                     Ok(None) => {}
                     Ok(Some(page)) => {
+                        if let Some(search) = &mut panel.search {
+                            if let Some(next) = search.check(&page) {
+                                v.read_log(next, cx);
+                                return;
+                            }
+                            if search.line.is_none() {
+                                cx.notify();
+                                return;
+                            }
+                        }
                         panel.rotated |= page.rotated;
                         let block = Block::new(page);
                         panel.scroll = Default::default();
-                        if !matches!(position, Position::After(_))
+                        if let Some(line) = panel.search.as_ref().and_then(|s| s.line) {
+                            panel.scroll.scroll_to_item(line, ScrollStrategy::Nearest);
+                        } else if !matches!(position, Position::After(_))
                             && let Some(last) = block.lines.len().checked_sub(1)
                         {
                             panel.scroll.scroll_to_item(last, ScrollStrategy::Nearest);
@@ -186,6 +206,7 @@ impl Workspace {
                     }
                     Err(e) => {
                         panel.follow = None;
+                        panel.search = None;
                         panel.error = Some(e.to_string());
                     }
                 }
@@ -210,6 +231,26 @@ impl Workspace {
             return;
         };
         let position = match event.keystroke.key.as_str() {
+            "f" if event.keystroke.modifiers.control => {
+                self.log_find_bar(true, w, cx);
+                None
+            }
+            "escape" if panel.find.is_some() => {
+                self.log_find_bar(false, w, cx);
+                None
+            }
+            "enter" if panel.find.is_some() => {
+                self.next_log_match(cx);
+                None
+            }
+            "home" | "end"
+                if panel
+                    .find
+                    .as_ref()
+                    .is_some_and(|input| input.focus_handle(cx).is_focused(w)) =>
+            {
+                return;
+            }
             "escape" => {
                 self.close_log(w, cx);
                 None
@@ -291,6 +332,12 @@ impl Workspace {
                             .when(panel.follow.is_some(), |b| b.primary())
                             .on_click(cx.listener(|v, _, _, cx| v.toggle_log_follow(cx))),
                     )
+                    .child(
+                        Button::new("log-find")
+                            .small()
+                            .label(tr::log_find())
+                            .on_click(cx.listener(|v, _, w, cx| v.log_find_bar(true, w, cx))),
+                    )
                     .when_some(panel.block.as_ref(), |r, b| {
                         r.child(muted(cx).child(format!(
                             "{} [{}..{}) / {}",
@@ -300,6 +347,50 @@ impl Workspace {
                             b.page.size
                         )))
                     }),
+            )
+            .when_some(panel.find.as_ref(), |v, input| {
+                v.child(
+                    row()
+                        .gap_1()
+                        .flex_shrink_0()
+                        .child(
+                            div().min_w_0().flex_1().child(
+                                Input::new(input)
+                                    .id("log-query")
+                                    .aria_label(tr::find_hint()),
+                            ),
+                        )
+                        .child(
+                            Button::new("log-next-match")
+                                .small()
+                                .label(tr::find_next())
+                                .disabled(busy)
+                                .on_click(cx.listener(|v, _, _, cx| v.next_log_match(cx))),
+                        )
+                        .child(
+                            Button::new("log-cancel-search")
+                                .small()
+                                .label(tr::cancel())
+                                .on_click(cx.listener(|v, _, w, cx| v.log_find_bar(false, w, cx))),
+                        ),
+                )
+            })
+            .when_some(
+                panel
+                    .search
+                    .as_ref()
+                    .filter(|_| !busy && panel.error.is_none()),
+                |v, s| {
+                    if s.done {
+                        v.child(muted(cx).child(tr::log_end()))
+                    } else if s.split {
+                        v.child(muted(cx).child(tr::log_split()))
+                    } else if s.line.is_none() {
+                        v.child(muted(cx).child(tr::log_more()))
+                    } else {
+                        v
+                    }
+                },
             )
             .when(busy && panel.follow.is_none(), |v| {
                 v.child(muted(cx).child(tr::log_loading()))
@@ -314,6 +405,8 @@ impl Workspace {
             if block.lines.is_empty() {
                 return view.child(muted(cx).child(tr::log_empty()));
             }
+            let selected = panel.search.as_ref().and_then(|s| s.line);
+            let highlight = colors(cx).selection;
             view = view.child(
                 uniform_list("log-lines", block.lines.len(), move |range, _, _| {
                     range
@@ -321,6 +414,7 @@ impl Workspace {
                             let line = &block.page.text[block.lines[index].clone()];
                             div()
                                 .id(("log-row", index))
+                                .when(selected == Some(index), |d| d.bg(rgb(highlight)))
                                 .h(px(23.))
                                 .w_full()
                                 .overflow_x_scroll()
