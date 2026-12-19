@@ -37,7 +37,15 @@ impl Workspace {
         let brand = row()
             .px_2()
             .child(Icon::new(IconName::SquareTerminal).text_color(rgb(scheme.palette.accent)))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Rusterm"))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if self.windows.alone() {
+                        "Rusterm".to_string()
+                    } else {
+                        format!("Rusterm {}", self.windows.number)
+                    }),
+            )
             .when(width >= 1060., |r| {
                 r.child(muted(cx).ml_3().child(tr::infrastructure()))
             });

@@ -239,6 +239,14 @@ impl Workspace {
         for tab in &mut self.tabs {
             tab.screen.with(|screen| screen.set_colors(terminal(p)));
         }
+        for peer in self.windows.others() {
+            let _ = peer.view.update(cx, |other, cx| {
+                for tab in &mut other.tabs {
+                    tab.screen.with(|screen| screen.set_colors(terminal(p)));
+                }
+                cx.notify();
+            });
+        }
         self.close_colors(w, cx);
         cx.refresh_windows();
     }

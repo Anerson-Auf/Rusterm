@@ -156,7 +156,16 @@ impl Workspace {
         self.scan_agent(AgentProvider::OpenSsh, w, cx);
     }
 
-    fn scan_agent(&mut self, provider: AgentProvider, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn selected_agent(&self) -> Option<AgentProvider> {
+        self.form.agent.as_ref().map(|picker| picker.provider)
+    }
+
+    pub(in crate::workspace) fn scan_agent(
+        &mut self,
+        provider: AgentProvider,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         #[cfg(windows)]
         {
             self.form.remember = false;

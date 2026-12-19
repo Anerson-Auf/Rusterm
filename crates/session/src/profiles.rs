@@ -161,6 +161,20 @@ pub struct Profiles {
 }
 
 impl Profiles {
+    /// Share a committed snapshot without duplicating the writer or startup layout.
+    pub fn snapshot(&self) -> Self {
+        Self {
+            writer: None,
+            startup: None,
+            saved: self.saved.clone(),
+            vault: self.vault.clone(),
+            passwords: self.passwords.clone(),
+            recent: self.recent.clone(),
+            known: self.known.clone(),
+            accounts: self.accounts.clone(),
+        }
+    }
+
     pub fn load() -> Result<Self> {
         let root = dirs::config_local_dir()
             .context(tr::config_missing())?

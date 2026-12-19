@@ -13,6 +13,9 @@ enum Action {
     Shortcuts,
     SaveLayout,
     ClearLayout,
+    NewWindow,
+    Detach,
+    MoveWindow(usize),
     Language,
     Find,
     Pin,
@@ -25,6 +28,9 @@ enum Action {
 impl Action {
     fn label(self) -> &'static str {
         match self {
+            Self::NewWindow => tr::new_window(),
+            Self::Detach => tr::detach_window(),
+            Self::MoveWindow(_) => tr::move_window(),
             Self::Ssh => tr::new_server(),
             Self::Library => tr::servers(),
             Self::Recent(_) => tr::recent(),
@@ -49,6 +55,9 @@ impl Action {
     fn detail(self) -> (&'static str, IconName, Option<Binding>) {
         use IconName::*;
         match self {
+            Self::NewWindow => ("new window новое окно", Plus, None),
+            Self::Detach => ("detach отделить", PanelRight, None),
+            Self::MoveWindow(_) => ("move перенос", PanelRight, None),
             Self::Ssh => ("SSH", Plus, Some(Binding::New)),
             Self::SaveLayout => ("startup save layout сохранить раскладку", PanelRight, None),
             Self::ClearLayout => ("startup forget layout забыть раскладку", PanelRight, None),
@@ -174,6 +183,12 @@ impl Workspace {
             ] {
                 add(action);
             }
+            if !self.windows.opening() {
+                add(Action::NewWindow);
+                if self.movable() {
+                    add(Action::Detach);
+                }
+            }
             if !self.startup.busy() && self.storage_error.is_none() {
                 if !self.tabs.is_empty() {
                     add(Action::SaveLayout);
@@ -201,6 +216,19 @@ impl Workspace {
                         if layout != tab.files.layout {
                             add(Action::Layout(layout));
                         }
+                    }
+                }
+            }
+            if self.movable() {
+                for peer in self.windows.others() {
+                    if matches(&format!(
+                        "{} {} window {} окно {}",
+                        tr::move_window(),
+                        peer.number,
+                        peer.number,
+                        peer.number
+                    )) {
+                        rows.push(Action::MoveWindow(peer.number));
                     }
                 }
             }
@@ -254,6 +282,13 @@ impl Workspace {
             return;
         };
         match choice {
+            Action::NewWindow => self.new_window(false, w, cx),
+            Action::Detach => self.new_window(true, w, cx),
+            Action::MoveWindow(number) => {
+                if let Some(tab) = self.current() {
+                    self.move_session(tab.session.id, number, w, cx);
+                }
+            }
             Action::Ssh => self.switch(None, w, cx),
             Action::Local => self.start(Target::Local, w, cx),
             Action::Appearance => self.open_colors(w, cx),
@@ -337,6 +372,12 @@ impl Workspace {
         let theme = colors(cx);
         let selected = self.commands.as_ref().is_some_and(|p| p.cursor == index);
         let (key, label, detail, glyph): (ElementId, _, _, _) = match action {
+            Action::MoveWindow(number) => (
+                ("command-window", number).into(),
+                format!("{} {number}", tr::move_window()),
+                String::new(),
+                IconName::PanelRight,
+            ),
             Action::Tab(id) => {
                 let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
                     return div().h(px(42.)).into_any_element();

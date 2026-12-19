@@ -46,6 +46,14 @@ The button on a pane heading removes it from the group and keeps its tab open. C
 
 Reordering leaves the session, terminal history and SFTP queue attached to each tab.
 
+## Work in several windows
+
+Choose New window from the command palette to open another connection form. Windows share the SFTP divider and the collapsed state of the transfer panel. A new window queries the selected agent again without copying the current login. Move tab to new window detaches the active tab. To move it to an existing window, search for the number beside Rusterm in the destination title bar, for example `window 2`.
+
+A moved tab keeps its shell, output, pin and SFTP history. It leaves its split group. Wait for login, file operations and profile writes to finish and close open editors before moving a tab. If the destination is busy, the tab stays in its original window.
+
+Windows share saved servers, trusted hosts and appearance settings. Closing one window stops only the sessions it still contains. Close other windows before installing an update. The startup layout belongs to whichever window last saved it.
+
 ## Save a startup layout
 
 Open the command palette and choose Save current layout for startup. Confirm to replace the saved layout. Rusterm remembers up to 100 tabs, the active tab, pins, 16 levels of splits, divider positions and the terminal or file view. Changes made later stay in this window until you save again. Each restored SSH tab uses its saved SFTP width until you drag the divider. New tabs use the last width you set.

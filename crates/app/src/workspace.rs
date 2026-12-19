@@ -20,6 +20,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 mod updater;
+mod windows;
 use crate::updates;
 use gpui_kit::{
     component::{
@@ -70,6 +71,7 @@ struct Tab {
     options: rusterm_session::ServerOptions,
     save_password: Option<rusterm_session::PasswordSave>,
     session: Session,
+    route: windows::Route,
     screen: terminal::Worker,
     terminal: terminal::FrameCache,
     state: SessionState,
@@ -96,6 +98,7 @@ impl Tab {
             id,
             profile,
             session,
+            route: windows::Route::new(cx, id),
             state,
             origin: point(px(0.), px(0.)),
             server_id: None,
@@ -134,7 +137,9 @@ impl Tab {
 pub struct Workspace {
     pub(crate) file_layout: FileLayout,
     runtime: Handle,
-    manager: SessionManager,
+    manager: std::rc::Rc<SessionManager>,
+    windows: windows::Windows,
+    window_notice: Option<&'static str>,
     retry: Option<usize>,
     paste: Option<paste::Preview>,
     find: Option<terminal::find::Bar>,
@@ -173,10 +178,38 @@ impl Workspace {
             Ok(p) => (p, None),
             Err(error) => (Profiles::default(), Some(error.to_string())),
         };
+        let windows = windows::Windows::first();
+        let seed = windows::Seed {
+            manager: std::rc::Rc::new(SessionManager::new(runtime.clone())),
+            store: store::Store::new(profiles.writer.take(), windows.clone(), cx),
+            windows,
+            runtime,
+            profiles,
+            language,
+            storage_error,
+            startup_present: false,
+        };
+        Self::build(seed, window, cx)
+    }
+
+    fn build(seed: windows::Seed, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let windows::Seed {
+            windows,
+            runtime,
+            manager,
+            store,
+            profiles,
+            language,
+            storage_error,
+            startup_present,
+        } = seed;
+        windows.register(window, cx);
         let mut this = Self {
+            manager,
+            store,
+            windows,
+            window_notice: None,
             file_layout: FileLayout::default(),
-            manager: SessionManager::new(runtime.clone()),
-            store: store::Store::new(profiles.writer.take(), window, cx),
             retry: None,
             paste: None,
             find: None,
@@ -205,34 +238,35 @@ impl Workspace {
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             view.update(cx, |this, cx| {
-                if this.shutting_down {
+                if this.shutting_down || this.windows.opening() {
                     return false;
                 }
                 if !this.has_sessions() {
+                    this.windows.retire(cx);
                     return true;
                 }
                 let answer = window.prompt(
                     PromptLevel::Warning,
-                    tr::close_app(),
-                    Some(tr::close_app_detail()),
+                    if this.windows.alone() {
+                        tr::close_app()
+                    } else {
+                        tr::close_window()
+                    },
+                    Some(if this.windows.alone() {
+                        tr::close_app_detail()
+                    } else {
+                        tr::close_window_detail()
+                    }),
                     &[tr::cancel(), tr::close()],
                     cx,
                 );
-                cx.spawn(async move |view, cx| {
+                cx.spawn_in(window, async move |view, cx| {
                     if matches!(answer.await, Ok(1)) {
-                        if let Ok(task) = view.update(cx, |this, cx| {
-                            this.shutting_down = true;
-                            this.equipment.stop();
-                            let shutdown = this.manager.shutdown();
-                            cx.notify();
-                            this.runtime.spawn(async move {
-                                let _ =
-                                    tokio::time::timeout(Duration::from_secs(8), shutdown).await;
-                            })
-                        }) {
-                            let _ = task.await;
-                            cx.update(|cx| cx.quit());
-                        }
+                        let _ = view.update_in(cx, |this, w, cx| {
+                            if !this.shutting_down && !this.windows.opening() {
+                                this.close_window(w, cx);
+                            }
+                        });
                     }
                 })
                 .detach();
@@ -243,13 +277,16 @@ impl Workspace {
         this.form
             .host
             .update(cx, |input, cx| input.focus(window, cx));
-        this.restore_startup(window, cx);
-        cx.on_next_frame(window, Self::start_updates);
+        this.startup.present = startup_present;
+        if this.windows.number == 1 {
+            this.restore_startup(window, cx);
+            cx.on_next_frame(window, Self::start_updates);
+        }
         this
     }
 
     fn has_sessions(&self) -> bool {
-        self.manager.active() > 0
+        (self.windows.alone() && self.manager.active() > 0)
             || self.equipment.running()
             || self.tabs.iter().any(|t| !t.state.closed())
     }
@@ -342,7 +379,8 @@ impl Workspace {
             self.tabs.push(tab);
         }
         self.switch(Some(id), window, cx);
-        cx.spawn(async move |view, cx| {
+        let route = self.current().unwrap().route.clone();
+        cx.spawn(async move |_, cx| {
             let mut pending = None;
             loop {
                 let event = match pending.take() {
@@ -353,6 +391,7 @@ impl Workspace {
                     },
                 };
                 let mut parse = None;
+                let (view, id) = route.owner();
                 let exists = view.update(cx, |this, cx| {
                     let visible = this.pane_visible(id);
                     let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == attempt) else {
@@ -442,6 +481,7 @@ impl Workspace {
                 }
                 if let Some(task) = parse {
                     let reply = task.await;
+                    let (view, id) = route.owner();
                     let exists = view.update(cx, |this, cx| {
                         let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == attempt)
                         else {
@@ -463,6 +503,7 @@ impl Workspace {
                     }
                 }
             }
+            let (view, _) = route.owner();
             let _ = view.update(cx, |this, cx| {
                 if let Some(tab) = this
                     .tabs
@@ -524,6 +565,11 @@ impl Workspace {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
+        self.tabs.remove(i);
+        self.after_remove(i, id, w, cx);
+    }
+
+    fn after_remove(&mut self, i: usize, id: usize, w: &mut Window, cx: &mut Context<Self>) {
         let partner = self
             .pair
             .filter(|p| p.contains(&id))
@@ -533,7 +579,6 @@ impl Workspace {
         }
         self.strip.remove(i);
         let sibling = self.panes.detach(id);
-        self.tabs.remove(i);
         if self.active == Some(id) {
             let next = partner
                 .or(sibling)
@@ -749,6 +794,21 @@ impl Render for Workspace {
                             .child(content),
                     ),
             )
+            .when_some(self.window_notice, |root, notice| {
+                root.child(
+                    row()
+                        .px_3()
+                        .child(muted(cx).min_w_0().flex_1().child(notice))
+                        .child(
+                            icon("dismiss-window", IconName::Close, tr::close()).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.window_notice = None;
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                )
+            })
             .when(self.editor.is_none(), |d| d.child(self.footer(cx)))
             .when_some(self.commands.as_ref(), |d, menu| {
                 d.child(self.command_overlay(menu, cx))
