@@ -12,6 +12,44 @@ fn run(mut command: Command) -> io::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "uses a windowless PowerShell 7 process as the updater"]
+async fn profile_upgrade_waits_for_helper_exit_after_window_ready() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let id = Uuid::new_v4();
+    let dir = staging_dir(temp.path(), id);
+    fs::create_dir(&dir)?;
+    let ready = ready_event(id)?;
+    let (permit, mut received) = tokio::sync::oneshot::channel();
+    let mut helper = Command::new("pwsh")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[void][Console]::In.ReadLine()",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(process::Stdio::piped())
+        .spawn()?;
+    report_launch(id, helper.id(), dir, false, Some(permit))?;
+    assert_eq!(
+        unsafe { WaitForSingleObject(ready.as_raw_handle(), 0) },
+        WAIT_OBJECT_0
+    );
+    assert!(matches!(
+        received.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+    assert!(helper.try_wait()?.is_none());
+    drop(helper.stdin.take());
+    assert!(helper.wait()?.success());
+    tokio::time::timeout(Duration::from_secs(5), received)
+        .await
+        .expect("helper exit timeout")
+        .expect("migration cancelled");
+    Ok(())
+}
+
 #[test]
 #[ignore = "compiles a windowless fixture and signs it with a disposable key in PowerShell 7"]
 fn corrupt_updates_never_start_and_early_exit_restores_the_original() -> io::Result<()> {

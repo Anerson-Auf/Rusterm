@@ -21,11 +21,13 @@ enum Request {
 
 pub(super) struct Store {
     jobs: tokio::sync::mpsc::Sender<(usize, Request)>,
+    pub(super) confirm_upgrade: Option<tokio::sync::oneshot::Sender<()>>,
     window: usize,
     replacing: std::rc::Rc<std::cell::RefCell<Option<String>>>,
 }
 
 enum Update {
+    UpgradeFailed(String),
     Session(SessionId, bool, anyhow::Result<Profiles>),
     ReplaceHost(anyhow::Result<Profiles>),
     Library(anyhow::Result<(Profiles, Option<i64>)>),
@@ -36,6 +38,12 @@ enum Update {
 impl Update {
     fn apply(self, this: &mut Workspace, w: &mut Window, cx: &mut Context<Workspace>) {
         let (id, trust, result) = match self {
+            Update::UpgradeFailed(message) => {
+                this.storage_error = Some(message.clone());
+                this.update = updater::Update::Message(tr::read_profiles(message));
+                cx.notify();
+                return;
+            }
             Update::Session(id, trust, result) => (id, trust, result),
             Update::ReplaceHost(result) => {
                 this.finish_host_change(result, w, cx);
@@ -81,9 +89,28 @@ impl Store {
     ) -> (Self, tokio::sync::mpsc::Receiver<(usize, Update)>) {
         let (send, mut jobs) = tokio::sync::mpsc::channel::<(usize, Request)>(64);
         let (updates, recv) = tokio::sync::mpsc::channel(64);
+        let mut confirm_upgrade = None;
         if let Some(mut writer) = writer {
+            let confirmation = writer.upgrade_pending().then(|| {
+                let (send, receive) = tokio::sync::oneshot::channel();
+                confirm_upgrade = Some(send);
+                receive
+            });
             executor
                 .spawn(async move {
+                    if let Some(confirmation) = confirmation {
+                        let result = match confirmation.await {
+                            Ok(()) => writer.confirm_upgrade(),
+                            Err(_) => Err(anyhow::anyhow!(tr::start_failed())),
+                        };
+                        if let Err(error) = result {
+                            drop(writer);
+                            let _ = updates
+                                .send((1, Update::UpgradeFailed(error.to_string())))
+                                .await;
+                            return;
+                        }
+                    }
                     while let Some((origin, request)) = jobs.recv().await {
                         let update = match request {
                             Request::Session {
@@ -130,6 +157,7 @@ impl Store {
         (
             Self {
                 jobs: send,
+                confirm_upgrade,
                 window: 1,
                 replacing: Default::default(),
             },
@@ -140,6 +168,7 @@ impl Store {
     pub fn for_window(&self, number: usize) -> Self {
         Self {
             jobs: self.jobs.clone(),
+            confirm_upgrade: None,
             window: number,
             replacing: self.replacing.clone(),
         }
@@ -161,6 +190,9 @@ impl Store {
                 for peer in peers.iter().filter(|p| p.number != origin) {
                     let _ = peer.view.update(cx, |other, cx| {
                         match &update {
+                            Update::UpgradeFailed(message) => {
+                                other.storage_error = Some(message.clone());
+                            }
                             Update::Session(_, _, Ok(profiles))
                             | Update::ReplaceHost(Ok(profiles))
                             | Update::Library(Ok((profiles, _))) => {
@@ -269,6 +301,59 @@ impl Store {
 mod tests {
     use super::{Profile, Profiles, Request, SessionId, Store, Update};
     use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    async fn only_the_first_window_can_release_queued_writes_after_an_update(
+        cx: &mut TestAppContext,
+    ) {
+        for accepted in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let candidate = Profiles::open_for_update(dir.path()).unwrap();
+            let (mut store, mut updates) =
+                cx.update(|cx| Store::start(cx.background_executor(), candidate.writer));
+            assert!(store.for_window(2).confirm_upgrade.is_none());
+            let confirm = store.confirm_upgrade.take().unwrap();
+            let profile = Profile {
+                host: "db.example".into(),
+                user: "ops".into(),
+                port: 22,
+                key: None,
+            };
+            assert!(store.enqueue(Request::Session {
+                id: SessionId(1),
+                profile: profile.clone(),
+                fingerprint: Some("pin".into()),
+                verified: None,
+                password: None,
+            }));
+            cx.run_until_parked();
+            assert!(matches!(
+                updates.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+            ));
+            if accepted {
+                confirm.send(()).unwrap();
+                assert!(matches!(
+                    updates.recv().await.unwrap().1,
+                    Update::Session(_, true, Ok(_))
+                ));
+            } else {
+                drop(confirm);
+                assert!(matches!(
+                    updates.recv().await.unwrap().1,
+                    Update::UpgradeFailed(_)
+                ));
+            }
+            drop(store);
+            assert!(updates.recv().await.is_none());
+            let reopened = Profiles::open_for_update(dir.path()).unwrap();
+            assert_eq!(
+                reopened.fingerprint(&profile).as_deref(),
+                accepted.then_some("pin")
+            );
+            assert_eq!(reopened.writer.unwrap().upgrade_pending(), !accepted);
+        }
+    }
 
     #[gpui_kit::test]
     async fn queue_publishes_only_committed_snapshots_in_request_order(cx: &mut TestAppContext) {

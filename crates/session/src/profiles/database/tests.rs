@@ -60,6 +60,71 @@ fn json_is_imported_once_with_exact_backup_and_separate_trust() -> Result<()> {
     Ok(())
 }
 
+fn previous_database(root: &Path) -> Result<Connection> {
+    let db = Connection::open(root.join("profiles.sqlite3"))?;
+    db.execute_batch(include_str!("../schema.sql"))?;
+    db.pragma_update(None, "application_id", APPLICATION)?;
+    db.pragma_update(None, "user_version", 1)?;
+    db.execute("INSERT INTO known_hosts VALUES ('[db]:22', 'pin')", ())?;
+    Ok(db)
+}
+
+#[test]
+fn an_unconfirmed_update_leaves_the_previous_schema_and_pin_intact() -> Result<()> {
+    let dir = tempdir()?;
+    let reader = previous_database(dir.path())?;
+    let candidate = Profiles::open_for_update(dir.path())?;
+    assert!(candidate.writer.as_ref().unwrap().upgrade_pending());
+    assert_eq!(check_version(&reader)?, 1);
+    assert_eq!(candidate.fingerprint(&login("db")).as_deref(), Some("pin"));
+    drop(candidate);
+    assert_eq!(check_version(&reader)?, 1);
+    let new_table: bool = reader.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='saved_servers')",
+        [],
+        |row| row.get(0),
+    )?;
+    assert!(!new_table);
+    let pin: String =
+        reader.query_row("SELECT fingerprint FROM known_hosts", [], |row| row.get(0))?;
+    assert_eq!(pin, "pin");
+    Ok(())
+}
+
+#[test]
+fn confirmed_upgrade_publishes_all_tables_before_the_first_write() -> Result<()> {
+    let dir = tempdir()?;
+    let reader = previous_database(dir.path())?;
+    let mut writer = Profiles::open_for_update(dir.path())?.writer.unwrap();
+    assert_eq!(check_version(&reader)?, 1);
+    writer.confirm_upgrade()?;
+    assert!(!writer.upgrade_pending());
+    assert_eq!(check_version(&reader)?, VERSION);
+    let rows: i64 = reader.query_row("SELECT count(*) FROM saved_servers", [], |row| row.get(0))?;
+    assert_eq!(rows, 0);
+    writer.remember_login(&login("db"), "pin", None)?;
+    drop(writer);
+    let reopened = Profiles::open_for_update(dir.path())?;
+    assert!(!reopened.writer.unwrap().upgrade_pending());
+    assert_eq!(reopened.recent, [login("db")]);
+    Ok(())
+}
+
+#[test]
+fn unconfirmed_first_import_can_retry_from_the_same_json() -> Result<()> {
+    let dir = tempdir()?;
+    let json = br#"{"recent":[],"known":{"[db]:22":"pin"}}"#;
+    fs::write(dir.path().join("profiles.json"), json)?;
+    drop(Profiles::open_for_update(dir.path())?);
+    let reader = Connection::open(dir.path().join("profiles.sqlite3"))?;
+    assert_eq!(check_version(&reader)?, 0);
+    assert_eq!(fs::read(dir.path().join("profiles.json.bak"))?, json);
+    let profiles = Profiles::open_with_store(dir.path(), None)?;
+    assert_eq!(profiles.fingerprint(&login("db")).as_deref(), Some("pin"));
+    assert_eq!(check_version(&reader)?, VERSION);
+    Ok(())
+}
+
 #[test]
 fn server_settings_upgrade_preserves_existing_entries_and_validates_edits() -> Result<()> {
     let dir = tempdir()?;

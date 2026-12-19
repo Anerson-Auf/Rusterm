@@ -105,7 +105,11 @@ fn main() -> anyhow::Result<()> {
         .unwrap_or_default();
     let original = (layout.split(), layout.collapsed());
     let file_layout = layout.clone();
-    let profiles = rusterm_session::Profiles::load();
+    let profiles = if cfg!(windows) && arg.as_deref() == Some(std::ffi::OsStr::new("--updated")) {
+        Ok(rusterm_session::Profiles::load_for_update()?)
+    } else {
+        rusterm_session::Profiles::load()
+    };
     let settings = workspace::settings::load(&profiles);
     let language = workspace::language::Picker::new(settings.language);
     let runtime = tokio::runtime::Builder::new_multi_thread()

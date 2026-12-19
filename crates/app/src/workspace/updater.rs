@@ -15,10 +15,18 @@ pub(super) enum Update {
 impl Workspace {
     pub(super) fn start_updates(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         #[cfg(windows)]
-        if let Some((text, _)) = updates::windows::window_ready() {
-            self.update = Update::Message(text);
-            cx.notify();
-            return;
+        {
+            let confirm = self.store.confirm_upgrade.take();
+            let pending = confirm.is_some();
+            if let Some(text) = updates::windows::window_ready(confirm) {
+                self.update = Update::Message(text);
+                cx.notify();
+                return;
+            }
+            if pending {
+                cx.quit();
+                return;
+            }
         }
         if self.installed {
             self.check_update(false, cx);

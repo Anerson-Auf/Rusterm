@@ -38,6 +38,19 @@ impl Profiles {
     }
 
     pub fn open_with_store(root: &Path, vault: Option<Arc<dyn CredentialStore>>) -> Result<Self> {
+        Self::open_database(root, vault, false)
+    }
+
+    /// Keep a schema change private until the updater accepts this launch.
+    pub fn open_for_update(root: &Path) -> Result<Self> {
+        Self::open_database(root, crate::credentials::system(), true)
+    }
+
+    fn open_database(
+        root: &Path,
+        vault: Option<Arc<dyn CredentialStore>>,
+        updating: bool,
+    ) -> Result<Self> {
         fs::create_dir_all(root)?;
         let mut db = Connection::open(root.join("profiles.sqlite3"))?;
         db.busy_timeout(Duration::from_secs(2))?;
@@ -49,7 +62,7 @@ impl Profiles {
         ensure!(journal == "wal", tr::database_journal());
         db.pragma_update(None, "synchronous", "FULL")?;
 
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = check_version(&tx)?;
         if version == 0 {
             tx.execute_batch(include_str!("schema.sql"))?;
@@ -104,13 +117,32 @@ impl Profiles {
         profiles.saved = servers::read(&tx)?;
         profiles.startup = layout::read(&tx).transpose();
         profiles.settings = settings::read(&tx).transpose();
-        tx.commit()?;
+        if updating && version < VERSION {
+            // The writer owns this connection until confirmation. Closing it before
+            // COMMIT lets SQLite roll back both the schema and user_version.
+            tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
+            drop(tx);
+        } else {
+            tx.commit()?;
+        }
         profiles.writer = Some(ProfileWriter {
             db,
             vault,
             saved: profiles.saved.clone(),
         });
         Ok(profiles)
+    }
+}
+
+impl ProfileWriter {
+    pub fn upgrade_pending(&self) -> bool {
+        !self.db.is_autocommit()
+    }
+
+    /// Call once after the updater exits, before accepting any queued writes.
+    pub fn confirm_upgrade(&mut self) -> Result<()> {
+        self.db.execute_batch("COMMIT")?;
+        Ok(())
     }
 }
 
