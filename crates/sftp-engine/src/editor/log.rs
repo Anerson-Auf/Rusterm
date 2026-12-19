@@ -8,6 +8,13 @@ pub enum Position {
     Before(u64),
     After(u64),
     Tail,
+    Follow(Checkpoint),
+}
+
+#[derive(Clone, Copy)]
+pub struct Checkpoint {
+    size: u64,
+    suffix: [u8; 32],
 }
 
 impl Position {
@@ -15,7 +22,7 @@ impl Position {
         let (start, end) = match self {
             Self::Before(end) => (end.saturating_sub(BLOCK), end),
             Self::After(start) => (start, start.saturating_add(BLOCK).min(size)),
-            Self::Tail => (size.saturating_sub(BLOCK), size),
+            Self::Tail | Self::Follow(_) => (size.saturating_sub(BLOCK), size),
         };
         ensure!(start <= end && end <= size, tr::item_changed());
         Ok((start, end))
@@ -27,6 +34,16 @@ pub struct Page {
     pub end: u64,
     pub size: u64,
     pub text: String,
+    pub rotated: bool,
+    checkpoint: Option<Checkpoint>,
+}
+
+impl Page {
+    pub fn follow(&self) -> Position {
+        self.checkpoint
+            .map(Position::Follow)
+            .unwrap_or(Position::Tail)
+    }
 }
 
 fn boundary(data: &[u8], index: usize) -> Result<usize> {
@@ -56,7 +73,15 @@ fn decode(data: &[u8], base: u64, start: u64, end: u64, size: u64) -> Result<Pag
     }
     .replace("\r\n", "\n");
     ensure!(!text.chars().any(unsafe_control), tr::log_invalid());
+    let checkpoint = (base + right as u64 == size).then(|| {
+        let mut suffix = [0; 32];
+        let n = right.min(suffix.len());
+        suffix[..n].copy_from_slice(&data[right - n..right]);
+        Checkpoint { size, suffix }
+    });
     Ok(Page {
+        rotated: false,
+        checkpoint,
         start: base + left as u64,
         end: base + right as u64,
         size,
@@ -65,8 +90,13 @@ fn decode(data: &[u8], base: u64, start: u64, end: u64, size: u64) -> Result<Pag
 }
 
 impl Files {
-    /// Read a bounded part of a log. The file may grow while this request is in flight.
-    pub async fn log_page(&self, directory: &str, name: &str, position: Position) -> Result<Page> {
+    /// Read one block, or return None for an unchanged follow checkpoint.
+    pub async fn log_page(
+        &self,
+        directory: &str,
+        name: &str,
+        position: Position,
+    ) -> Result<Option<Page>> {
         self.checked_folder(directory).await?;
         let path = join(directory, name)?;
         ensure!(!path.chars().any(unsafe_control), tr::invalid_remote_path());
@@ -78,6 +108,25 @@ impl Files {
         let mut file = self.0.open(path.as_str()).await?;
         let size = regular(file.metadata().await?)?;
         ensure!(size >= named, tr::item_changed());
+        let mut rotated = false;
+        if let Position::Follow(previous) = position {
+            if size < previous.size {
+                rotated = true;
+            } else {
+                let mut suffix = [0; 32];
+                let n = previous.size.min(32) as usize;
+                if n != 0 {
+                    file.seek(std::io::SeekFrom::Start(previous.size - n as u64))
+                        .await?;
+                    file.read_exact(&mut suffix[..n]).await?;
+                }
+                rotated = suffix != previous.suffix;
+                if !rotated && size == previous.size {
+                    file.close().await?;
+                    return Ok(None);
+                }
+            }
+        }
         let (start, end) = position.range(size)?;
         // One preceding byte for CRLF and up to three continuation bytes for a UTF-8 scalar.
         let base = start.saturating_sub(1);
@@ -91,7 +140,9 @@ impl Files {
             regular(self.0.symlink_metadata(path.as_str()).await?)? >= size,
             tr::item_changed()
         );
-        decode(&data, base, start, end, size)
+        let mut page = decode(&data, base, start, end, size)?;
+        page.rotated = rotated;
+        Ok(Some(page))
     }
 }
 

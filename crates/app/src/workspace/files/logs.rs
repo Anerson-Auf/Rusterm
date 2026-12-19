@@ -37,6 +37,8 @@ pub(in crate::workspace) struct Viewer {
     block: Option<Arc<Block>>,
     scroll: UniformListScrollHandle,
     loading: Option<Task<()>>,
+    follow: Option<Task<()>>,
+    rotated: bool,
     error: Option<String>,
 }
 
@@ -67,10 +69,61 @@ impl Workspace {
             block: None,
             scroll: Default::default(),
             loading: None,
+            follow: None,
+            rotated: false,
             error: None,
         });
         self.focus.focus(w, cx);
         self.read_log(Position::Tail, cx);
+    }
+
+    fn toggle_log_follow(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = &mut self.log_viewer else {
+            return;
+        };
+        cx.notify();
+        if panel.follow.take().is_some() {
+            panel.loading = None;
+            return;
+        }
+        if panel.loading.is_some() {
+            return;
+        }
+        panel.rotated = false;
+        panel.follow = Some(cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                if view.update(cx, |this, cx| this.poll_log(cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+        self.poll_log(cx);
+    }
+
+    fn poll_log(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self
+            .log_viewer
+            .as_ref()
+            .filter(|p| p.follow.is_some() && p.loading.is_none())
+        else {
+            return;
+        };
+        let position = panel
+            .block
+            .as_ref()
+            .map_or(Position::Tail, |b| b.page.follow());
+        self.read_log(position, cx);
+    }
+
+    fn log_page_once(&mut self, position: Position, cx: &mut Context<Self>) {
+        if let Some(panel) = &mut self.log_viewer {
+            if panel.follow.take().is_some() {
+                panel.loading = None;
+            }
+            panel.rotated = false;
+        }
+        self.read_log(position, cx);
     }
 
     fn read_log(&mut self, position: Position, cx: &mut Context<Self>) {
@@ -86,6 +139,7 @@ impl Workspace {
         };
         cx.notify();
         let Some(channel) = channel else {
+            panel.follow = None;
             panel.error = Some(tr::session_closed().into());
             return;
         };
@@ -102,6 +156,7 @@ impl Workspace {
             cancel: CancellationToken::new(),
         };
         if channel.try_send(job).is_err() {
+            panel.follow = None;
             panel.error = Some(tr::sftp_unavailable().into());
             return;
         }
@@ -116,7 +171,9 @@ impl Workspace {
                 };
                 panel.loading = None;
                 match result {
-                    Ok(page) => {
+                    Ok(None) => {}
+                    Ok(Some(page)) => {
+                        panel.rotated |= page.rotated;
                         let block = Block::new(page);
                         panel.scroll = Default::default();
                         if !matches!(position, Position::After(_))
@@ -126,7 +183,10 @@ impl Workspace {
                         }
                         panel.block = Some(Arc::new(block));
                     }
-                    Err(e) => panel.error = Some(e.to_string()),
+                    Err(e) => {
+                        panel.follow = None;
+                        panel.error = Some(e.to_string());
+                    }
                 }
                 cx.notify();
             });
@@ -160,7 +220,7 @@ impl Workspace {
             _ => return,
         };
         if let Some(position) = position {
-            self.read_log(position, cx)
+            self.log_page_once(position, cx)
         }
         cx.stop_propagation();
         w.prevent_default();
@@ -176,7 +236,7 @@ impl Workspace {
                 .disabled(busy || position.is_none())
                 .on_click(cx.listener(move |v, _, _, cx| {
                     if let Some(pos) = position {
-                        v.read_log(pos, cx)
+                        v.log_page_once(pos, cx)
                     }
                 }))
         };
@@ -218,6 +278,18 @@ impl Workspace {
                     .child(action("log-before", tr::log_before(), panel.before()))
                     .child(action("log-after", tr::log_after(), panel.after()))
                     .child(action("log-tail", tr::log_tail(), Some(Position::Tail)))
+                    .child(
+                        Button::new("log-follow")
+                            .small()
+                            .label(if panel.follow.is_some() {
+                                tr::log_pause()
+                            } else {
+                                tr::log_follow()
+                            })
+                            .disabled(busy && panel.follow.is_none())
+                            .when(panel.follow.is_some(), |b| b.primary())
+                            .on_click(cx.listener(|v, _, _, cx| v.toggle_log_follow(cx))),
+                    )
                     .when_some(panel.block.as_ref(), |r, b| {
                         r.child(muted(cx).child(format!(
                             "{} [{}..{}) / {}",
@@ -228,7 +300,12 @@ impl Workspace {
                         )))
                     }),
             )
-            .when(busy, |v| v.child(muted(cx).child(tr::log_loading())))
+            .when(busy && panel.follow.is_none(), |v| {
+                v.child(muted(cx).child(tr::log_loading()))
+            })
+            .when(panel.rotated, |v| {
+                v.child(muted(cx).child(tr::log_rotated()))
+            })
             .when_some(panel.error.as_ref(), |v, e| {
                 v.child(div().text_color(rgb(colors(cx).error)).child(e.clone()))
             });
