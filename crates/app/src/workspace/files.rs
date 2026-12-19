@@ -70,6 +70,7 @@ pub(super) struct Browser {
 enum Notice {
     Complete,
     FolderCopied(String, usize, usize),
+    Batch(usize, usize, usize, usize),
     CopyCounts(usize, usize),
     SavedAs(String),
     Stopped,
@@ -85,6 +86,9 @@ impl Notice {
             Self::Complete => tr::transfer_done().into(),
             Self::FolderCopied(name, files, omitted) => {
                 tr::copied_folder(name, *files, *omitted).into()
+            }
+            Self::Batch(folders, files, skipped, renamed) => {
+                tr::dropped_batch(*folders, *files, *skipped, *renamed).into()
             }
             Self::CopyCounts(skipped, renamed) => tr::copy_conflicts(*skipped, *renamed).into(),
             Self::SavedAs(name) => tr::saved_copy(name).into(),

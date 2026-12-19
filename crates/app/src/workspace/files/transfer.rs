@@ -52,6 +52,10 @@ pub(super) struct Queue {
     renamed: usize,
     last_copy: Option<String>,
     folder_result: Option<Notice>,
+    completed: usize,
+    folders: usize,
+    nested_files: usize,
+    omitted: usize,
 }
 
 impl Queue {
@@ -92,6 +96,15 @@ impl Browser {
                 omitted,
             } => {
                 self.activity.saved_as(&name);
+                self.queue.folders += 1;
+                self.queue.nested_files += files;
+                self.queue.omitted += omitted;
+                self.queue.renamed += usize::from(
+                    self.queue
+                        .current
+                        .as_ref()
+                        .is_some_and(|planned| planned != &name),
+                );
                 self.queue.folder_result = Some(Notice::FolderCopied(name, files, omitted));
             }
             CopyOutcome::Skipped => {
@@ -235,9 +248,23 @@ impl Tab {
         } else {
             files.loaded(listing);
         }
+        if !stopped && files.transfer && files.queue.current.is_some() {
+            files.queue.completed += 1;
+        }
         if stopped || files.queue.items.is_empty() {
             if stopped && files.transfer {
                 files.status = Some(Notice::Stopped);
+            } else if files.queue.folders > 0 && files.queue.completed > 1 {
+                let queue = &files.queue;
+                let regular = queue
+                    .completed
+                    .saturating_sub(queue.folders + queue.skipped);
+                files.status = Some(Notice::Batch(
+                    queue.folders,
+                    regular + queue.nested_files,
+                    queue.skipped + queue.omitted,
+                    queue.renamed,
+                ));
             } else if let Some(result) = files.queue.folder_result.take() {
                 files.status = Some(result);
             } else if files.queue.renamed == 1 && files.queue.skipped == 0 {

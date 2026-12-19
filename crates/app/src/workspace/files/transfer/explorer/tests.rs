@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 #[test]
-fn rejects_duplicate_names_and_non_files_as_a_batch() -> anyhow::Result<()> {
+fn rejects_duplicate_names_and_missing_paths_as_a_batch() -> anyhow::Result<()> {
     let a = tempfile::tempdir()?;
     let b = tempfile::tempdir()?;
     let left = a.path().join("test");
@@ -17,12 +17,29 @@ fn rejects_duplicate_names_and_non_files_as_a_batch() -> anyhow::Result<()> {
     std::fs::write(&left, b"first")?;
     std::fs::write(&right, b"second")?;
     assert!(inspect([left.clone(), right]).is_err());
-    assert!(inspect([left, b.path().into()]).is_err());
+    assert!(inspect([left.clone(), b.path().join("missing")]).is_err());
+    let directory = a.path().join("sub");
+    std::fs::create_dir(&directory)?;
+    let names = inspect([left, directory])?;
+    assert_eq!(names[1].0, "sub");
+    assert!(matches!(names[1].1, super::Dropped::Folder(_)));
+    std::fs::write(a.path().join("other"), "test")?;
+    std::fs::create_dir(b.path().join("other"))?;
+    assert!(inspect([a.path().join("other"), b.path().join("other")]).is_err());
     Ok(())
 }
 
 #[gpui_kit::test]
 fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAppContext) {
+    drop_and_upload(cx, false);
+}
+
+#[gpui_kit::test]
+fn mixed_drop_preserves_the_folder_source_and_destination(cx: &mut TestAppContext) {
+    drop_and_upload(cx, true);
+}
+
+fn drop_and_upload(cx: &mut TestAppContext, mixed: bool) {
     init(cx);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -46,6 +63,8 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let paths = [a.path().join("файл.txt"), b.path().join("other.bin")];
+    let folder = a.path().join("bundle");
+    std::fs::create_dir_all(folder.join("empty")).unwrap();
     let removed = b.path().join("skip.txt");
     std::fs::write(&removed, b"skip").unwrap();
     for path in &paths {
@@ -91,12 +110,14 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
                     .center()
             })
             .unwrap();
+        let mut batch = vec![paths[0].clone(), removed.clone(), paths[1].clone()];
+        if mixed {
+            batch.push(folder.clone());
+        }
         for event in [
             FileDropEvent::Entered {
                 position,
-                paths: ExternalPaths(
-                    vec![paths[0].clone(), removed.clone(), paths[1].clone()].into(),
-                ),
+                paths: ExternalPaths(batch.into()),
             },
             FileDropEvent::Pending { position },
             FileDropEvent::Submit { position },
@@ -123,7 +144,10 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
             }
             w.click("upload-drop", cx);
             w.render_frame(cx);
-            assert_eq!(view.read(cx).current().unwrap().files.remaining(), 2);
+            assert_eq!(
+                view.read(cx).current().unwrap().files.remaining(),
+                2 + usize::from(mixed)
+            );
             w.click(
                 SharedString::from(format!("remove-queued-{id}-skip.txt")),
                 cx,
@@ -138,7 +162,7 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
                 assert_eq!(source.path(), path);
                 view.update(cx, |this, cx| {
                     let tab = this.current_mut().unwrap();
-                    assert_eq!(tab.files.remaining(), 1 - index);
+                    assert_eq!(tab.files.remaining(), 1 + usize::from(mixed) - index);
                     tab.files
                         .record_outcome(rusterm_sftp_engine::CopyOutcome::Renamed(format!(
                             "copy-{index}"
@@ -149,13 +173,43 @@ fn platform_drop_waits_for_review_and_keeps_each_original_source(cx: &mut TestAp
                         skipped: 0,
                     });
                     assert_eq!(tab.files.path(), "/var");
-                    if index == 1 {
+                    if index == 1 && !mixed {
                         assert_eq!(
                             tab.files.status.as_ref().unwrap().text().as_ref(),
                             rusterm_i18n::copy_conflicts(0, 2)
                         );
                     }
                     cx.notify();
+                });
+            }
+            if mixed {
+                let job = jobs.try_recv().unwrap();
+                assert_eq!(job.directory, "/var/log");
+                assert_eq!(job.conflict, rusterm_sftp_engine::Conflict::KeepBoth);
+                let FileAction::CopyFolder(copy) = job.action else {
+                    panic!("expected a folder")
+                };
+                assert_eq!(copy.direction, rusterm_sftp_engine::Direction::Upload);
+                assert_eq!(copy.local.join(&copy.item.name), folder);
+                assert!(copy.item.stamp.is_some() && copy.item.directory);
+                view.update(cx, |v, _| {
+                    let tab = v.current_mut().unwrap();
+                    tab.files
+                        .record_outcome(rusterm_sftp_engine::CopyOutcome::Folder {
+                            name: "bundle".into(),
+                            files: 3,
+                            omitted: 1,
+                        });
+                    tab.finish_file(Listing {
+                        path: "/var/log".into(),
+                        entries: vec![],
+                        skipped: 0,
+                    });
+                    assert_eq!(tab.files.path(), "/var");
+                    assert_eq!(
+                        tab.files.status.as_ref().unwrap().text().as_ref(),
+                        rusterm_i18n::dropped_batch(1, 5, 1, 2)
+                    );
                 });
             }
             assert!(jobs.is_empty());

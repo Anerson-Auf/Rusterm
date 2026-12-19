@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::{Result, ensure};
+use rusterm_sftp_engine::local::Dropped;
 use std::path::PathBuf;
 
 #[cfg(test)]
@@ -10,17 +11,16 @@ const LIMIT: usize = 1_000;
 pub(in crate::workspace::files) struct DropReview {
     folder: Option<String>,
     directory: String,
-    items: Arc<Vec<(String, UploadSource)>>,
+    items: Arc<Vec<(String, Dropped)>>,
     focus: FocusHandle,
 }
 
-fn inspect(paths: impl IntoIterator<Item = PathBuf>) -> Result<Vec<(String, UploadSource)>> {
+fn inspect(paths: impl IntoIterator<Item = PathBuf>) -> Result<Vec<(String, Dropped)>> {
     let mut items = Vec::new();
     let mut seen = BTreeSet::new();
     for path in paths {
         ensure!(items.len() < LIMIT, tr::drop_count());
-        let source = UploadSource::inspect(path)?;
-        let name = source.name()?.to_owned();
+        let (name, source) = Dropped::inspect(path)?;
         ensure!(seen.insert(name.clone()), tr::drop_names());
         items.push((name, source));
     }
@@ -163,7 +163,20 @@ impl Workspace {
                 .as_deref()
                 .is_none_or(|s| files.contains_visible(Side::Remote, s, true))
         {
-            files.queue = Queue::uploads(Arc::unwrap_or_clone(review.items), review.folder);
+            files.queue = Queue {
+                items: Arc::unwrap_or_clone(review.items)
+                    .into_iter()
+                    .map(|(name, item)| {
+                        let action = match item {
+                            Dropped::File(source) => FileAction::Upload(source),
+                            Dropped::Folder(copy) => FileAction::CopyFolder(copy),
+                        };
+                        (name, action)
+                    })
+                    .collect(),
+                upload_folder: review.folder,
+                ..Default::default()
+            };
             tab.next_copy();
         }
         self.focus.focus(w, cx);
@@ -179,6 +192,9 @@ impl Workspace {
     ) -> Div {
         let items = review.items.clone();
         let count = items.len();
+        let folders = items
+            .iter()
+            .any(|(_, item)| matches!(item, Dropped::Folder(_)));
         let directory = match &review.folder {
             Some(folder) => join(&review.directory, folder).unwrap_or_default(),
             None => review.directory.clone(),
@@ -209,20 +225,33 @@ impl Workspace {
                     .overflow_x_scroll()
                     .child(div().whitespace_nowrap().child(directory)),
             )
+            .when(folders, |d| {
+                d.child(muted(cx).child(tr::folder_copy_hint()))
+            })
             .child(
                 uniform_list("dropped-files", count, move |range, _, _| {
                     range
                         .map(|index| {
-                            let source = &items[index].1;
+                            let (name, source) = &items[index];
+                            let (icon, path) = match source {
+                                Dropped::File(file) => {
+                                    (IconName::File, file.path().display().to_string())
+                                }
+                                Dropped::Folder(copy) => (
+                                    IconName::Folder,
+                                    copy.local.join(name).display().to_string(),
+                                ),
+                            };
                             div()
                                 .id(("drop-file", index))
                                 .h(px(26.))
                                 .w_full()
                                 .overflow_x_scroll()
                                 .child(
-                                    div()
+                                    row()
                                         .whitespace_nowrap()
-                                        .child(source.path().display().to_string()),
+                                        .child(Icon::new(icon).small())
+                                        .child(path),
                                 )
                                 .test_support()
                         })

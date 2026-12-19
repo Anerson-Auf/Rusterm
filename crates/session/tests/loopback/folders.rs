@@ -85,20 +85,30 @@ async fn exercise() -> anyhow::Result<()> {
         (Direction::Download, Conflict::Skip),
         (Direction::Download, Conflict::KeepBoth),
     ] {
+        let copy = if direction == Direction::Upload {
+            let (_, rusterm_sftp_engine::local::Dropped::Folder(copy)) =
+                rusterm_sftp_engine::local::Dropped::inspect(root.clone())?
+            else {
+                anyhow::bail!("expected a dropped directory")
+            };
+            copy
+        } else {
+            FolderCopy {
+                direction,
+                local: dir.path().to_owned(),
+                item: Entry {
+                    name: "logs.v1".into(),
+                    directory: true,
+                    stamp: None,
+                    size: 0,
+                    hidden: false,
+                },
+            }
+        };
         tab.files
             .send(Job {
                 directory: "/".into(),
-                action: FileAction::CopyFolder(FolderCopy {
-                    direction,
-                    local: dir.path().to_owned(),
-                    item: Entry {
-                        name: "logs.v1".into(),
-                        directory: true,
-                        stamp: None,
-                        size: 0,
-                        hidden: false,
-                    },
-                }),
+                action: FileAction::CopyFolder(copy),
                 pause: Some(Default::default()),
                 conflict,
                 cancel: Default::default(),
