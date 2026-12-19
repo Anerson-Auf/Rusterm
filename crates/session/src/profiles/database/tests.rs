@@ -13,6 +13,80 @@ fn login(host: &str) -> Profile {
 }
 
 #[test]
+fn tunnel_presets_survive_renames_and_never_follow_a_different_route() -> Result<()> {
+    use crate::forwarding::{Mode, Rule};
+    let dir = tempdir()?;
+    let mut writer = Profiles::open(dir.path())?.writer.unwrap();
+    let mut server = Server {
+        profile: login("dev"),
+        name: "Original".into(),
+        tags: vec![],
+        folder: String::new(),
+        color: None,
+        favorite: false,
+        options: ServerOptions::default(),
+    };
+    let (initial, id) = writer.edit(ServerChange::Save(None, server.clone()))?;
+    let rule = Rule {
+        listen: 0,
+        mode: Mode::Socks5,
+    };
+    let change = |p: &Profiles, rule: Rule, keep| ServerChange::Tunnel {
+        expected: Box::new(p.saved[0].clone()),
+        rule,
+        keep,
+    };
+    let bad = Rule {
+        listen: 0,
+        mode: Mode::Remote { port: 80 },
+    };
+    assert!(writer.edit(change(&initial, bad, true)).is_err());
+    let (mut current, _) = writer.edit(change(&initial, rule.clone(), true))?;
+    assert!(writer.edit(change(&current, rule.clone(), true)).is_err());
+    assert!(writer.edit(change(&initial, rule.clone(), true)).is_err());
+    server.name = "Renamed".into();
+    writer.edit(ServerChange::Save(id, server.clone()))?;
+    drop(writer);
+    let reopened = Profiles::open(dir.path())?;
+    assert_eq!(reopened.saved[0].server.options.tunnels, [rule.clone()]);
+    let mut writer = reopened.writer.unwrap();
+    for listen in 1001..1008 {
+        (current, _) = writer.edit(change(
+            &current,
+            Rule {
+                listen,
+                mode: Mode::Socks5,
+            },
+            true,
+        ))?;
+    }
+    assert!(
+        writer
+            .edit(change(
+                &current,
+                Rule {
+                    listen: 1008,
+                    mode: Mode::Socks5
+                },
+                true
+            ))
+            .is_err()
+    );
+    let (removed, _) = writer.edit(change(&current, rule.clone(), false))?;
+    assert!(!removed.saved[0].server.options.tunnels.contains(&rule));
+    server.options.via = vec![crate::Hop::from(&login("bastion"))];
+    let (routed, _) = writer.edit(ServerChange::Save(id, server.clone()))?;
+    assert!(routed.saved[0].server.options.tunnels.is_empty());
+    assert!(writer.edit(change(&initial, rule.clone(), true)).is_err());
+    writer.edit(change(&routed, rule.clone(), true))?;
+    server.profile.user = "another".into();
+    let (other, _) = writer.edit(ServerChange::Save(id, server))?;
+    assert!(other.saved[0].server.options.tunnels.is_empty());
+    assert!(writer.edit(change(&routed, rule, true)).is_err());
+    Ok(())
+}
+
+#[test]
 fn json_is_imported_once_with_exact_backup_and_separate_trust() -> Result<()> {
     let dir = tempdir()?;
     let root = dir.path();
@@ -149,6 +223,7 @@ fn server_settings_upgrade_preserves_existing_entries_and_validates_edits() -> R
             keepalive: 20,
             tmux: None,
             via: vec![],
+            tunnels: vec![],
             typography: None
         }
     );
@@ -188,6 +263,7 @@ fn upgrading_history_keeps_trust_separate_from_saved_servers() -> Result<()> {
     let mut server = Server {
         options: ServerOptions {
             keepalive: 55,
+            tunnels: vec![],
             tmux: crate::TmuxSession::new("prod_mail"),
             via: vec![crate::Hop::from(&login("bastion"))],
             typography: Some(crate::appearance::Typography::default()),

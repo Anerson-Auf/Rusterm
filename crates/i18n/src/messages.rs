@@ -258,6 +258,11 @@ labels! {
     focus_pane: "Focus terminal (F6)", "Перейти в терминал (F6)";
     port_forwarding: "Port forwarding", "Проброс портов";
     tunnels: "Tunnels", "Туннели";
+    tunnel_presets: "Saved on this profile", "Сохранено в профиле";
+    tunnel_save: "Save to profile", "Сохранить в профиле";
+    tunnel_forget: "Remove from profile", "Убрать из профиля";
+    tunnel_changed: "The server or its rules changed. Review the saved list again.", "Сервер или правила изменились. Проверь список заново.";
+    tunnel_preset_limit: "Remove one of the eight saved rules first.", "Сначала удали одно из восьми сохранённых правил.";
     tunnel_local: "Local", "Локальный";
     tunnel_remote: "Remote", "Обратный";
     tunnel_listen_here: "Listen on this computer", "Порт на компьютере";

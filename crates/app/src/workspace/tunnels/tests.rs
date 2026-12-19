@@ -16,6 +16,103 @@ fn phase(view: &Workspace) -> Option<Phase> {
 }
 
 #[gpui_kit::test]
+fn profile_rule_can_be_reviewed_and_forgotten_without_a_listener(cx: &mut TestAppContext) {
+    use rusterm_session::{Server, ServerChange};
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (port, pin) = rt.block_on(echo());
+    let profile = Profile {
+        host: "127.0.0.1".into(),
+        port,
+        user: "ops".into(),
+        key: None,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut profiles = Profiles::open(dir.path()).unwrap();
+    let (_, id) = profiles
+        .writer
+        .as_mut()
+        .unwrap()
+        .edit(ServerChange::Save(
+            None,
+            Server {
+                name: "Test session".into(),
+                profile: profile.clone(),
+                folder: String::new(),
+                color: None,
+                favorite: false,
+                tags: vec![],
+                options: Default::default(),
+            },
+        ))
+        .unwrap();
+    drop(profiles);
+    let (view, handle) = first(cx, Profiles::open(dir.path()).unwrap(), &rt);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.restore_server(id, &profile);
+            v.start(
+                Target::Ssh {
+                    profile,
+                    secret: String::new(),
+                    pin: Some(pin),
+                },
+                w,
+                cx,
+            );
+        });
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| {
+        v.current().is_some_and(|t| t.state.ready())
+    });
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("tunnels", cx);
+        w.render_frame(cx);
+        w.click("tunnel-target", cx);
+        w.input("5432", cx);
+        w.click("tunnel-review", cx);
+        w.render_frame(cx);
+        w.click("tunnel-save", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| {
+        v.profiles.saved[0].server.options.tunnels.len() == 1
+    });
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(phase(view.read(cx)).is_none());
+        w.click("close-tunnels", cx);
+        w.render_frame(cx);
+        w.click("tunnels", cx);
+        w.render_frame(cx);
+        w.click(("profile-tunnel", 0usize), cx);
+        w.render_frame(cx);
+        assert!(w.find("tunnel-start").visible());
+        assert!(phase(view.read(cx)).is_none());
+        w.click("tunnel-save", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| {
+        v.profiles.saved[0].server.options.tunnels.is_empty()
+    });
+    cx.update_window(handle, |_, w, cx| {
+        w.click("tunnel-back", cx);
+        w.render_frame(cx);
+        assert!(w.try_find(("profile-tunnel", 0usize)).is_none());
+        assert!(phase(view.read(cx)).is_none());
+        let tab = view.read(cx).current().unwrap();
+        assert_eq!(tab.session.input_stats().batches, 0);
+        tab.session.disconnect();
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| v.manager.active() == 0);
+}
+
+#[gpui_kit::test]
 fn review_and_stop_a_tunnel_without_sending_terminal_input(cx: &mut TestAppContext) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

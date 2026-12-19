@@ -16,6 +16,7 @@ enum Request {
     ),
     ReplaceHost(Profile, rusterm_session::HostKeyChange, String),
     Library(ServerChange),
+    Tunnel(SessionId, ServerChange),
     Bookmarks(
         bookmarks::Owner,
         bookmarks::Change,
@@ -38,6 +39,7 @@ enum Update {
     Session(SessionId, bool, anyhow::Result<Profiles>),
     ReplaceHost(anyhow::Result<Profiles>),
     Library(anyhow::Result<(Profiles, Option<i64>)>),
+    Tunnel(SessionId, anyhow::Result<Profiles>),
     Startup(anyhow::Result<bool>),
     Snippets(anyhow::Result<library::Snapshot>),
 }
@@ -62,6 +64,10 @@ impl Update {
             }
             Update::Startup(result) => {
                 this.finish_layout(result, cx);
+                return;
+            }
+            Update::Tunnel(id, result) => {
+                this.finish_tunnel_edit(id, result, cx);
                 return;
             }
             Update::Library(result) => {
@@ -153,6 +159,9 @@ impl Store {
                             }
                             Request::Snippets(change) => Update::Snippets(writer.snippets(change)),
                             Request::Library(change) => Update::Library(writer.edit(change)),
+                            Request::Tunnel(id, change) => {
+                                Update::Tunnel(id, writer.edit(change).map(|(p, _)| p))
+                            }
                             Request::Startup(layout) => Update::Startup(
                                 writer
                                     .save_startup(layout.as_ref())
@@ -209,6 +218,7 @@ impl Store {
                             }
                             Update::Session(_, _, Ok(profiles))
                             | Update::ReplaceHost(Ok(profiles))
+                            | Update::Tunnel(_, Ok(profiles))
                             | Update::Library(Ok((profiles, _))) => {
                                 other.show_profiles(profiles.snapshot(), cx)
                             }
@@ -286,6 +296,10 @@ impl Store {
         }
         self.replacing.replace(Some(endpoint));
         true
+    }
+
+    pub fn tunnel(&self, id: SessionId, change: ServerChange) -> bool {
+        self.enqueue(Request::Tunnel(id, change))
     }
 
     pub fn edit(&self, change: ServerChange) -> bool {
