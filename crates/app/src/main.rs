@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod launch;
 mod updates;
 #[cfg(windows)]
 mod window_icons;
@@ -75,6 +76,7 @@ fn main() -> anyhow::Result<()> {
         println!("Rusterm {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    let request = launch::Request::parse(std::env::args_os().skip(1));
     #[cfg(windows)]
     let _instance = {
         use std::os::windows::io::{FromRawHandle, OwnedHandle};
@@ -91,10 +93,15 @@ fn main() -> anyhow::Result<()> {
         if handle.is_null() {
             return Err(std::io::Error::last_os_error().into());
         }
-        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        let existing = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        let instance = unsafe { OwnedHandle::from_raw_handle(handle) };
+        if existing {
+            if let Some(request) = request.as_ref() {
+                launch::pipe::forward(request)?;
+            }
             return Ok(());
         }
-        unsafe { OwnedHandle::from_raw_handle(handle) }
+        instance
     };
     let _logs = diagnostics();
     let started = std::time::Instant::now();
@@ -117,6 +124,10 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     let handle = runtime.handle().clone();
+    #[cfg(windows)]
+    let launches = launch::pipe::listen(&handle)
+        .inspect_err(|_| tracing::warn!(target: "rusterm", "launch_listener_unavailable"))
+        .ok();
     application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         workspace::settings::init(settings, cx);
@@ -134,7 +145,15 @@ fn main() -> anyhow::Result<()> {
             cx.new(|cx| {
                 let mut workspace = workspace::Workspace::with_profiles(handle, profiles, language, window, cx);
                 workspace.file_layout = file_layout;
-                workspace.default_agent(window,cx);
+                #[cfg(windows)]
+                if let Some(rx) = launches {
+                    workspace.listen_for_launches(rx, cx);
+                }
+                if let Some(request) = request {
+                    workspace.launch(request, window, cx);
+                } else {
+                    workspace.default_agent(window, cx);
+                }
                 workspace
             })
         })

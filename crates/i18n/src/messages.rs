@@ -132,6 +132,10 @@ labels! {
     new_server: "New connection", "Новое подключение";
     server_search: "Find a server, folder or tag", "Сервер, папка или тег";
     server_name: "Name", "Название";
+    launch_missing: "No saved server matches that name.", "Сервера с таким именем нет в списке.";
+    launch_duplicate: "Several servers have this name. Select one from the list.", "У нескольких серверов такое имя. Выбери нужный в списке.";
+    launch_requested: "Open SSH connection", "Открыть SSH";
+    launch_review: "Fill form", "Заполнить форму";
     server_folder_hint: "Production/Databases", "Продакшен/Базы данных";
     server_tags: "Tags", "Теги";
     server_tags_hint: "Separate tags with commas", "Через запятую";

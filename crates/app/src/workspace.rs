@@ -162,6 +162,7 @@ pub struct Workspace {
     manager: std::rc::Rc<SessionManager>,
     windows: windows::Windows,
     window_notice: Option<&'static str>,
+    pending_launch: Option<connect::Pending>,
     retry: Option<usize>,
     paste: Option<paste::Preview>,
     find: Option<terminal::find::Bar>,
@@ -246,6 +247,7 @@ impl Workspace {
             manager,
             store,
             windows,
+            pending_launch: None,
             window_notice: profiles
                 .settings
                 .as_ref()
@@ -1005,6 +1007,7 @@ impl Render for Workspace {
             .capture_key_down(cx.listener(Self::shortcuts))
             .relative()
             .child(self.title(window, cx))
+            .children(self.launch_banner(window, cx))
             .child(
                 row()
                     .flex_1()
