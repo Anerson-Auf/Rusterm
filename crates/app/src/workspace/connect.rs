@@ -1,5 +1,7 @@
 mod agent;
+mod jump;
 mod library;
+pub(super) use jump::Route as JumpRoute;
 mod passwords;
 use passwords::LoginAction;
 #[cfg(windows)]
@@ -23,6 +25,7 @@ pub(super) struct Form {
     secret: Entity<InputState>,
     agent: Option<agent::Picker>,
     interactive: bool,
+    pub(super) via: JumpRoute,
     #[cfg(windows)]
     remember: bool,
     #[cfg(windows)]
@@ -47,6 +50,7 @@ impl Form {
             }),
             agent: None,
             interactive: false,
+            via: JumpRoute::default(),
             #[cfg(windows)]
             remember: false,
             #[cfg(windows)]
@@ -125,6 +129,7 @@ impl Form {
             key,
         };
         profile.validate()?;
+        rusterm_session::Hop::validate(&self.via.path, &profile)?;
         Ok(profile)
     }
 }
@@ -167,6 +172,15 @@ impl Workspace {
                 return;
             }
         };
+        let gateway = if self.form.via.path.is_empty() {
+            None
+        } else {
+            let Some(gateway) = self.form.via.choose(&self.tabs) else {
+                cx.notify();
+                return;
+            };
+            Some(gateway)
+        };
         self.form.error = None;
         let (target, pending) = match self.login_target(action, profile, cx) {
             Ok(login) => login,
@@ -185,7 +199,7 @@ impl Workspace {
             self.form.remember = false;
             self.form.vault_notice = false;
         }
-        self.start_login(target, pending, w, cx);
+        self.start_login(target, pending, gateway, w, cx);
     }
 
     pub(super) fn load_profile(
@@ -196,6 +210,7 @@ impl Workspace {
     ) {
         self.switch(None, w, cx);
         self.form.library.deselect();
+        self.form.via = JumpRoute::default();
         self.form.error = None;
         #[cfg(windows)]
         {
@@ -278,6 +293,7 @@ impl Workspace {
                         )
                     }),
             )
+            .children(self.jump_path(cx))
             .child(
                 row()
                     .child(
@@ -379,6 +395,8 @@ impl Workspace {
                             .icon(IconName::ArrowRight)
                             .disabled(
                                 self.storage_error.is_some()
+                                    || (!self.form.via.path.is_empty()
+                                        && self.form.via.choose(&self.tabs).is_none())
                                     || self
                                         .form
                                         .agent

@@ -37,13 +37,14 @@ impl SshSession {
         cfg: Config,
         authenticating: impl FnOnce() -> F,
     ) -> Result<Self, SshError> {
-        Self::connect_with_prompts(cfg, authenticating, None).await
+        Self::connect_with_prompts(cfg, authenticating, None, None).await
     }
 
     pub async fn connect_with_prompts<F: Future<Output = ()>>(
         cfg: Config,
         authenticating: impl FnOnce() -> F,
         ask: Option<&(dyn Fn(crate::Challenge) -> bool + Sync)>,
+        via: Option<&Self>,
     ) -> Result<Self, SshError> {
         let (sender, mut receiver) = watch::channel(SessionState::Connecting);
 
@@ -56,29 +57,38 @@ impl SshSession {
 
         let routes = crate::forwarding::Routes::default();
         let rejected = Arc::new(std::sync::OnceLock::new());
-        let mut handle = timeout(
-            cfg.connect_timeout,
-            client::connect(
-                ssh_config,
-                (cfg.host, cfg.port),
-                SshHandler {
-                    expected: cfg.fingerprint.clone(),
-                    rejected: rejected.clone(),
-                    state_sender: sender.clone(),
-                    routes: routes.clone(),
+        let handler = SshHandler {
+            expected: cfg.fingerprint.clone(),
+            rejected: rejected.clone(),
+            state_sender: sender.clone(),
+            routes: routes.clone(),
+        };
+        let open = async {
+            if let Some(jump) = via {
+                if !jump.is_connected() {
+                    return Err(russh::Error::Disconnect);
+                }
+                let channel = jump
+                    .handle
+                    .channel_open_direct_tcpip(cfg.host, cfg.port.into(), "127.0.0.1", 0)
+                    .await?;
+                client::connect_stream(ssh_config, channel.into_stream(), handler).await
+            } else {
+                client::connect(ssh_config, (cfg.host, cfg.port), handler).await
+            }
+        };
+        let mut handle = timeout(cfg.connect_timeout, open)
+            .await
+            .map_err(|_| SshError::ConnectionTimeout)?
+            .map_err(|error| match rejected.get() {
+                Some(SshError::UnknownHost(actual)) => SshError::UnknownHost(actual.clone()),
+                Some(SshError::HostKeyChanged { expected, actual }) => SshError::HostKeyChanged {
+                    expected: expected.clone(),
+                    actual: actual.clone(),
                 },
-            ),
-        )
-        .await
-        .map_err(|_| SshError::ConnectionTimeout)?
-        .map_err(|error| match rejected.get() {
-            Some(SshError::UnknownHost(actual)) => SshError::UnknownHost(actual.clone()),
-            Some(SshError::HostKeyChanged { expected, actual }) => SshError::HostKeyChanged {
-                expected: expected.clone(),
-                actual: actual.clone(),
-            },
-            _ => SshError::ConnectionFailed(error),
-        })?;
+                _ if via.is_some() => SshError::JumpFailed(error),
+                _ => SshError::ConnectionFailed(error),
+            })?;
 
         authenticating().await;
         let next = timeout(

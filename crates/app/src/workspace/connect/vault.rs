@@ -3,6 +3,7 @@ use super::*;
 impl Form {
     pub(super) fn account_password_allowed(&self, cx: &App) -> bool {
         self.library.selected_id().is_none()
+            && self.via.path.is_empty()
             && !self.interactive
             && self.agent.is_none()
             && self.key.read(cx).value().trim().is_empty()

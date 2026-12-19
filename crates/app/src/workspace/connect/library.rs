@@ -138,6 +138,7 @@ impl Workspace {
         profile: &Profile,
     ) -> Option<&rusterm_session::SavedServer> {
         self.matching_server(self.form.library.selected, profile)
+            .filter(|s| s.server.options.via == self.form.via.path)
     }
 
     pub(in crate::workspace) fn restore_server(&mut self, id: Option<i64>, profile: &Profile) {
@@ -233,9 +234,21 @@ impl Workspace {
                 (entry.server.profile.clone(), Some(*id))
             }
         };
+        let explicit = self.active.is_none() && self.form.via.selected.is_some();
+        let path = self
+            .matching_server(selected, &profile)
+            .map(|s| s.server.options.via.clone())
+            .unwrap_or_default();
+        let changed = explicit && !path.is_empty() && self.form.via.path != path;
+        let via = if explicit && !changed {
+            self.form.via.clone()
+        } else {
+            JumpRoute::saved(path)
+        };
         self.load_profile(&profile, w, cx);
+        self.form.via = via;
         self.form.library.selected = selected;
-        if connect && profile.key.is_some() {
+        if connect && !changed && profile.key.is_some() {
             self.connect(w, cx);
         }
         cx.notify();
@@ -297,6 +310,9 @@ impl Workspace {
                 color = s.color;
                 selected = library.selected == Some(*id);
                 let mut detail = format!("{}, {}", s.profile.label(), s.profile.port);
+                if !s.options.via.is_empty() {
+                    detail.push_str(", ProxyJump");
+                }
                 if !s.folder.is_empty() && s.folder != library.index.folder {
                     detail.push_str(&format!(", {}", s.folder));
                 }

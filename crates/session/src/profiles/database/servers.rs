@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct ServerOptions {
     /// Seconds between keepalive messages. Zero disables them.
     pub keepalive: u16,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub via: Vec<crate::Hop>,
     pub typography: Option<Typography>,
 }
 
@@ -18,6 +20,7 @@ impl Default for ServerOptions {
     fn default() -> Self {
         Self {
             keepalive: 20,
+            via: vec![],
             typography: None,
         }
     }
@@ -50,6 +53,7 @@ pub enum ServerChange {
 impl Server {
     pub(in crate::profiles) fn normalize(&mut self) -> Result<()> {
         self.profile.validate()?;
+        crate::Hop::validate(&self.options.via, &self.profile)?;
         if let Some(text) = &self.options.typography {
             text.validate()?;
         }
@@ -138,7 +142,8 @@ fn save(db: &Connection, id: Option<i64>, mut server: Server) -> Result<i64> {
     let profile = serde_json::to_string(&server.profile)?;
     let settings = serde_json::to_string(&server.options)?;
     let id = if let Some(id) = id {
-        super::passwords::check_edit(db, id, Some(&server.profile))?;
+        let direct = server.options.via.is_empty().then_some(&server.profile);
+        super::passwords::check_edit(db, id, direct)?;
         let changed = db.execute(
             "UPDATE saved_servers SET name=?1, folder=?2, profile=?3, favorite=?4, color=?5, settings=?6 WHERE id=?7",
             params![server.name, server.folder, profile, server.favorite, server.color, settings, id],

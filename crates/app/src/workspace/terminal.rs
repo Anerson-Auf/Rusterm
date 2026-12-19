@@ -534,6 +534,7 @@ impl Workspace {
             }
             let profile = tab.profile.clone();
             let server_id = tab.server_id;
+            let via = tab.options.via.clone();
             top = top.child(
                 Button::new("retry")
                     .small()
@@ -545,6 +546,7 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if let Some(p) = &profile {
                             this.load_profile(p, w, cx);
+                            this.form.via = connect::JumpRoute::saved(via.clone());
                             this.restore_server(server_id, p);
                             this.retry = Some(id);
                         } else {

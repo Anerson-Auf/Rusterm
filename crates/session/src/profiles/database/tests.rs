@@ -78,6 +78,7 @@ fn server_settings_upgrade_preserves_existing_entries_and_validates_edits() -> R
         server.options,
         ServerOptions {
             keepalive: 20,
+            via: vec![],
             typography: None
         }
     );
@@ -115,6 +116,7 @@ fn upgrading_history_keeps_trust_separate_from_saved_servers() -> Result<()> {
     let mut server = Server {
         options: ServerOptions {
             keepalive: 55,
+            via: vec![crate::Hop::from(&login("bastion"))],
             typography: Some(crate::appearance::Typography::default()),
         },
         name: "Primary".into(),

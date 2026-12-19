@@ -138,6 +138,13 @@ fn only_a_confirmed_login_can_persist_a_secret() -> Result<()> {
         }
         assert!(altered.read().is_none());
     }
+    let mut routed = data.clone();
+    routed.options.via.push(crate::Hop {
+        host: "jump.example".into(),
+        user: "ops".into(),
+        port: 22,
+    });
+    assert!(writer.edit(ServerChange::Save(Some(1), routed)).is_err());
     data.name = "Renamed".into();
     let (renamed, _) = writer.edit(ServerChange::Save(Some(1), data.clone()))?;
     assert!(renamed.password_reference(1).is_some());

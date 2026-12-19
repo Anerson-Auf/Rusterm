@@ -337,13 +337,14 @@ impl Workspace {
     }
 
     fn start(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_login(target, None, window, cx);
+        self.start_login(target, None, None, window, cx);
     }
 
     fn start_login(
         &mut self,
         target: Target,
         save_password: Option<rusterm_session::PasswordSave>,
+        gateway: Option<rusterm_session::Gateway>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -355,20 +356,27 @@ impl Workspace {
             Target::Saved(login) => Some(login.profile().clone()),
             Target::Ssh { profile, .. } => Some(profile.clone()),
         };
-        let (server_id, options) = profile
+        let (server_id, mut options) = profile
             .as_ref()
             .and_then(|p| self.server_for(p))
             .map(|s| (Some(s.id), s.server.options.clone()))
             .unwrap_or_default();
+        options.via = gateway
+            .as_ref()
+            .map(|g| g.path().to_vec())
+            .unwrap_or_default();
         let reuse = self.retry.take().and_then(|id| {
-            self.tabs
-                .iter_mut()
-                .find(|t| t.id == id && t.state.closed() && t.profile == profile)
+            self.tabs.iter_mut().find(|t| {
+                t.id == id
+                    && t.state.closed()
+                    && t.profile == profile
+                    && t.options.via == options.via
+            })
         });
         let size = reuse.as_ref().map(|t| t.screen.size()).unwrap_or_default();
         let (session, events) = self
             .manager
-            .start_with_keepalive(target, size, options.keepalive);
+            .start_routed(target, size, options.keepalive, gateway);
         let attempt = session.id;
         let id;
         if let Some(tab) = reuse {
@@ -446,7 +454,8 @@ impl Workspace {
                                     tab.screen.with(Screen::new_shell);
                                 }
                                 tab.had_shell = true;
-                                if this.storage_error.is_none() {
+                                // Recent entries represent direct logins only.
+                                if this.storage_error.is_none() && tab.options.via.is_empty() {
                                     this.store.save(tab, None);
                                 }
                             } else if state.closed() {

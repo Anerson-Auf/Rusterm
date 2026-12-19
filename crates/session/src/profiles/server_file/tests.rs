@@ -114,6 +114,11 @@ fn json_round_trip_excludes_authentication_and_cannot_replace_files() -> Result<
     let (saved, _) = writer.edit(imported.select(&[true, true]))?;
     let mut servers = saved.saved.to_vec();
     servers[0].server.tags.push("архив".into());
+    servers[0].server.options.via.push(crate::Hop {
+        host: "jump.example".into(),
+        user: "ops".into(),
+        port: 22,
+    });
     servers[0].server.favorite = true;
     servers[0].server.color = Some(0x123456);
     servers[0].server.profile.key = Some(LoginKey::File("private-path".into()));

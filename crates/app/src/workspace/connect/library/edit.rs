@@ -3,6 +3,7 @@ use rusterm_session::ServerOptions;
 
 pub(super) struct Editor {
     profile: Profile,
+    via: Vec<rusterm_session::Hop>,
     name: Entity<InputState>,
     folder: Entity<InputState>,
     tags: Entity<InputState>,
@@ -36,6 +37,7 @@ impl Editor {
         Ok(Server {
             options: ServerOptions {
                 keepalive,
+                via: self.via.clone(),
                 typography: self
                     .font
                     .as_ref()
@@ -408,6 +410,7 @@ impl Workspace {
         let keepalive =
             cx.new(|cx| InputState::new(w, cx).default_value(options.keepalive.to_string()));
         list.editor = Some(Editor {
+            via: self.form.via.path.clone(),
             options_page: false,
             keepalive,
             custom_font: options.typography.is_some(),

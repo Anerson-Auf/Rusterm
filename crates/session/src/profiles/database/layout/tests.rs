@@ -10,7 +10,17 @@ fn example() -> Layout {
     };
     Layout {
         tabs: vec![
-            Tab::ssh(&profile, Some(91), View::Together, 0.6),
+            Tab::ssh(
+                &profile,
+                Some(91),
+                View::Together,
+                0.6,
+                vec![crate::Hop {
+                    host: "jump.example".into(),
+                    port: 22,
+                    user: "ops".into(),
+                }],
+            ),
             Tab::Local,
         ],
         pinned: 1,

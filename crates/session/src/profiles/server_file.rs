@@ -36,6 +36,8 @@ struct Entry {
     host: String,
     port: u16,
     user: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    via: Vec<crate::Hop>,
 }
 
 impl From<&Server> for Entry {
@@ -49,6 +51,7 @@ impl From<&Server> for Entry {
             host: server.profile.host.clone(),
             port: server.profile.port,
             user: server.profile.user.clone(),
+            via: server.options.via.clone(),
         }
     }
 }
@@ -56,7 +59,10 @@ impl From<&Server> for Entry {
 impl From<Entry> for Server {
     fn from(entry: Entry) -> Self {
         Self {
-            options: Default::default(),
+            options: crate::ServerOptions {
+                via: entry.via,
+                ..Default::default()
+            },
             name: entry.name,
             folder: entry.folder,
             tags: entry.tags,
@@ -105,13 +111,14 @@ pub struct Preview {
     pub skipped: usize,
 }
 
-fn identity(s: &Server) -> (String, String, String, u16, String) {
+fn identity(s: &Server) -> (String, String, String, u16, String, Vec<crate::Hop>) {
     (
         s.folder.clone(),
         s.name.clone(),
         s.profile.host.to_ascii_lowercase(),
         s.profile.port,
         s.profile.user.clone(),
+        s.options.via.clone(),
     )
 }
 

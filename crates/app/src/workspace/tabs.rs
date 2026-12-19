@@ -357,7 +357,11 @@ impl Workspace {
                                 return;
                             };
                             if let Some(p) = tab.profile.clone() {
+                                let via = tab.options.via.clone();
+                                let server = tab.server_id;
                                 v.load_profile(&p, w, cx);
+                                v.form.via = connect::JumpRoute::saved(via);
+                                v.restore_server(server, &p);
                             } else {
                                 v.start(Target::Local, w, cx);
                             }

@@ -10,6 +10,7 @@ static TRANSFERS: LazyLock<TransferManager> = LazyLock::new(TransferManager::def
 
 pub(super) struct Login {
     profile: Profile,
+    via: Option<Gateway>,
     secret: zeroize::Zeroizing<String>,
     password: Option<SavedLogin>,
     pin: Option<String>,
@@ -17,8 +18,14 @@ pub(super) struct Login {
 }
 
 impl Login {
+    pub fn through(mut self, via: Option<Gateway>) -> Self {
+        self.via = via;
+        self
+    }
+
     pub fn manual(profile: Profile, secret: String, pin: Option<String>, keepalive: u16) -> Self {
         Self {
+            via: None,
             profile,
             secret: secret.into(),
             pin,
@@ -29,6 +36,7 @@ impl Login {
 
     pub fn saved(login: SavedLogin, keepalive: u16) -> Self {
         Self {
+            via: None,
             profile: login.profile().clone(),
             pin: Some(login.pin().to_owned()),
             password: Some(login),
@@ -40,6 +48,7 @@ impl Login {
 
 async fn connect(
     Login {
+        via,
         profile,
         secret,
         password,
@@ -49,6 +58,13 @@ async fn connect(
     tx: &Sender<Event>,
 ) -> Result<SshSession> {
     profile.validate()?;
+    if via.is_some() && password.is_some() {
+        return Err(SshError::PasswordUnavailable.into());
+    }
+    let gateway = via
+        .as_ref()
+        .map(|jump| jump.connect(&profile))
+        .transpose()?;
     let config = |fingerprint| Config {
         host: profile.host.clone(),
         port: profile.port,
@@ -83,7 +99,14 @@ async fn connect(
         let _ = tx.send(Event::State(SessionState::Authenticating)).await;
     };
     let ask = |challenge| tx.try_send(Event::Challenge(challenge)).is_ok();
-    let open = |pin| SshSession::connect_with_prompts(config(pin), authenticating, Some(&ask));
+    let open = |pin| {
+        SshSession::connect_with_prompts(
+            config(pin),
+            authenticating,
+            Some(&ask),
+            gateway.as_deref(),
+        )
+    };
     match open(pin).await {
         Err(SshError::UnknownHost(key)) if password.is_none() => {
             let (reply, decision) = oneshot::channel();
@@ -133,21 +156,34 @@ pub(super) async fn run(
     link: forwarding::Link,
 ) -> Result<DisconnectReason> {
     let interval = login.keepalive;
+    let mut path = login
+        .via
+        .as_ref()
+        .map(|v| v.path().to_vec())
+        .unwrap_or_default();
+    path.push(Hop::from(&login.profile));
+    let parent = login
+        .via
+        .as_ref()
+        .map(|v| v.stop.clone())
+        .unwrap_or_default();
     let started = Instant::now();
     let session = tokio::select! {
         biased;
         _=stop.cancelled()=>return Ok(DisconnectReason::User),
+        _=parent.cancelled()=>return Err(SshError::JumpClosed.into()),
         result=connect(login,&tx)=>result?,
     };
     let _ = tx.send(Event::State(SessionState::OpeningShell)).await;
     let size = rx.initial_size();
     let mut shell = tokio::select! {
         _=stop.cancelled()=>return Ok(DisconnectReason::User),
+        _=parent.cancelled()=>return Err(SshError::JumpClosed.into()),
         result=session.open_shell(size.cols,size.rows)=>result?,
     };
     tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64,"ssh_ready");
     let session = Arc::new(session);
-    link.attach(&session);
+    link.attach(&session, path);
     if tx.send(Event::State(SessionState::Ready)).await.is_err() {
         return Ok(DisconnectReason::User);
     }
@@ -182,6 +218,7 @@ pub(super) async fn run(
     let (reason, finished) = tokio::select! {
         biased;
         _=stop.cancelled()=>(DisconnectReason::User,false),
+        _=parent.cancelled()=>(DisconnectReason::TransportLost,false),
         reason=read=>(reason,false),
         reason=write=>(reason,false),
         _=disconnected.wait_for(|s| *s==rusterm_ssh_engine::SessionState::Disconnected)=>(DisconnectReason::TransportLost,false),

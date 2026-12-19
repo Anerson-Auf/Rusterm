@@ -3,6 +3,8 @@ pub mod credentials;
 pub mod equipment;
 mod events;
 pub mod forwarding;
+mod jumps;
+pub use jumps::{Gateway, Hop};
 pub use events::SessionEvents;
 mod input;
 mod local;
@@ -139,6 +141,16 @@ impl SessionManager {
         size: Size,
         keepalive: u16,
     ) -> (Session, SessionEvents) {
+        self.start_routed(target, size, keepalive, None)
+    }
+
+    pub fn start_routed(
+        &self,
+        target: Target,
+        size: Size,
+        keepalive: u16,
+        via: Option<Gateway>,
+    ) -> (Session, SessionEvents) {
         let id = SessionId::next();
         let stop = self.shutdown.child_token();
         let (input, rx) = input::channel(stop.clone(), size);
@@ -163,7 +175,7 @@ impl SessionManager {
                 Target::Local => local::run(rx, tx.clone(), cancel.clone()).await,
                 Target::Saved(login) => {
                     remote::run(
-                        remote::Login::saved(login, keepalive),
+                        remote::Login::saved(login, keepalive).through(via),
                         rx,
                         (jobs, queries),
                         tx.clone(),
@@ -179,7 +191,7 @@ impl SessionManager {
                     pin,
                 } => {
                     remote::run(
-                        remote::Login::manual(profile, secret, pin, keepalive),
+                        remote::Login::manual(profile, secret, pin, keepalive).through(via),
                         rx,
                         (jobs, queries),
                         tx.clone(),
