@@ -53,6 +53,12 @@ If an entry was removed outside Rusterm, forget the stale reference and save the
 
 For a manual connection without a selected server, use Save in Windows to remember or replace the password for that account, port and host key. To use an existing password, leave the field empty and choose Use saved password. Rusterm checks the host key before reading it. Manual connections keep their existing Windows credentials. Selecting a library entry switches to its own password controls.
 
+## Outbound SSH proxy
+
+Set `RUSTERM_SSH_PROXY` before starting Rusterm and restart the app. Use `http://proxy.example:8080` for HTTP CONNECT or `socks5://127.0.0.1:1080` for SOCKS5. The connection form displays the active proxy. Remove the setting and restart to connect directly.
+
+The proxy receives the destination name and port. The setting applies to direct SSH connections, SFTP sessions and SSH equipment checks. A jump route connects to the first hop through the proxy and opens subsequent channels through SSH. It does not change update downloads or local port forwards. Only proxies without a login challenge are supported. Credentials, paths and unsupported schemes are rejected. A proxy error stops the connection. The SSH host key is still checked against the destination.
+
 ## Jump hosts
 
 1. Connect to the first jump host and check its SSH fingerprint.

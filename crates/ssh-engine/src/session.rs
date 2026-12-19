@@ -64,23 +64,26 @@ impl SshSession {
             routes: routes.clone(),
         };
         let open = async {
-            if let Some(jump) = via {
+            let result = if let Some(jump) = via {
                 if !jump.is_connected() {
-                    return Err(russh::Error::Disconnect);
+                    return Err(SshError::JumpClosed);
                 }
                 let channel = jump
                     .handle
                     .channel_open_direct_tcpip(cfg.host, cfg.port.into(), "127.0.0.1", 0)
-                    .await?;
+                    .await
+                    .map_err(SshError::JumpFailed)?;
                 client::connect_stream(ssh_config, channel.into_stream(), handler).await
+            } else if let Some(proxy) = crate::Proxy::configured()? {
+                let stream = proxy
+                    .open(&cfg.host, cfg.port)
+                    .await
+                    .map_err(|_| SshError::ProxyFailed)?;
+                client::connect_stream(ssh_config, stream, handler).await
             } else {
                 client::connect(ssh_config, (cfg.host, cfg.port), handler).await
-            }
-        };
-        let mut handle = timeout(cfg.connect_timeout, open)
-            .await
-            .map_err(|_| SshError::ConnectionTimeout)?
-            .map_err(|error| match rejected.get() {
+            };
+            result.map_err(|error| match rejected.get() {
                 Some(SshError::UnknownHost(actual)) => SshError::UnknownHost(actual.clone()),
                 Some(SshError::HostKeyChanged { expected, actual }) => SshError::HostKeyChanged {
                     expected: expected.clone(),
@@ -88,7 +91,11 @@ impl SshSession {
                 },
                 _ if via.is_some() => SshError::JumpFailed(error),
                 _ => SshError::ConnectionFailed(error),
-            })?;
+            })
+        };
+        let mut handle = timeout(cfg.connect_timeout, open)
+            .await
+            .map_err(|_| SshError::ConnectionTimeout)??;
 
         authenticating().await;
         let next = timeout(

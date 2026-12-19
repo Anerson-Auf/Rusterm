@@ -42,7 +42,7 @@ use rusterm_sftp_engine::{
     Listing,
     recovery::{Inspection, Interrupted},
 };
-pub use rusterm_ssh_engine::{AgentKey, Challenge, TmuxSession};
+pub use rusterm_ssh_engine::{AgentKey, Challenge, Proxy, TmuxSession};
 use rusterm_terminal::Input;
 use std::path::PathBuf;
 use tokio::{runtime::Handle, sync::oneshot};

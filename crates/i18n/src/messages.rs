@@ -250,6 +250,8 @@ labels! {
     jump_edited: "Restore the jump host address and account or cancel the route.", "Верни адрес и пользователя промежуточного сервера или отмени маршрут.";
     jump_missing: "You can also open the jump hosts in order in this window.", "Можно открыть промежуточные серверы по порядку в этом окне.";
     jump_invalid: "Use up to four distinct jump hosts. The destination must be different.", "Укажи до четырёх разных промежуточных серверов. Адрес назначения не должен совпадать с ними.";
+    ssh_proxy: "SSH proxy", "Прокси SSH";
+    proxy_failed: "Check RUSTERM_SSH_PROXY and proxy access. Direct connection disabled.", "Проверь RUSTERM_SSH_PROXY и доступ к прокси. Прямое подключение отключено.";
     jump_failed: "Could not connect through the jump host. Check the SSH tab and its forwarding permissions.", "Не удалось подключиться через промежуточный сервер. Проверь вкладку SSH и разрешение на проброс портов.";
     split_panes: "Show two terminals (Ctrl+Shift+E)", "Два терминала (Ctrl+Shift+E)";
     join_panes: "Show one terminal (Ctrl+Shift+E)", "Один терминал (Ctrl+Shift+E)";

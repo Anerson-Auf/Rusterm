@@ -21,6 +21,9 @@ pub enum SshError {
     #[error("Private key reader stopped")]
     KeyReaderStopped,
 
+    #[error("invalid SSH proxy or tunnel refused")]
+    ProxyFailed,
+
     #[error("connection timed out")]
     ConnectionTimeout,
 

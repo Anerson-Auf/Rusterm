@@ -322,6 +322,19 @@ impl Workspace {
             .when(self.form.file_only, |d| {
                 d.child(muted(cx).child(tr::sftp_no_shell()))
             })
+            .map(|form| match rusterm_session::Proxy::configured() {
+                Ok(None) => form,
+                Ok(Some(proxy)) => form.child(muted(cx).truncate().child(format!(
+                    "{}  {}",
+                    tr::ssh_proxy(),
+                    proxy.label()
+                ))),
+                Err(_) => form.child(
+                    div()
+                        .text_color(rgb(colors(cx).error))
+                        .child(tr::proxy_failed()),
+                ),
+            })
             .children(self.jump_path(cx))
             .child(
                 row()
