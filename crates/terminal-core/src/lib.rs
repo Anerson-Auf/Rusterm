@@ -1,4 +1,5 @@
 mod find;
+pub use find::Search;
 mod frame;
 mod keys;
 mod mouse;
@@ -93,6 +94,7 @@ pub struct Screen {
     parser: Processor,
     replies: Arc<Mutex<Replies>>,
     frame: frame::Frame,
+    search_epoch: Option<Arc<()>>,
 }
 
 pub const BACKGROUND: u32 = 0x0d0d0d;
@@ -144,6 +146,7 @@ impl Default for Screen {
             ),
             parser: Processor::new(),
             frame: frame::Frame::default(),
+            search_epoch: None,
             replies,
         }
     }
@@ -181,6 +184,7 @@ impl Screen {
             return false;
         }
         self.replies.lock().unwrap().size = size;
+        self.search_epoch = None;
         self.term.resize(size);
         self.frame.focus = None;
         true
@@ -212,7 +216,10 @@ impl Screen {
     }
 
     pub fn feed(&mut self, data: &[u8]) -> Vec<u8> {
-        self.frame.dirty |= !data.is_empty();
+        if !data.is_empty() {
+            self.frame.dirty = true;
+            self.search_epoch = None;
+        }
         self.parser.advance(&mut self.term, data);
         std::mem::take(&mut self.replies.lock().unwrap().bytes)
     }
@@ -227,6 +234,7 @@ impl Screen {
         if self.update_deadline().is_none() {
             return Vec::new();
         }
+        self.search_epoch = None;
         self.parser.stop_sync(&mut self.term);
         self.frame.dirty = true;
         std::mem::take(&mut self.replies.lock().unwrap().bytes)
