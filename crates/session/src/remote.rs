@@ -98,6 +98,11 @@ async fn connect(
             fingerprint: fingerprint.clone(),
         },
         (Some(LoginKey::Interactive { .. }), _) => AuthMethod::KeyboardInteractive,
+        (Some(LoginKey::Certificate { key, certificate }), _) => AuthMethod::Certificate {
+            path: key.clone(),
+            certificate: certificate.clone(),
+            passphrase: (!secret.is_empty()).then(|| std::mem::take(&mut *secret)),
+        },
         (Some(LoginKey::File(path)), _) => AuthMethod::PrivateKey {
             path: path.clone(),
             passphrase: (!secret.is_empty()).then(|| std::mem::take(&mut *secret)),

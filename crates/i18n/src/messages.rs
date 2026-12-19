@@ -84,6 +84,11 @@ labels! {
     shortcuts_changed: "The shortcuts changed in another window. Reopen this page.", "Сочетания изменились в другом окне. Откройте настройки заново.";
     host_hint: "example.org or IP address", "example.org или IP";
     user_hint: "Username", "Имя пользователя";
+    certificate: "SSH certificate", "SSH-сертификат";
+    certificate_optional: "User certificate (optional)", "Сертификат пользователя (необязательно)";
+    certificate_hint: "OpenSSH certificate file", "Файл сертификата OpenSSH";
+    certificate_error: "Check the user certificate, its dates and the selected private key.", "Проверь сертификат пользователя, срок действия и выбранный приватный ключ.";
+    certificate_paths: "Choose separate absolute paths for the private key and certificate.", "Укажи разные абсолютные пути к ключу и сертификату.";
     key_hint: "Private key path", "Путь к приватному ключу";
     secret_hint: "Not saved", "Не сохраняется";
     invalid_port: "Enter a port from 1 to 65535", "Порт должен быть числом от 1 до 65535";

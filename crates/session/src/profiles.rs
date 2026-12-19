@@ -96,6 +96,10 @@ mod tests {
 #[serde(untagged, deny_unknown_fields)]
 pub enum LoginKey {
     File(PathBuf),
+    Certificate {
+        key: PathBuf,
+        certificate: PathBuf,
+    },
     Interactive {
         keyboard_interactive: bool,
     },
@@ -133,6 +137,14 @@ impl Profile {
                 && !self.user.chars().any(char::is_control),
             tr::invalid_host()
         );
+        if let Some(LoginKey::Certificate { key, certificate }) = &self.key {
+            ensure!(
+                key != certificate
+                    && rusterm_sftp_engine::local::absolute(key)
+                    && rusterm_sftp_engine::local::absolute(certificate),
+                tr::certificate_paths()
+            );
+        }
         if let Some(LoginKey::Interactive {
             keyboard_interactive,
         }) = &self.key

@@ -32,6 +32,12 @@ A saved name must match one entry exactly. An address can omit the username or p
 
 On first launch, check the connection form and choose Connect. If Rusterm is already running on Windows, the same executable in the same logon session can send a request to its open window. Choose Fill form to replace the current connection draft or dismiss the request to keep it. A request never starts an SSH session on arrival.
 
+## OpenSSH user certificates
+
+Select a private key, then choose its user certificate in the optional field below it. Use absolute paths to separate files, for example `id_ed25519` and `id_ed25519-cert.pub`. Enter the key passphrase if required. Saved profiles remember both paths. Portable exports omit both.
+
+Rusterm reads the files after host key verification. It checks the certificate type, signature, validity interval and matching public key before offering it. The server decides which issuers and principals to accept. Failure stops this login. Clear the certificate field to use the key alone.
+
 ## Interactive sign-in
 
 If the server uses keyboard-interactive as its first login method, select Prompts in the SSH form. For a password or key followed by a verification code, choose your usual password or key instead. Rusterm shows the extra step when the server accepts the first factor and requests keyboard-interactive.

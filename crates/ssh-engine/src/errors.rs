@@ -18,6 +18,8 @@ pub enum SshError {
     AgentSigningFailed,
     #[error("saved password unavailable for this login")]
     PasswordUnavailable,
+    #[error("invalid SSH user certificate")]
+    CertificateInvalid,
     #[error("Private key reader stopped")]
     KeyReaderStopped,
 

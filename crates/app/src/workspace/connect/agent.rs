@@ -186,6 +186,9 @@ impl Workspace {
             field.set_value("", w, cx);
         });
         self.form
+            .certificate
+            .update(cx, |field, cx| field.set_value("", w, cx));
+        self.form
             .key
             .update(cx, |field, cx| field.set_value("", w, cx));
     }
