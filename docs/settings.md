@@ -10,7 +10,7 @@ The file is limited to 16 KiB. Rusterm rejects incomplete settings, unknown fiel
 
 ## Changing the language
 
-Choose the globe in the tab bar to switch languages in all windows. An open command palette keeps your query and searches the translated command names again. Snippet searches, remote filenames and unsaved editor text stay in place.
+Choose the globe in the tab bar to switch languages in all windows. An open command palette keeps your query and searches the translated command names again. Snippet searches, remote filenames and unsaved editor text stay in place. If you have a broadcast open, the jump host label changes in both the recipient list and the preview. Your selected sessions stay checked.
 
 ## Storage
 

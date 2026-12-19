@@ -12,25 +12,23 @@ mod view;
 struct Recipient {
     id: SessionId,
     tab: usize,
-    label: String,
+    destination: SharedString,
+    route: String,
     selected: bool,
 }
 
 impl Recipient {
     fn from_tab(t: &Tab) -> Option<Self> {
         let p = t.profile.as_ref().filter(|_| t.shell_ready())?;
-        let mut label = format!("#{}   {}@{}", t.id, p.user, p.endpoint());
-        if !t.options.via.is_empty() {
-            let path = t
-                .options
-                .via
-                .iter()
-                .map(|h| h.label())
-                .collect::<Vec<_>>()
-                .join(" → ");
-            label.push_str(&format!("   {} {path}", tr::jump_via()));
-        }
-        if label.chars().any(|c| {
+        let destination = format!("#{}   {}@{}", t.id, p.user, p.endpoint());
+        let route = t
+            .options
+            .via
+            .iter()
+            .map(|h| h.label())
+            .collect::<Vec<_>>()
+            .join(" → ");
+        if destination.chars().chain(route.chars()).any(|c| {
             c.is_control()
                 || matches!(c,
                     '\u{061c}' | '\u{200e}' | '\u{200f}' |
@@ -42,9 +40,18 @@ impl Recipient {
         Some(Self {
             id: t.session.id,
             tab: t.id,
-            label,
+            destination: destination.into(),
+            route,
             selected: false,
         })
+    }
+
+    fn label(&self) -> SharedString {
+        if self.route.is_empty() {
+            self.destination.clone()
+        } else {
+            format!("{}   {} {}", self.destination, tr::jump_via(), self.route).into()
+        }
     }
 
     fn session<'a>(&self, tabs: &'a [Tab]) -> Option<&'a Session> {

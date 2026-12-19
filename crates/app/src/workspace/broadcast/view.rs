@@ -7,6 +7,7 @@ impl Workspace {
         let entry = &form.tabs[i];
         let theme = colors(cx);
         let id = entry.id;
+        let label = entry.label();
         let online = entry.session(&self.tabs).is_some();
         let selected = entry.selected;
         row()
@@ -15,7 +16,7 @@ impl Workspace {
             .px_2()
             .rounded_md()
             .role(Role::Button)
-            .aria_label(entry.label.clone())
+            .aria_label(label.clone())
             .aria_selected(selected)
             .when(form.cursor == i, |d| d.bg(rgb(theme.selection)))
             .cursor_pointer()
@@ -33,13 +34,7 @@ impl Workspace {
                     theme.muted
                 })),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .child(entry.label.clone()),
-            )
+            .child(div().min_w_0().flex_1().truncate().child(label))
             .when(!online, |d| {
                 d.child(
                     muted(cx)
@@ -172,9 +167,9 @@ impl Workspace {
                             .overflow_y_scroll()
                             .gap_1()
                             .children(
-                                recipients.iter().map(|&i| {
-                                    div().flex_shrink_0().child(form.tabs[i].label.clone())
-                                }),
+                                recipients
+                                    .iter()
+                                    .map(|&i| div().flex_shrink_0().child(form.tabs[i].label())),
                             ),
                     )
                     .child(

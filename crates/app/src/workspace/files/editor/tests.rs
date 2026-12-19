@@ -191,6 +191,7 @@ fn concurrent_same_size_write_keeps_the_draft_and_allows_save_as(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn language_change_preserves_the_filename_and_unsaved_text(cx: &mut TestAppContext) {
+    let _language = crate::workspace::tests::lock_language();
     let (_rt, _disk, view, handle) = open(cx, true, false);
     let original = tr::Language::current();
     let next = match original {
@@ -207,10 +208,7 @@ fn language_change_preserves_the_filename_and_unsaved_text(cx: &mut TestAppConte
             v.refresh_text(tr::Preference::Fixed(next), w, cx)
         });
         w.render_frame(cx);
-        let hint = w.find("text-name").placeholder().map(str::to_owned);
-        let expected = tr::file_name();
-        original.activate();
-        assert_eq!(hint.as_deref(), Some(expected));
+        assert_eq!(w.find("text-name").placeholder(), Some(tr::file_name()));
         w.input(".txt", cx);
         let editor = view.read(cx).text_editor.as_ref().unwrap();
         assert_eq!(editor.filename.read(cx).value().as_ref(), "новый.txt");
