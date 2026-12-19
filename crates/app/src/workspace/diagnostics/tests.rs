@@ -154,6 +154,18 @@ fn loopback_metrics_do_not_disclose_shell_text_or_host(cx: &mut TestAppContext) 
         let ram = w.find("monitor-ram").label().unwrap().to_string();
         let disk = w.find("monitor-disk").label().unwrap().to_string();
         assert!(
+            w.find("monitor-ram-history")
+                .label()
+                .unwrap()
+                .contains("93%")
+        );
+        assert!(
+            !w.find("monitor-cpu-history")
+                .label()
+                .unwrap()
+                .contains("0%")
+        );
+        assert!(
             ram.contains("93%") && ram.contains(tr::monitor_high()),
             "{ram}"
         );

@@ -57,6 +57,54 @@ fn metric(
         .test_support()
 }
 
+fn history(
+    id: &'static str,
+    label: &'static str,
+    samples: &[rusterm_session::monitor::Load],
+    value: fn(&rusterm_session::monitor::Load) -> Option<u8>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    use rusterm_session::monitor::SAMPLES;
+    let peak = samples
+        .iter()
+        .filter_map(&value)
+        .max()
+        .map(|n| tr::monitor_peak(n as usize))
+        .unwrap_or_else(|| tr::diag_no_sample().into());
+    let theme = colors(cx);
+    column()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .role(Role::Status)
+        .aria_label(format!("{label}  {peak}"))
+        .child(muted(cx).truncate().child(format!("{label}  {peak}")))
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap(px(1.))
+                .h(px(32.))
+                .w_full()
+                .children((0..SAMPLES).map(|i| {
+                    let percent = i
+                        .checked_sub(SAMPLES - samples.len())
+                        .and_then(|n| value(&samples[n]));
+                    let color = match percent {
+                        Some(90..) => theme.error,
+                        Some(_) => theme.palette.accent,
+                        None => theme.border,
+                    };
+                    div()
+                        .flex_1()
+                        .h(px((f32::from(percent.unwrap_or_default()) * 0.32).max(1.)))
+                        .bg(rgb(color))
+                })),
+        )
+        .test_support()
+}
+
 pub(super) fn section(
     tab: &Tab,
     panel: &Panel,
@@ -188,6 +236,25 @@ pub(super) fn section(
             Some(stats.memory.percent()),
             cx,
         ))
+        .child(
+            row()
+                .gap_3()
+                .flex_shrink_0()
+                .child(history(
+                    "monitor-cpu-history",
+                    "CPU",
+                    &stats.history,
+                    |s| s.cpu,
+                    cx,
+                ))
+                .child(history(
+                    "monitor-ram-history",
+                    tr::monitor_ram(),
+                    &stats.history,
+                    |s| Some(s.memory),
+                    cx,
+                )),
+        )
         .child(metric(
             "monitor-disk",
             tr::monitor_disk(),

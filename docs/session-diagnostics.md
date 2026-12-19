@@ -12,6 +12,8 @@ Each sample uses a separate SSH exec channel and runs `head -n 1 /proc/stat && c
 
 CPU excludes idle and I/O wait. Memory in use is total minus available. Root disk usage divides used blocks by total blocks. Network rates sum non-loopback interfaces. A counter reset or interface change can leave one interval blank. Uptime comes from `/proc/uptime`. Choose Mounts and interfaces to reveal individual mount points and interface names for this session. The list includes up to 64 local filesystem rows from `df`. Rates for a new interface appear after its second sample. The report excludes mount points, interface names and command output.
 
+The CPU and memory charts show the last 30 readings. New samples appear on the right. The label shows the highest value still in the chart. The first CPU reading has no previous sample and is left blank. Stopping or restarting the monitor clears both charts.
+
 ### Processes
 
 Choose Processes while monitoring to request up to 25 processes sorted by CPU use. This restarts sampling. The additional command is `LC_ALL=C ps -eo pid=,pcpu=,rss=,comm= --sort=-pcpu 2>/dev/null | head -n 25`. It reads the executable name without command arguments. CPU is the lifetime average reported by `ps` and may exceed 100% on multicore systems. Memory is the resident set size. Choose Processes again to stop requesting this list.
