@@ -2,7 +2,7 @@
 
 Select SFTP only on the connection form, choose a server and sign in. The file browser opens with local and remote folders side by side. This works for accounts restricted to SFTP. Rusterm requests the SFTP subsystem without a PTY, a shell or tmux. If the server refuses, the tab shows the error.
 
-For a large transfer while working in a terminal, press `Ctrl+Shift+P` in the SSH tab and choose Open a separate SFTP connection. Check the prefilled host, port, account and jump route, then sign in. Start the copy in the new tab. Your shell and existing transfers stay where they are. Closing a shared jump host still disconnects both tabs.
+For a large transfer while working in a terminal, choose the folder button in the Transfers header. You can also press `Ctrl+Shift+P` in the SSH tab and choose Open a separate SFTP connection. Check the prefilled host, port, account and jump route, then sign in. Start the copy in the new tab. Your shell and existing transfers stay where they are. Closing a shared jump host still disconnects both tabs.
 
 The new connection checks the host key independently and starts with an empty password field. For a direct login you can explicitly select an existing saved password. Use a regular SSH login to save a new one. File-only sign-ins stay out of Recent and do not authorize equipment checks.
 

@@ -511,6 +511,16 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             w.render_frame(cx);
             assert!(view.read(cx).file_layout.collapsed());
             assert!(w.find("pause-transfer").bounds().right() <= w.find("stop").bounds().left());
+            assert!(w.find("separate-transfer").bounds().right() <= px(width));
+            w.click("separate-transfer", cx);
+            w.render_frame(cx);
+            assert!(view.read(cx).form.file_only);
+            assert_eq!(view.read(cx).tabs.len(), 1);
+            assert_eq!(w.find("host").value(), Some("node-01"));
+            assert!(view.read(cx).tabs[0].files.transferring());
+            w.click(("tab", 0usize), cx);
+            w.render_frame(cx);
+            assert!(view.read(cx).current().unwrap().files.transferring());
             w.click("stop", cx);
             assert!(
                 view.read(cx)
