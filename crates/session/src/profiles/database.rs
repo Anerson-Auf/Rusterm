@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+pub mod bookmarks;
 mod host_key;
 pub mod layout;
 pub mod settings;

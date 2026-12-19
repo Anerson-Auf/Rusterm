@@ -1,5 +1,6 @@
 mod actions;
 mod activity;
+mod bookmarks;
 mod cache;
 mod crumbs;
 #[cfg(test)]
@@ -46,6 +47,7 @@ pub(super) struct Browser {
     queue: Queue,
     conflict: Conflict,
     choosing_conflict: bool,
+    bookmarks: Option<bookmarks::Panel>,
     checking_drop: Option<Task<()>>,
     drop_review: Option<transfer::DropReview>,
     activity: activity::Activity,
@@ -122,6 +124,7 @@ impl Browser {
             queue: Queue::default(),
             conflict: Conflict::Stop,
             choosing_conflict: false,
+            bookmarks: None,
             checking_drop: None,
             drop_review: None,
             activity: Default::default(),
@@ -161,10 +164,12 @@ impl Browser {
 
     pub(super) fn close_location(&mut self) {
         self.location = None;
+        self.bookmarks = None;
     }
 
     pub(super) fn editing(&self) -> bool {
         self.drop_review.is_some()
+            || self.bookmarks.is_some()
             || self.draft.is_some()
             || self.location.is_some()
             || self.remote_filter.is_some()
@@ -176,6 +181,7 @@ impl Browser {
 
     pub(super) fn busy(&self) -> bool {
         self.drop_review.is_some()
+            || self.bookmarks.is_some()
             || self.checking_drop.is_some()
             || self.pending.is_some()
             || self.local.loading
@@ -480,6 +486,7 @@ impl Workspace {
                 row()
                     .child(div().min_w_0().flex_1().truncate().child(tr::server()))
                     .child(self.filter_button(browser, Side::Remote, cx))
+                    .child(self.bookmark_button(tab, Side::Remote, cx))
                     .child(
                         Button::new("upload")
                             .small()

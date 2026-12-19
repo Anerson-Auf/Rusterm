@@ -808,6 +808,11 @@ impl Workspace {
         {
             return;
         }
+        if self.bookmark_key(k, w, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         let action = binding(k, cx);
         if action == Some(Binding::Settings) && self.commands_allowed() {
             self.open_shortcuts(w, cx);
