@@ -27,6 +27,7 @@ pub(super) struct Form {
     agent: Option<agent::Picker>,
     interactive: bool,
     pub(super) via: JumpRoute,
+    launch: Option<jump::Launch>,
     pub(super) file_only: bool,
     #[cfg(windows)]
     remember: bool,
@@ -53,6 +54,7 @@ impl Form {
             agent: None,
             interactive: false,
             via: JumpRoute::default(),
+            launch: None,
             file_only: false,
             #[cfg(windows)]
             remember: false,
@@ -90,6 +92,10 @@ impl Form {
             .detach();
         }
         form
+    }
+
+    pub(super) fn cancel_route(&mut self) {
+        self.launch = None;
     }
 
     pub(super) fn refresh_language(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {
@@ -175,6 +181,16 @@ impl Workspace {
                 return;
             }
         };
+        if self
+            .form
+            .launch
+            .as_ref()
+            .is_some_and(|launch| !launch.matches(&self.form, &profile))
+        {
+            self.form.error = Some(tr::jump_edited().into());
+            cx.notify();
+            return;
+        }
         if self.store.replacing_key(Some(&profile)) {
             self.form.error = Some(tr::host_saving().into());
             cx.notify();
@@ -207,7 +223,11 @@ impl Workspace {
             self.form.remember = false;
             self.form.vault_notice = false;
         }
+        let launch = self.form.launch.take();
         self.start_login(target, pending, gateway, w, cx);
+        if let Some(launch) = launch {
+            launch.wait_for_hop(self, w, cx);
+        }
     }
 
     pub(super) fn load_profile(
@@ -286,7 +306,9 @@ impl Workspace {
             .gap_3()
             .child(
                 row()
-                    .child(self.connection_modes(cx))
+                    .when(self.form.launch.is_none(), |row| {
+                        row.child(self.connection_modes(cx))
+                    })
                     .child(div().flex_1())
                     .when(!wide, |bar| {
                         bar.child(

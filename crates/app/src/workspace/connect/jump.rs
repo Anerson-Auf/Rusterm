@@ -1,4 +1,6 @@
 use super::*;
+mod launch;
+pub(super) use launch::Launch;
 use rusterm_session::{Gateway, Hop, SessionId};
 
 #[derive(Default, Clone)]
@@ -54,6 +56,9 @@ impl Workspace {
     }
 
     pub(super) fn jump_path(&self, cx: &Context<Self>) -> Option<Div> {
+        if self.form.launch.is_some() {
+            return self.route_progress(cx);
+        }
         let via = &self.form.via;
         if via.path.is_empty() {
             return None;
@@ -91,7 +96,17 @@ impl Workspace {
                     ),
                 )
                 .when(via.choose(&self.tabs).is_none(), |d| {
-                    d.child(
+                    d.when(via.selected.is_none(), |d| {
+                        d.child(
+                            Button::new("open-route")
+                                .small()
+                                .primary()
+                                .disabled(self.storage_error.is_some())
+                                .label(tr::jump_open())
+                                .on_click(cx.listener(|this, _, w, cx| this.open_route(w, cx))),
+                        )
+                    })
+                    .child(
                         muted(cx)
                             .text_color(rgb(colors(cx).error))
                             .child(tr::jump_missing()),

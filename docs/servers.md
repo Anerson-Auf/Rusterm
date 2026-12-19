@@ -49,7 +49,11 @@ For a manual connection without a selected server, use Save in Windows to rememb
 
 Rusterm opens an SSH channel on the existing connection. The last jump host resolves the destination address. Each server has its own login, shell and host key check. Up to four different jump hosts can precede the destination. Closing a jump tab disconnects its children. Closing a child leaves its parent running.
 
-Save a server from this form to remember the route. Open the intermediary tabs in order in the same window before using the saved destination. If the route is unavailable, Connect remains disabled. To clear the route and any typed password, select Use a direct connection. Duplicating a tab keeps its route and opens the form with an empty password. A restored layout retains the route and opens no network connections.
+Save a server from this form to remember the route. Choose Open route on the destination to reuse the longest matching chain in this window. Rusterm opens the remaining hops in order and returns to the destination. A single matching saved profile supplies the login method for a hop. Agent and keyboard-interactive logins start automatically. Enter a password or key passphrase on the relevant step. Opening the route clears any password in the destination form.
+
+Verify each key and answer each server's prompts separately. Cancel on a hop form to return to the destination. Switching tabs stops the sequence. Connected tabs stay open. You can still open the intermediary tabs manually. Connect remains disabled until the whole route is available.
+
+To clear the route and any typed password, select Use a direct connection. Duplicating a tab keeps its route and opens the form with an empty password. A restored layout retains the route and opens no network connections.
 
 Jump destinations stay out of Recent and do not authorize device checks. Use manual credentials, a key, an agent or interactive prompts for the destination. Saved Windows passwords are for direct connections only. Forget the saved password before changing a server to a jump route.
 

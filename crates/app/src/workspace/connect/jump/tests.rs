@@ -278,3 +278,183 @@ fn changed_destination_key_does_not_close_the_jump_host(cx: &mut TestAppContext)
     });
     wait(cx, &rt, &view, |v| v.manager.active() == 0);
 }
+
+fn saved(profile: Profile, via: Vec<Hop>) -> rusterm_session::ServerChange {
+    let mut server = rusterm_session::Server {
+        options: Default::default(),
+        name: profile.label(),
+        folder: String::new(),
+        tags: vec![],
+        favorite: false,
+        color: None,
+        profile,
+    };
+    server.options.via = via;
+    rusterm_session::ServerChange::Save(None, server)
+}
+
+#[gpui_kit::test]
+fn saved_route_reuses_a_verified_prefix_after_cancelled_mfa(cx: &mut TestAppContext) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (end, end_key) = rt.block_on(hop(None, 1));
+    let (middle, middle_key) = rt.block_on(hop(Some(end), 3));
+    let (entry, entry_key) = rt.block_on(hop(Some(middle), 1));
+    let source = profile("127.0.0.1", entry);
+    let mut proxy = profile("inside.test", middle);
+    proxy.key = Some(rusterm_session::LoginKey::Interactive {
+        keyboard_interactive: true,
+    });
+    let target = profile("inside.test", end);
+    let route = vec![Hop::from(&source), Hop::from(&proxy)];
+    let dir = tempfile::tempdir().unwrap();
+    let open = || Profiles::open_with_store(dir.path(), None).unwrap();
+    let mut writer = open().writer.unwrap();
+    writer.trust(&source, &entry_key).unwrap();
+    writer.trust(&target, &end_key).unwrap();
+    writer
+        .edit(saved(proxy.clone(), route[..1].to_vec()))
+        .unwrap();
+    writer.edit(saved(target.clone(), route.clone())).unwrap();
+    drop(writer);
+    let profiles = open();
+    let id = profiles
+        .saved
+        .iter()
+        .find(|s| s.server.profile == target)
+        .unwrap()
+        .id;
+    let (view, handle) = first(cx, profiles, &rt);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| v.choose_server(id, w, cx));
+        w.render_frame(cx);
+        w.click("secret", cx);
+        w.input("only-for-destination", cx);
+        w.click("open-route", cx);
+        w.render_frame(cx);
+        assert!(w.find("cancel-route").visible());
+        assert_eq!(view.read(cx).form.profile(cx).unwrap(), source);
+        assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+        w.click("connect", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| {
+        v.current().is_some_and(|t| t.trust.is_some())
+    });
+    let first_id = cx
+        .update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            let v = view.read(cx);
+            assert_eq!(v.tabs.len(), 2);
+            assert_eq!(v.tabs[1].trust.as_ref().unwrap().0, middle_key);
+            let first_id = v.tabs[0].session.id;
+            w.click("trust", cx);
+            first_id
+        })
+        .unwrap();
+    let challenge = |v: &Workspace| v.current().is_some_and(|t| t.challenge.is_some());
+    wait(cx, &rt, &view, challenge);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("login-cancel", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| {
+        v.manager.active() == 1 && v.tabs.len() == 1
+    });
+    cx.update_window(handle, |_, w, cx| {
+        assert_eq!(view.read(cx).tabs[0].session.id, first_id);
+        view.update(cx, |v, cx| v.choose_server(id, w, cx));
+        w.render_frame(cx);
+        w.click("open-route", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, challenge);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).tabs.len(), 2);
+        w.click("login-continue", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, challenge);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(("answer", 0usize), cx);
+        w.input("test-account", cx);
+        w.click(("answer", 1usize), cx);
+        w.input("test-code", cx);
+        w.click("login-continue", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| v.active.is_none() && v.tabs.len() == 2);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let v = view.read(cx);
+        assert_eq!(v.form.profile(cx).unwrap(), target);
+        assert_eq!(v.form.via.path, route);
+        assert!(v.form.secret.read(cx).value().is_empty());
+        w.click("connect", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, ready);
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.manager.active(), 3);
+        assert_eq!(v.current().unwrap().server_id, Some(id));
+        assert_eq!(v.current().unwrap().options.via, route);
+        v.tabs[0].session.disconnect();
+    });
+    wait(cx, &rt, &view, |v| v.manager.active() == 0);
+}
+
+#[gpui_kit::test]
+fn route_stops_at_an_edited_address_or_changed_jump_key(cx: &mut TestAppContext) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (entry, _) = rt.block_on(hop(None, 1));
+    let source = profile("127.0.0.1", entry);
+    let dest = profile("inside.test", 22);
+    let dir = tempfile::tempdir().unwrap();
+    let open = || Profiles::open_with_store(dir.path(), None).unwrap();
+    open().writer.unwrap().trust(&source, "obsolete").unwrap();
+    let (view, handle) = first(cx, open(), &rt);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.load_profile(&dest, w, cx);
+            v.form.file_only = true;
+            v.form.via = super::Route::saved(vec![Hop::from(&source)]);
+        });
+        w.render_frame(cx);
+        w.click("open-route", cx);
+        w.render_frame(cx);
+        w.click("user", cx);
+        w.input("x", cx);
+        w.click("connect", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).form.error.is_some());
+        assert_eq!(view.read(cx).manager.active(), 0);
+        w.click("cancel-route", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).form.profile(cx).unwrap(), dest);
+        assert!(view.read(cx).form.file_only);
+        w.click("open-route", cx);
+        w.render_frame(cx);
+        w.click("connect", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| {
+        v.current().is_some_and(|t| t.state.closed())
+    });
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.tabs.len(), 1);
+        assert!(
+            matches!(&v.tabs[0].state, SessionState::Failed(e) if e.kind==Failure::HostKeyChanged)
+        );
+        assert!(v.form.launch.is_none());
+    });
+}
