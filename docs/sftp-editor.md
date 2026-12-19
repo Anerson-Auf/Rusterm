@@ -22,6 +22,8 @@ The last comparison and rename are separate requests. Another writer can still r
 
 For files larger than 256 KiB, choose View log from the remote file menu. Rusterm reads the last 64 KiB first. Use Home and End to read the beginning or end, Page Up and Page Down to read adjacent blocks, and F5 to fetch the latest output. Escape closes the viewer. The byte range is zero-based and excludes its upper bound.
 
-The viewer is read-only. Scroll within each block to see its lines. Long lines may span blocks. Block boundaries preserve UTF-8 characters and CRLF pairs. If a read fails, the last loaded block stays visible. Choose Follow to check for new output every two seconds. Pause, navigate manually or close the viewer to stop polling. A read error also stops polling.
+The viewer is read-only. Scroll within each block to see its lines. Long lines may span blocks. Block boundaries preserve UTF-8 characters and CRLF pairs. If a read fails, the last loaded block stays visible. Press Ctrl+F and Enter to search from the beginning. Search is literal and case sensitive. It highlights the matching line, including matches split between blocks. Enter finds the next occurrence. After 64 blocks without a match, press Enter to continue. Escape cancels the search and returns to the log.
+
+Choose Follow to check for new output every two seconds. Pause, navigate manually or close the viewer to stop polling. A read error also stops polling.
 
 When the length and the last 32 bytes are unchanged, the viewer keeps the current block. A shorter file or changed bytes at the previous end trigger a rotation notice. Replacement with the same suffix and length can go undetected. F5 always fetches a fresh block. Following shows the latest 64 KiB, so rapid output can move past the visible block between checks.
