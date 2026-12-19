@@ -114,6 +114,13 @@ impl Workspace {
     ) {
         self.language.selection = choice;
         self.form.refresh_language(w, cx);
+        self.refresh_command_language(w, cx);
+        if let Some(library) = &self.snippets {
+            library.refresh_language(w, cx);
+        }
+        if let Some(editor) = &self.text_editor {
+            editor.refresh_language(w, cx);
+        }
         if let Some(find) = &self.find {
             find.refresh_language(w, cx);
         }

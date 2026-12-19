@@ -31,6 +31,16 @@ pub(in crate::workspace) struct Editor {
 }
 
 impl Editor {
+    pub(in crate::workspace) fn refresh_language(
+        &self,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        self.filename.update(cx, |input, cx| {
+            input.set_placeholder(tr::file_name(), w, cx)
+        });
+    }
+
     fn modified(&self, cx: &App) -> bool {
         self.original
             .as_ref()

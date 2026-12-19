@@ -8,6 +8,10 @@ Import opens a side-by-side preview. Check the shortcuts, especially the ones fo
 
 The file is limited to 16 KiB. Rusterm rejects incomplete settings, unknown fields, duplicate shortcuts and reserved keys. It leaves out server profiles, credentials, trust decisions, snippets, session contents and startup layouts.
 
+## Changing the language
+
+Choose the globe in the tab bar to switch languages in all windows. An open command palette keeps your query and searches the translated command names again. Snippet searches, remote filenames and unsaved editor text stay in place.
+
 ## Storage
 
 Rusterm reads the previous `language`, `palette.json` and `shortcuts.json` files in `%LOCALAPPDATA%\Rusterm` until the first successful settings save. It keeps those files in place. Subsequent launches use the settings row in `profiles.sqlite3`. If that row is unreadable, Rusterm shows a warning and uses the previous files or defaults. You can still access your saved connections.
