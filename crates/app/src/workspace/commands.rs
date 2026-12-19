@@ -16,6 +16,7 @@ enum Action {
     Snippets,
     Broadcast,
     Jump,
+    Record,
     Appearance,
     Shortcuts,
     Settings,
@@ -53,6 +54,7 @@ impl Action {
             Self::Snippets => tr::snippets(),
             Self::Broadcast => tr::broadcast(),
             Self::Jump => tr::jump_start(),
+            Self::Record => tr::record_title(),
             Self::Appearance => tr::appearance(),
             Self::Language => tr::switch_language(),
             Self::Shortcuts => tr::shortcuts(),
@@ -92,6 +94,7 @@ impl Action {
             Self::Snippets => ("snippets commands шаблоны команды", SquareTerminal, None),
             Self::Broadcast => ("broadcast рассылка", SquareTerminal, None),
             Self::Jump => ("proxyjump bastion промежуточный", Globe, None),
+            Self::Record => ("record output запись вывода", SquareTerminal, None),
             Self::Appearance => ("font theme color", Palette, None),
             Self::Diagnostics => (
                 "diagnostics performance latency stats метрики задержки",
@@ -274,6 +277,9 @@ impl Workspace {
                     && (tab.state.ready() || tab.state.closed())
                 {
                     add(Action::Find);
+                    if tab.shell_ready() && tab.capture.is_none() {
+                        add(Action::Record);
+                    }
                     if self.has_split(tab.id) {
                         add(Action::Zoom);
                     }
@@ -384,6 +390,7 @@ impl Workspace {
                 }
             }
             Action::Local => self.start(Target::Local, w, cx),
+            Action::Record => self.ask_to_record(cx),
             Action::Appearance => self.open_colors(w, cx),
             Action::Shortcuts => self.open_shortcuts(w, cx),
             Action::Settings => self.open_settings(w, cx),

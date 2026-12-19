@@ -613,6 +613,7 @@ impl Workspace {
         }
         column()
             .flex_1()
+            .when_some(self.recording_bar(tab, cx), |d, bar| d.child(bar))
             .when_some(tab.error.clone(), |d, e| {
                 d.child(
                     row()

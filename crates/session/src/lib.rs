@@ -10,6 +10,8 @@ pub use events::SessionEvents;
 mod input;
 mod local;
 pub mod monitor;
+mod recording;
+pub use recording::Recording;
 mod state;
 mod tmux;
 use input::InputReader;

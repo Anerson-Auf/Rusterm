@@ -15,6 +15,7 @@ pub(crate) mod language;
 mod navigation;
 mod panes;
 mod paste;
+mod recording;
 pub(crate) mod settings;
 mod shortcuts;
 use shortcuts::{Binding, Hint, binding};
@@ -85,6 +86,7 @@ struct Tab {
     metrics: diagnostics::Metrics,
     state: SessionState,
     had_shell: bool,
+    capture: Option<recording::Capture>,
     saving: bool,
     error: Option<String>,
     trust: Option<(String, tokio::sync::oneshot::Sender<()>)>,
@@ -120,6 +122,7 @@ impl Tab {
             metrics: Default::default(),
             screen: terminal::Worker::new(screen),
             had_shell: false,
+            capture: None,
             saving: false,
             error: None,
             trust: None,
@@ -448,6 +451,7 @@ impl Workspace {
             tab.server_id = server_id;
             tab.options = options;
             tab.save_password = save_password;
+            tab.capture = None;
             tab.session = session;
             tab.metrics = Default::default();
             tab.tunnels = Default::default();
@@ -553,6 +557,9 @@ impl Workspace {
                                     this.store.save(tab, None);
                                 }
                             } else if state.closed() {
+                                if let Some(capture) = &mut tab.capture {
+                                    capture.stop();
+                                }
                                 tab.save_password = None;
                                 tab.trust = None;
                                 tab.challenge = None;
@@ -579,6 +586,9 @@ impl Workspace {
                                 &mut pending,
                             );
                             let mut tracker = folders.take();
+                            if let Some(capture) = &mut tab.capture {
+                                capture.output(&packets);
+                            }
                             parse = Some(cx.background_executor().spawn(async move {
                                 let count = packets.iter().map(|p| p.len() as u64).sum::<u64>();
                                 let start = std::time::Instant::now();
@@ -679,6 +689,9 @@ impl Workspace {
                     tab.save_password = None;
                     tab.tunnels.clear();
                     tab.error = tab.state.message().map(String::from);
+                    if let Some(capture) = &mut tab.capture {
+                        capture.stop();
+                    }
                     tab.trust = None;
                     tab.challenge = None;
                     tab.files.layout = files::Layout::Terminal;
