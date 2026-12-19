@@ -42,6 +42,8 @@ On first use Rusterm imports `profiles.json`, keeps the original and saves a [ba
 | Open the connection form | `Ctrl+Shift+T` |
 | Search servers in the connection form | `Ctrl+F` |
 | Next or previous tab | `Ctrl+Tab` or `Ctrl+Shift+Tab` |
+| Show two open terminals or return to one | `Ctrl+Shift+E` |
+| Focus the other terminal pane | `F6` |
 | Close the active tab | `Ctrl+Shift+W` |
 | Copy the selection | `Ctrl+Shift+C` |
 | Paste | `Ctrl+Shift+V` or `Shift+Insert` |

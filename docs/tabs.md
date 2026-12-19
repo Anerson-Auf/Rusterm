@@ -4,6 +4,16 @@ Use the pin beside a tab name to move it to the front. Pinning keeps the current
 
 Drag a tab label onto another tab in the same group to put it in that position. Use the pin button to change groups. The pin replaces the close button on a pinned tab. Right-click a tab for Pin, Duplicate or Close. Duplicating an SSH tab reopens its connection form with the password field empty.
 
+## Work in two terminals
+
+Use the quick split for two ungrouped tabs. To keep a layout while switching to another session, use Split right or Split below instead.
+
+Open two SSH or local sessions in Terminal mode. Press Ctrl+Shift+E or use the split button in the terminal header to show the next ready terminal. To choose another session, right-click its tab and select Show beside current tab. The same sessions stay connected.
+
+Click a pane or press F6 to move the input focus. The highlighted header identifies the destination for keyboard input and paste. Drag the divider to adjust the width. Narrow windows stack the panes vertically.
+
+Press Ctrl+Shift+E again to keep just the focused terminal in view. Opening a third tab, switching to Files or Together, or closing a pane also ends the split. Closing a tab still ends that session.
+
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+Shift+D | Pin or unpin the active tab |
@@ -30,7 +40,7 @@ Changes take effect in all windows after the write succeeds. [Import or export s
 
 ## Find a command, tab or server
 
-Press Ctrl+K or Ctrl+Shift+P, or click the search field in the title bar. Type a command name, part of an open tab label, a host or a server tag. Search covers saved folders even when the sidebar shows only favorites. Use the arrow keys to select a result and Enter to open it. Esc returns focus to the previous input.
+Use Ctrl+K or the title bar to find a tab or server first. Quick search shows up to five favorites at first and up to 32 matching saved servers as you type. Ctrl+Shift+P puts commands first and includes every matching server. Type a command name, part of an open tab label, a host or a server tag. Search covers saved folders even when the sidebar shows only favorites. Use the arrow keys to select a result and Enter to open it. Esc returns focus to the previous input.
 
 Choosing a tab switches to the running session. Choosing a saved or recent server fills the connection form and clears the password. Review the address and choose Connect when ready.
 

@@ -70,6 +70,8 @@ fn separate_transfer_uses_a_fresh_login_without_starting_another_shell(cx: &mut 
         let t = v.current().unwrap();
         assert_eq!(t.files.layout, Layout::Files);
         assert!(t.file_only && !t.shell_ready());
+        assert!(!v.can_pair(v.tabs[0].id));
+        assert!(v.neighbor().is_none());
         assert_eq!(t.files.list.as_ref().unwrap().entries[0].name, "app.txt");
         assert_eq!(t.session.write(vec![13]), Err(InputError::Closed));
         assert!(t.session.gateway().is_none());
@@ -85,6 +87,7 @@ fn separate_transfer_uses_a_fresh_login_without_starting_another_shell(cx: &mut 
             "terminal-only",
             "terminal-find",
             "split-right",
+            "split-terminal",
         ] {
             assert!(w.find_all(hidden).is_empty(), "{hidden}");
         }
@@ -96,6 +99,8 @@ fn separate_transfer_uses_a_fresh_login_without_starting_another_shell(cx: &mut 
                 ..
             }
         ));
+        w.press("ctrl-shift-e", cx);
+        assert!(view.read(cx).pair.is_none());
         w.press("escape", cx);
         assert_eq!(view.read(cx).current().unwrap().files.layout, Layout::Files);
         w.right_click(("tab", 1usize), cx);
