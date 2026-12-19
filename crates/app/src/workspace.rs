@@ -68,7 +68,6 @@ struct Tab {
     terminal: terminal::FrameCache,
     state: SessionState,
     had_shell: bool,
-    pinned: bool,
     saving: bool,
     error: Option<String>,
     trust: Option<(String, tokio::sync::oneshot::Sender<()>)>,
@@ -301,7 +300,6 @@ impl Workspace {
                 },
                 state: SessionState::Connecting,
                 had_shell: false,
-                pinned: false,
                 saving: false,
                 error: None,
                 trust: None,
@@ -471,6 +469,7 @@ impl Workspace {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
+        self.strip.remove(i);
         self.tabs.remove(i);
         if self.active == Some(id) {
             let next = self.tabs.get(i).or_else(|| self.tabs.last()).map(|t| t.id);
@@ -533,6 +532,10 @@ impl Workspace {
             && let Some(id) = self.active
         {
             self.close(id, w, cx);
+        } else if self.tab_shortcut(k, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
         } else if k.modifiers.control && k.key == "tab" && !self.tabs.is_empty() {
             self.cycle(k.modifiers.shift, w, cx);
         } else if k.key == "escape"

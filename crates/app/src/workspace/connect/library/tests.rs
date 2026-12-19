@@ -278,6 +278,35 @@ fn servers_button_focuses_the_library_beside_the_navigation_rail(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn duplicating_a_tab_clears_the_previous_password_without_starting_ssh(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx, Profiles::default());
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(crate::workspace::Target::Local, w, cx);
+            v.current_mut().unwrap().profile = Some(sample(2).server.profile);
+            v.switch(None, w, cx);
+        });
+        w.render_frame(cx);
+        w.click("secret", cx);
+        w.input("old entry", cx);
+        assert!(!view.read(cx).form.secret.read(cx).value().is_empty());
+        w.right_click(("tab", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.within("popup-menu").click(1usize, cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).active.is_none());
+        assert_eq!(view.read(cx).tabs.len(), 1);
+        assert_eq!(w.find("host").value(), Some("host-2"));
+        assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn double_click_does_not_reuse_the_previous_password(cx: &mut TestAppContext) {
     let mut profiles = Profiles::default();
     let mut file = sample(0);

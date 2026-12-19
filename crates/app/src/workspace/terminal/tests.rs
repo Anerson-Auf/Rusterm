@@ -557,14 +557,14 @@ fn command_palette_and_tab_order_preserve_active_sessions(cx: &mut TestAppContex
                     key: None,
                 });
             }
-            v.toggle_pin(1, cx);
+            v.pin_tab(1, cx);
             v.move_tab(0, 2, cx);
             assert_eq!(v.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2, 0]);
             assert_eq!(v.active, Some(2));
         });
         w.render_frame(cx);
         w.click(("unpin", 1usize), cx);
-        assert!(!view.read(cx).tabs[0].pinned);
+        assert_eq!(view.read(cx).strip.pinned, 0);
         w.press("ctrl-k", cx);
         w.render_frame(cx);
         assert!(w.find("quick-query").visible());
