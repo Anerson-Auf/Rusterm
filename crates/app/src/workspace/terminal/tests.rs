@@ -425,6 +425,16 @@ fn find_stays_local_and_does_not_resize_the_shell(cx: &mut TestAppContext) {
         assert_eq!(matched_row(cx), Some(2));
         assert_eq!(view.read(cx).current().unwrap().screen.size(), initial_size);
         w.press("ctrl-shift-f", cx);
+        w.input("ERROR", cx);
+        w.press("enter", cx);
+        assert_eq!(matched_row(cx), None);
+        w.click("match-case", cx);
+        assert_eq!(matched_row(cx), Some(0));
+        w.press("shift-enter", cx);
+        assert_eq!(matched_row(cx), Some(2));
+        w.click("match-case", cx);
+        assert_eq!(matched_row(cx), None);
+        w.press("ctrl-shift-f", cx);
         w.input("missing", cx);
         w.press("enter", cx);
         assert_eq!(matched_row(cx), None);

@@ -58,6 +58,23 @@ fn repeated_search_tracks_the_selection_and_never_uses_an_old_grid() {
 }
 
 #[test]
+fn switching_case_modes_reindexes_without_changing_original_cells() {
+    let mut screen = Screen::default();
+    let mut search = rusterm_terminal::Search::default();
+    screen.feed("ОШИБКА ошибка Error eRRor İ".as_bytes());
+    assert_eq!(screen.find_cached("ошибка", false, &mut search), (1, 1));
+    search.set_ignore_case(true);
+    assert_eq!(screen.find_cached("ошибка", false, &mut search), (1, 2));
+    assert_eq!(screen.selected().as_deref(), Some("ОШИБКА"));
+    assert_eq!(screen.find_cached("ошибка", true, &mut search), (2, 2));
+    assert_eq!(screen.find_cached("error", false, &mut search), (1, 2));
+    assert_eq!(screen.find_cached("i\u{307}", false, &mut search), (1, 1));
+    assert_eq!(screen.selected().as_deref(), Some("İ"));
+    search.set_ignore_case(false);
+    assert_eq!(screen.find_cached("i\u{307}", false, &mut search), (0, 0));
+}
+
+#[test]
 fn retain_only_the_latest_ten_thousand_lines_and_the_viewport() {
     let mut screen = Screen::default();
     screen.resize(Size {
