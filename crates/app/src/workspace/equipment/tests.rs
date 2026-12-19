@@ -139,9 +139,11 @@ fn filter_export_and_live_updates_keep_the_original_device_ids(cx: &mut TestAppC
                 .iter()
                 .map(|p| (p.endpoint(), "local fixture"))
                 .collect();
-            let profiles: Profiles =
-                serde_json::from_value(serde_json::json!({"recent":profiles, "known":pins}))
-                    .unwrap();
+            let accounts: Vec<_> = profiles.iter().map(|p| (p.endpoint(), &p.user)).collect();
+            let profiles: Profiles = serde_json::from_value(serde_json::json!({
+                "recent": profiles, "known": pins, "accounts": accounts
+            }))
+            .unwrap();
             e.filter(Filter::Offline);
             let prepared = e.prepare_checks("test", &profiles);
             assert_eq!(prepared.len(), 1);

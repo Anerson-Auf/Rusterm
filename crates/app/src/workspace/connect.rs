@@ -172,6 +172,11 @@ impl Workspace {
                 return;
             }
         };
+        if self.store.replacing_key(Some(&profile)) {
+            self.form.error = Some(tr::host_saving().into());
+            cx.notify();
+            return;
+        }
         let gateway = if self.form.via.path.is_empty() {
             None
         } else {

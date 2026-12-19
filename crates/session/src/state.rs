@@ -4,6 +4,7 @@ use rusterm_ssh_engine::SshError;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DisconnectReason {
     User,
+    HostKeyReplaced,
     ShellExited,
     TmuxFailed,
     TransportLost,
@@ -29,17 +30,46 @@ pub enum Failure {
     Worker,
 }
 
+#[derive(Clone, Debug)]
+pub struct HostKeyChange {
+    pub(crate) expected: String,
+    pub(crate) actual: String,
+}
+
+impl HostKeyChange {
+    pub fn expected(&self) -> &str {
+        &self.expected
+    }
+    pub fn matches(&self, verified: &str) -> bool {
+        self.expected != self.actual
+            && self.actual == verified
+            && verified.strip_prefix("SHA256:").is_some_and(|s| {
+                s.len() == 43
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+            })
+    }
+}
+
 #[derive(Debug)]
 pub struct SessionError {
+    pub host_keys: Option<HostKeyChange>,
     pub kind: Failure,
     pub detail: String,
 }
 
 impl SessionError {
     pub fn from_error(error: anyhow::Error, local: bool) -> Self {
+        let mut host_keys = None;
         let kind = match error.downcast_ref::<SshError>() {
             Some(SshError::JumpClosed | SshError::JumpFailed(_)) => Failure::Jump,
-            Some(SshError::HostKeyChanged { .. }) => Failure::HostKeyChanged,
+            Some(SshError::HostKeyChanged { expected, actual }) => {
+                host_keys = Some(HostKeyChange {
+                    expected: expected.clone(),
+                    actual: actual.clone(),
+                });
+                Failure::HostKeyChanged
+            }
             Some(SshError::AuthenticationRejected | SshError::AuthenticationFailed(_)) => {
                 Failure::Authentication
             }
@@ -67,6 +97,7 @@ impl SessionError {
         };
         Self {
             kind,
+            host_keys,
             detail: format!("{error:#}"),
         }
     }
@@ -104,7 +135,9 @@ impl SessionState {
             Self::OpeningShell => tr::opening_shell(),
             Self::Ready => tr::ready(),
             Self::Disconnecting => tr::disconnecting(),
-            Self::Disconnected(DisconnectReason::User) => tr::disconnected(),
+            Self::Disconnected(DisconnectReason::User | DisconnectReason::HostKeyReplaced) => {
+                tr::disconnected()
+            }
             Self::Disconnected(DisconnectReason::ShellExited) => tr::exited(),
             Self::Disconnected(DisconnectReason::TmuxFailed) => tr::error(),
             Self::Disconnected(DisconnectReason::TransportLost) => tr::connection_lost(),

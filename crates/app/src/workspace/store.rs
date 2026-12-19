@@ -6,21 +6,28 @@ enum Request {
         id: SessionId,
         profile: Profile,
         fingerprint: Option<String>,
+        verified: Option<String>,
         password: Option<rusterm_session::PasswordSave>,
     },
     Settings(
         Box<rusterm_session::settings::Settings>,
         tokio::sync::oneshot::Sender<anyhow::Result<()>>,
     ),
+    ReplaceHost(Profile, rusterm_session::HostKeyChange, String),
     Library(ServerChange),
     Snippets(library::Change),
     Startup(Option<rusterm_session::layout::Layout>),
 }
 
-pub(super) struct Store(tokio::sync::mpsc::Sender<(usize, Request)>, usize);
+pub(super) struct Store {
+    jobs: tokio::sync::mpsc::Sender<(usize, Request)>,
+    window: usize,
+    replacing: std::rc::Rc<std::cell::RefCell<Option<String>>>,
+}
 
 enum Update {
     Session(SessionId, bool, anyhow::Result<Profiles>),
+    ReplaceHost(anyhow::Result<Profiles>),
     Library(anyhow::Result<(Profiles, Option<i64>)>),
     Startup(anyhow::Result<bool>),
     Snippets(anyhow::Result<library::Snapshot>),
@@ -30,6 +37,10 @@ impl Update {
     fn apply(self, this: &mut Workspace, w: &mut Window, cx: &mut Context<Workspace>) {
         let (id, trust, result) = match self {
             Update::Session(id, trust, result) => (id, trust, result),
+            Update::ReplaceHost(result) => {
+                this.finish_host_change(result, w, cx);
+                return;
+            }
             Update::Snippets(result) => {
                 this.finish_snippets(result, w, cx);
                 return;
@@ -79,15 +90,24 @@ impl Store {
                                 id,
                                 profile,
                                 fingerprint,
+                                verified,
                                 password,
                             } => {
                                 let trust = fingerprint.is_some();
                                 let result = match fingerprint {
                                     Some(pin) => writer.trust(&profile, &pin),
-                                    None => writer.remember_login(&profile, password),
+                                    None => verified
+                                        .as_deref()
+                                        .ok_or_else(|| anyhow::anyhow!(tr::host_changed()))
+                                        .and_then(|pin| {
+                                            writer.remember_login(&profile, pin, password)
+                                        }),
                                 };
                                 Update::Session(id, trust, result)
                             }
+                            Request::ReplaceHost(profile, change, verified) => Update::ReplaceHost(
+                                writer.replace_host_key(&profile, &change, &verified),
+                            ),
                             Request::Settings(settings, reply) => {
                                 let _ = reply.send(writer.save_settings(&settings));
                                 continue;
@@ -107,11 +127,22 @@ impl Store {
                 })
                 .detach();
         }
-        (Self(send, 1), recv)
+        (
+            Self {
+                jobs: send,
+                window: 1,
+                replacing: Default::default(),
+            },
+            recv,
+        )
     }
 
     pub fn for_window(&self, number: usize) -> Self {
-        Self(self.0.clone(), number)
+        Self {
+            jobs: self.jobs.clone(),
+            window: number,
+            replacing: self.replacing.clone(),
+        }
     }
 
     pub fn new(
@@ -120,13 +151,18 @@ impl Store {
         cx: &mut Context<Workspace>,
     ) -> Self {
         let (store, mut recv) = Self::start(cx.background_executor(), writer);
+        let replacing = store.replacing.clone();
         cx.spawn(async move |_, cx| {
             while let Some((origin, update)) = recv.recv().await {
+                if matches!(&update, Update::ReplaceHost(_)) {
+                    replacing.borrow_mut().take();
+                }
                 let peers = windows.all();
                 for peer in peers.iter().filter(|p| p.number != origin) {
                     let _ = peer.view.update(cx, |other, cx| {
                         match &update {
                             Update::Session(_, _, Ok(profiles))
+                            | Update::ReplaceHost(Ok(profiles))
                             | Update::Library(Ok((profiles, _))) => {
                                 other.show_profiles(profiles.snapshot(), cx)
                             }
@@ -153,7 +189,7 @@ impl Store {
     }
 
     fn enqueue(&self, request: Request) -> bool {
-        self.0.try_send((self.1, request)).is_ok()
+        self.jobs.try_send((self.window, request)).is_ok()
     }
 
     pub fn settings(
@@ -171,6 +207,29 @@ impl Store {
 
     pub fn snippets(&self, change: library::Change) -> bool {
         self.enqueue(Request::Snippets(change))
+    }
+
+    pub fn replacing_key(&self, profile: Option<&Profile>) -> bool {
+        self.replacing
+            .borrow()
+            .as_ref()
+            .is_some_and(|endpoint| profile.is_none_or(|p| &p.endpoint() == endpoint))
+    }
+
+    pub fn replace_host_key(
+        &self,
+        profile: Profile,
+        change: rusterm_session::HostKeyChange,
+        verified: String,
+    ) -> bool {
+        let endpoint = profile.endpoint();
+        if self.replacing_key(None)
+            || !self.enqueue(Request::ReplaceHost(profile, change, verified))
+        {
+            return false;
+        }
+        self.replacing.replace(Some(endpoint));
+        true
     }
 
     pub fn edit(&self, change: ServerChange) -> bool {
@@ -194,6 +253,7 @@ impl Store {
         };
         if self.enqueue(Request::Session {
             id: tab.session.id,
+            verified: tab.session.verified_fingerprint().map(str::to_owned),
             profile,
             fingerprint,
             password,
@@ -227,13 +287,14 @@ mod tests {
             .enumerate()
         {
             store
-                .0
+                .jobs
                 .send((
                     1,
                     Request::Session {
                         id: SessionId(index as u64),
                         profile: profile.clone(),
                         fingerprint: fingerprint.map(String::from),
+                        verified: Some("pin".into()),
                         password: None,
                     },
                 ))

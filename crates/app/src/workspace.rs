@@ -9,6 +9,7 @@ mod diagnostics;
 mod equipment;
 mod file_layout;
 mod files;
+mod host_key;
 pub(crate) use file_layout::FileLayout;
 pub(crate) mod language;
 mod navigation;
@@ -163,6 +164,7 @@ pub struct Workspace {
     editor: Option<appearance::Editor>,
     commands: Option<commands::Palette>,
     forwarding: Option<tunnels::Panel>,
+    host_review: Option<host_key::Review>,
     snippets: Option<snippets::Library>,
     broadcast: Option<broadcast::Composer>,
     text_editor: Option<files::editor::Editor>,
@@ -242,6 +244,7 @@ impl Workspace {
             editor: None,
             commands: None,
             forwarding: None,
+            host_review: None,
             snippets: None,
             broadcast: None,
             text_editor: None,
@@ -585,6 +588,7 @@ impl Workspace {
                     this.pair = this.pair.filter(|p| !p.contains(&id));
                     tab.state = SessionState::Failed(rusterm_session::SessionError {
                         kind: rusterm_session::Failure::Worker,
+                        host_keys: None,
                         detail: "Event stream closed".into(),
                     });
                     tab.save_password = None;
@@ -707,6 +711,14 @@ impl Workspace {
         }
         if self.snippets.is_some() {
             self.snippet_keys(event, w, cx);
+            return;
+        }
+        if self.host_review.is_some() {
+            if event.keystroke.key == "escape" {
+                self.cancel_host_review(w, cx);
+                cx.stop_propagation();
+                w.prevent_default();
+            }
             return;
         }
         if self.forwarding.is_some() {
@@ -835,6 +847,8 @@ impl Render for Workspace {
             self.broadcast_page(form, cx).into_any_element()
         } else if let Some(library) = &self.snippets {
             self.snippet_page(library, cx).into_any_element()
+        } else if let Some(review) = &self.host_review {
+            self.host_key_page(review, cx).into_any_element()
         } else if let Some(panel) = &self.forwarding {
             self.tunnel_page(panel, cx).into_any_element()
         } else if let Some(panel) = &self.diagnostics {

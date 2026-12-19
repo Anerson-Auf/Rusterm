@@ -47,7 +47,7 @@ fn migration_preserves_pins_and_bad_layout_does_not_hide_profiles() -> Result<()
     {
         let mut writer = open()?.writer.unwrap();
         writer.trust(&account, "pinned-key")?;
-        writer.remember(&account)?;
+        writer.remember_login(&account, "pinned-key", None)?;
         writer.db.execute_batch(
             "ALTER TABLE workspaces RENAME TO old_workspace;
              ALTER TABLE snippets RENAME TO newer_snippets;

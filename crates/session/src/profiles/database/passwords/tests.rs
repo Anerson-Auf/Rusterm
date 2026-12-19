@@ -72,7 +72,7 @@ fn manual_logins_keep_their_account_and_host_key_scope() -> Result<()> {
     let mut pending = initial.remember_account(&profile, TEXT)?;
     pending.trust("correct");
     writer.trust(&profile, "correct")?;
-    let saved = writer.remember_login(&profile, Some(pending))?;
+    let saved = writer.remember_login(&profile, "correct", Some(pending))?;
     assert!(saved.password_reference(1).is_none());
     assert_eq!(
         open()?.account_login(&profile).unwrap().read().as_deref(),
@@ -95,6 +95,14 @@ fn manual_logins_keep_their_account_and_host_key_scope() -> Result<()> {
     profile.port -= 1;
     profile.key = Some(crate::LoginKey::File("id".into()));
     assert!(saved.account_login(&profile).is_none());
+    profile.key = None;
+    let change = crate::HostKeyChange {
+        expected: "correct".into(),
+        actual: format!("SHA256:{}", "A".repeat(43)),
+    };
+    let updated = writer.replace_host_key(&profile, &change, &change.actual)?;
+    assert!(updated.account_login(&profile).unwrap().read().is_none());
+    assert!(vault.entry.lock().unwrap().is_some());
     login.forget_account()?;
     assert!(vault.entry.lock().unwrap().is_none());
     Ok(())
@@ -110,12 +118,16 @@ fn only_a_confirmed_login_can_persist_a_secret() -> Result<()> {
     let profile = data.profile.clone();
     let (view, _) = writer.edit(ServerChange::Save(None, data.clone()))?;
     let pending = view.save_on_login(1, &profile, TEXT)?;
-    assert!(writer.remember_login(&profile, Some(pending)).is_err());
+    assert!(
+        writer
+            .remember_login(&profile, "correct", Some(pending))
+            .is_err()
+    );
     assert!(vault.entry.lock().unwrap().is_none());
     let mut pending = view.save_on_login(1, &profile, TEXT)?;
     pending.trust("correct");
     writer.trust(&profile, "correct")?;
-    let saved = writer.remember_login(&profile, Some(pending))?;
+    let saved = writer.remember_login(&profile, "correct", Some(pending))?;
     let request = saved.password_reference(1).unwrap();
     assert!(saved.save_on_login(1, &profile, TEXT).is_err());
     assert_eq!(
@@ -165,7 +177,7 @@ fn only_a_confirmed_login_can_persist_a_secret() -> Result<()> {
     assert!(saved.saved_login(1, &profile).unwrap().read().is_none());
     assert!(forgot.password_reference(1).is_none());
     let pending = forgot.save_on_login(1, &profile, TEXT)?;
-    let replacement = writer.remember_login(&profile, Some(pending))?;
+    let replacement = writer.remember_login(&profile, "correct", Some(pending))?;
     assert!(writer.edit(ServerChange::ForgetPassword(request)).is_err());
     assert_eq!(
         open()?.saved_login(1, &profile).unwrap().read().as_deref(),
@@ -192,7 +204,7 @@ fn failed_write_stale_account_and_failed_commit_leave_no_password() -> Result<()
     let (view, _) = writer.edit(ServerChange::Save(None, data.clone()))?;
     let pending = || view.save_on_login(1, &profile, TEXT);
     vault.unavailable.store(true, Ordering::Relaxed);
-    let Err(error) = writer.remember_login(&profile, Some(pending()?)) else {
+    let Err(error) = writer.remember_login(&profile, "key", Some(pending()?)) else {
         panic!()
     };
     assert_eq!(error.to_string(), tr::password_save_failed());
@@ -200,14 +212,22 @@ fn failed_write_stale_account_and_failed_commit_leave_no_password() -> Result<()
     vault.unavailable.store(false, Ordering::Relaxed);
     data.profile.host.push('x');
     writer.edit(ServerChange::Save(Some(1), data))?;
-    assert!(writer.remember_login(&profile, Some(pending()?)).is_err());
+    assert!(
+        writer
+            .remember_login(&profile, "key", Some(pending()?))
+            .is_err()
+    );
     writer.edit(ServerChange::Save(Some(1), server()))?;
     writer.db.execute_batch(
         "CREATE TABLE invalid (id INTEGER REFERENCES saved_servers(id) DEFERRABLE INITIALLY DEFERRED);
          CREATE TRIGGER reject_commit AFTER INSERT ON credential_refs
          BEGIN INSERT INTO invalid VALUES (999); END;"
     )?;
-    assert!(writer.remember_login(&profile, Some(pending()?)).is_err());
+    assert!(
+        writer
+            .remember_login(&profile, "key", Some(pending()?))
+            .is_err()
+    );
     assert!(open()?.password_reference(1).is_none());
     assert!(vault.entry.lock().unwrap().is_none());
     Ok(())

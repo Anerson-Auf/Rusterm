@@ -484,7 +484,7 @@ async fn password_lookup_waits_for_the_pinned_host() -> anyhow::Result<()> {
                 } else {
                     profiles.save_on_login(1, &login, "test")?
                 };
-                let profiles = writer.remember_login(&login, Some(pending))?;
+                let profiles = writer.remember_login(&login, fingerprint, Some(pending))?;
                 if expected == Some(Failure::SavedPassword) {
                     vault.blob.lock().unwrap().take();
                 }
@@ -569,7 +569,8 @@ fn device_job(index: usize, port: u16, pin: &str) -> rusterm_session::equipment:
     use rusterm_session::{Profiles, equipment::Check};
     let device = profile(port);
     let known: Profiles = serde_json::from_value(serde_json::json!({
-        "recent": [device], "known": {(device.endpoint()): pin}
+        "recent": [device], "known": {(device.endpoint()): pin},
+        "accounts": [[device.endpoint(), device.user]]
     }))
     .unwrap();
     Check::new(index, device, &known).unwrap()
@@ -1115,7 +1116,8 @@ async fn exercise_equipment(port: u16, pin: &str) -> anyhow::Result<()> {
     let profile = profile(port);
     let profiles = |key: &str| {
         serde_json::from_value::<Profiles>(serde_json::json!({
-            "recent":[profile],"known":{(profile.endpoint()):key}
+            "recent":[profile],"known":{(profile.endpoint()):key},
+            "accounts": [[profile.endpoint(), profile.user]]
         }))
         .unwrap()
     };

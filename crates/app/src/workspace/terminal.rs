@@ -517,6 +517,16 @@ impl Workspace {
         }
         if tab.state.closed() {
             if let SessionState::Failed(error) = &tab.state {
+                if self.can_review_host_key(tab) {
+                    top = top.child(
+                        Button::new("review-host-key")
+                            .small()
+                            .label(tr::review_host_key())
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.review_host_key(id, w, cx)
+                            })),
+                    );
+                }
                 let detail = error.detail.clone();
                 top = top.child(
                     Button::new("details")

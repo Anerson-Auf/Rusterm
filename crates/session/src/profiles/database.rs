@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+mod host_key;
 pub mod layout;
 pub mod settings;
 pub mod snippets;
@@ -230,18 +231,21 @@ impl ProfileWriter {
         Ok(next)
     }
 
-    pub fn remember(&mut self, profile: &Profile) -> Result<Profiles> {
-        self.remember_login(profile, None)
-    }
-
     pub fn remember_login(
         &mut self,
         profile: &Profile,
+        verified: &str,
         password: Option<passwords::PasswordSave>,
     ) -> Result<Profiles> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM known_hosts WHERE endpoint=?1 AND fingerprint=?2)",
+            (profile.endpoint(), verified),
+            |row| row.get(0),
+        )?;
+        ensure!(current, tr::host_changed());
         record_visit(&tx, profile)?;
         if profile.key.is_none() {
             tx.execute(

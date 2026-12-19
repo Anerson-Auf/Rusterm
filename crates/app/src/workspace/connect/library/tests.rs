@@ -446,8 +446,9 @@ fn double_click_does_not_reuse_the_previous_password(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppContext) {
+    use crate::workspace::tests::ssh::{first, hop, wait};
     use rusterm_session::{
-        ServerChange, SessionState,
+        ServerChange,
         credentials::{CredentialData, CredentialId, CredentialStore},
     };
     use std::{
@@ -477,18 +478,28 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
     let open = || Profiles::open_with_store(dir.path(), Some(vault.clone())).unwrap();
     let mut server = sample(0).server;
     server.folder.clear();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (port, pin) = runtime.block_on(hop(None, 5));
+    server.profile.host = "127.0.0.1".into();
+    server.profile.port = port;
     let mut writer = open().writer.unwrap();
-    writer.trust(&server.profile, "pin").unwrap();
+    writer.trust(&server.profile, &pin).unwrap();
     writer.edit(ServerChange::Save(None, server)).unwrap();
     drop(writer);
-    let (_runtime, view, handle) = workspace(cx, open());
+    let (view, handle) = first(cx, open(), &runtime);
     #[cfg(windows)]
     cx.update_window(handle, |_, w, cx| {
         w.render_frame(cx);
         assert!(w.find("remember-password").visible());
         assert!(w.find_all("save-password").is_empty());
         w.click("host", cx);
-        w.input("host-0", cx);
+        w.input("127.0.0.1", cx);
+        w.click("port", cx);
+        w.press("ctrl-a", cx);
+        w.input(&port.to_string(), cx);
         w.click("user", cx);
         w.input("ops", cx);
         w.click("secret", cx);
@@ -523,16 +534,16 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
             w.click(button, cx);
             assert!(view.read(cx).form.secret.read(cx).value().is_empty());
             assert!(vault.0.lock().unwrap().is_none());
-            view.update(cx, |v, cx| {
-                let tab = &mut v.tabs[0];
-                assert_eq!(tab.save_password.is_some(), remember);
-                if ready {
-                    tab.state = SessionState::Ready;
-                    v.store.save(tab, None);
-                }
-                let id = tab.id;
-                v.remove(id, w, cx);
+            assert_eq!(view.read(cx).tabs[0].save_password.is_some(), remember);
+        })
+        .unwrap();
+        if ready {
+            wait(cx, &runtime, &view, |v| {
+                v.current().is_some_and(|t| t.state.ready() && !t.saving)
             });
+        }
+        cx.update_window(handle, |_, w, cx| {
+            view.update(cx, |v, cx| v.remove(v.tabs[0].id, w, cx))
         })
         .unwrap();
         cx.run_until_parked();

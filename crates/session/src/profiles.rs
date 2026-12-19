@@ -202,7 +202,6 @@ impl Profiles {
         if self
             .accounts
             .contains(&(profile.endpoint(), profile.user.clone()))
-            || self.recent.contains(profile)
         {
             self.fingerprint(profile)
         } else {

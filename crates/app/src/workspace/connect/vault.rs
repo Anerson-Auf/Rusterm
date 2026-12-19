@@ -68,6 +68,10 @@ impl Workspace {
         {
             return;
         }
+        if !delete {
+            self.login(LoginAction::Account, w, cx);
+            return;
+        }
         let Ok(profile) = self.form.profile(cx) else {
             self.form.error = Some(tr::vault_unverified().into());
             cx.notify();
@@ -80,13 +84,6 @@ impl Workspace {
         };
         self.form.error = None;
         self.form.vault_notice = false;
-        if !delete {
-            if self.form.secret.read(cx).value().is_empty() {
-                self.form.remember = false;
-                self.start(Target::Saved(login), w, cx);
-            }
-            return;
-        }
         let pin = self.profiles.fingerprint(&profile);
         let prompt = w.prompt(
             PromptLevel::Warning,
