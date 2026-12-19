@@ -233,20 +233,24 @@ impl Tab {
         self.request(path, action);
     }
 
-    pub(in crate::workspace) fn finish_file(&mut self, listing: Listing) -> bool {
+    pub(in crate::workspace) fn finish_file(
+        &mut self,
+        listing: impl Into<Option<Listing>>,
+    ) -> bool {
+        let listing = listing.into();
+        let refresh_failed = listing.is_none();
         let files = &mut self.files;
         let stopped = files.pending.as_ref().is_some_and(|t| t.is_cancelled());
         files.activity.end(true, stopped);
         let reload = files.refresh_local;
         let nested = files.queue.upload_folder.is_some();
-        if nested {
-            // The worker lists the target folder after a drop, not the folder being viewed.
+        if let Some(listing) = listing.filter(|_| !nested) {
+            files.loaded(listing);
+        } else {
             files.pending = None;
             files.pause = None;
             files.progress = None;
             files.status = Some(Notice::Complete);
-        } else {
-            files.loaded(listing);
         }
         if !stopped && files.transfer && files.queue.current.is_some() {
             files.queue.completed += 1;
@@ -271,6 +275,12 @@ impl Tab {
                 files.status = files.queue.last_copy.take().map(Notice::SavedAs);
             } else if files.queue.renamed + files.queue.skipped > 0 {
                 files.status = Some(Notice::CopyCounts(files.queue.skipped, files.queue.renamed));
+            }
+            if refresh_failed && !stopped {
+                files.status = files
+                    .status
+                    .take()
+                    .map(|n| Notice::RefreshNeeded(Box::new(n)));
             }
             files.queue = Queue::default();
             files.selected_local.clear();

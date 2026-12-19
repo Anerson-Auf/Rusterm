@@ -606,6 +606,7 @@ labels! {
     delete_item: "Delete", "Удалить";
     confirm_delete_file: "Permanently delete this file?", "Удалить этот файл без возможности восстановления?";
     confirm_delete_folder: "Delete this folder? Only empty folders can be deleted.", "Удалить папку? Можно удалить только пустую папку.";
+    refresh_needed: "Could not reload the folder. Refresh to try again.", "Не удалось обновить папку. Нажми «Обновить», чтобы повторить.";
     changed_refresh: "Saved the change. Refresh the folder to see it.", "Изменение сохранено. Обнови папку, чтобы увидеть результат.";
     waiting_for_slot: "Waiting for a slot", "В очереди на передачу";
     checking_files: "Checking dropped files", "Проверка файлов из Проводника";
