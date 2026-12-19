@@ -8,6 +8,8 @@ The new connection checks the host key independently and starts with an empty pa
 
 File-only tabs cannot receive commands or join a terminal split. Saving a startup layout preserves their mode. Reopen asks for a fresh login.
 
+File-only connections can have up to 32 writes in flight, about 1 MiB of packets per upload. Connections shared with a shell keep the default limit of 16. Both modes allow 16 outstanding reads. The number of simultaneous transfers stays the same.
+
 ## Shell response time
 
 ```powershell

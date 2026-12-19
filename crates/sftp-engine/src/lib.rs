@@ -134,9 +134,26 @@ fn safe_local_name(name: &str) -> Result<()> {
 
 impl Files {
     pub async fn connect(session: &SshSession) -> Result<Self> {
+        Self::open(session, Default::default()).await
+    }
+
+    /// Allow up to 1 MiB of write packets when no shell shares this connection.
+    pub async fn connect_dedicated(session: &SshSession) -> Result<Self> {
+        let config = russh_sftp::client::Config {
+            max_concurrent_writes: 32,
+            ..Default::default()
+        };
+        Self::open(session, config).await
+    }
+
+    async fn open(session: &SshSession, config: russh_sftp::client::Config) -> Result<Self> {
         let stream = session.open_sftp().await?;
         Ok(Self(
-            timeout(Duration::from_secs(15), SftpSession::new(stream)).await??,
+            timeout(
+                Duration::from_secs(15),
+                SftpSession::new_with_config(stream, config),
+            )
+            .await??,
         ))
     }
 
