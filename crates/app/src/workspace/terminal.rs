@@ -34,6 +34,8 @@ pub(super) struct FrameCache {
     retained: usize,
     #[cfg(test)]
     shaped: usize,
+    #[cfg(test)]
+    sample: Option<(std::time::Duration, std::time::Duration)>,
     metrics: Metrics,
 }
 
@@ -382,15 +384,25 @@ impl Workspace {
                         tab.session.resize(size);
                         cx.notify();
                     }
+                    #[cfg(test)]
+                    let prepare = std::time::Instant::now();
                     tab.terminal.update(&tab.screen, focused, w);
+                    #[cfg(test)]
+                    let prepared = prepare.elapsed();
                     let colors = tab.screen.colors();
                     let cursor = if focused {
                         colors.cursor
                     } else {
                         colors.foreground
                     };
+                    #[cfg(test)]
+                    let paint = std::time::Instant::now();
                     tab.terminal
                         .paint(colors.background, cursor, bounds.origin, w, cx);
+                    #[cfg(test)]
+                    {
+                        tab.terminal.sample = Some((prepared, paint.elapsed()));
+                    }
                     tab.metrics.painted(start.elapsed());
                 });
             },
