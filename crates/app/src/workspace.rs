@@ -465,6 +465,11 @@ impl Workspace {
         let tab = self.current().unwrap();
         self.watch_latency(tab, cx);
         let route = tab.route.clone();
+        let mut folders = tab
+            .profile
+            .as_ref()
+            .filter(|_| !tab.file_only)
+            .map(|p| terminal::Folders::new(&p.host));
         cx.spawn(async move |_, cx| {
             let mut pending = None;
             let mut deadline = None;
@@ -496,7 +501,7 @@ impl Workspace {
                         parse = Some(cx.background_executor().spawn(async move {
                             let start = std::time::Instant::now();
                             let reply = screen.finish_update(visible);
-                            (reply, 0, start.elapsed(), None)
+                            (reply, 0, start.elapsed(), None, None)
                         }));
                         return true;
                     }
@@ -565,12 +570,18 @@ impl Workspace {
                                 || events.try_recv().ok(),
                                 &mut pending,
                             );
+                            let mut tracker = folders.take();
                             parse = Some(cx.background_executor().spawn(async move {
                                 let count = packets.iter().map(|p| p.len() as u64).sum::<u64>();
                                 let start = std::time::Instant::now();
+                                if let Some(tracker) = &mut tracker {
+                                    for packet in &packets {
+                                        tracker.feed(packet);
+                                    }
+                                }
                                 let reply = screen.parse(packets, visible);
                                 let deadline = screen.with(|s| s.update_deadline());
-                                (reply, count, start.elapsed(), deadline)
+                                (reply, count, start.elapsed(), deadline, tracker)
                             }));
                             return true;
                         }
@@ -578,6 +589,7 @@ impl Workspace {
                         Event::Files(list) => {
                             reload_local |= tab.finish_file(list);
                             tab.refresh_remote_filter(cx);
+                            tab.finish_follow();
                         }
                         Event::TransferCancelled => {
                             reload_local |= tab.files.was_downloading();
@@ -604,7 +616,12 @@ impl Workspace {
                     break;
                 }
                 if let Some(task) = parse {
-                    let (reply, count, duration, next_deadline) = task.await;
+                    let (reply, count, duration, next_deadline, tracker) = task.await;
+                    let report = tracker.and_then(|mut tracker| {
+                        let report = tracker.report.take();
+                        folders = Some(tracker);
+                        report
+                    });
                     deadline = next_deadline;
                     let (view, id) = route.owner();
                     let exists = view.update(cx, |this, cx| {
@@ -613,6 +630,12 @@ impl Workspace {
                             return false;
                         };
                         tab.metrics.parsed(count, duration);
+                        if let Some(report) = report {
+                            tab.report_directory(
+                                report,
+                                this.active == Some(id) && this.text_editor.is_none(),
+                            );
+                        }
                         if !flush || !matches!(&pending, Some(Event::State(s)) if s.closed()) {
                             tab.send(reply);
                         }

@@ -6,6 +6,8 @@ use gpui_kit::{base::TestSupportExt as _, component::input::InputEvent};
 enum Action {
     Ssh,
     Sftp,
+    TerminalFolder,
+    Follow(bool),
     Library,
     Recent(usize),
     Local,
@@ -40,6 +42,9 @@ impl Action {
             Self::MoveWindow(_) => tr::move_window(),
             Self::Ssh => tr::new_server(),
             Self::Sftp => tr::sftp_dedicated(),
+            Self::TerminalFolder => tr::terminal_folder(),
+            Self::Follow(false) => tr::follow_terminal(),
+            Self::Follow(true) => tr::stop_follow(),
             Self::Library => tr::servers(),
             Self::Recent(_) => tr::recent(),
             Self::Local => tr::local(),
@@ -74,6 +79,8 @@ impl Action {
             Self::MoveWindow(_) => ("move перенос", PanelRight, None),
             Self::Ssh => ("SSH", Plus, Some(Binding::New)),
             Self::Sftp => ("SFTP dedicated transfer файлы передача", FolderOpen, None),
+            Self::TerminalFolder => ("SFTP cwd OSC7 папка терминала", FolderOpen, None),
+            Self::Follow(_) => ("SFTP follow cwd следить", SquareTerminal, None),
             Self::SaveLayout => ("startup save layout сохранить раскладку", PanelRight, None),
             Self::ClearLayout => ("startup forget layout забыть раскладку", PanelRight, None),
             Self::Library => ("hosts", HardDrive, None),
@@ -271,6 +278,10 @@ impl Workspace {
                 }
                 if tab.profile.is_some() && tab.shell_ready() {
                     add(Action::Sftp);
+                    if tab.files.has_terminal_path() {
+                        add(Action::TerminalFolder);
+                        add(Action::Follow(tab.files.following()));
+                    }
                     add(Action::Tunnels);
                     if tab.session.gateway().is_some() {
                         add(Action::Jump);
@@ -361,6 +372,15 @@ impl Workspace {
                 self.switch(None, w, cx);
             }
             Action::Sftp => self.separate_sftp(w, cx),
+            Action::TerminalFolder => self.terminal_folder(false, w, cx),
+            Action::Follow(active) => {
+                if self
+                    .current()
+                    .is_some_and(|tab| tab.files.following() == active)
+                {
+                    self.terminal_folder(true, w, cx);
+                }
+            }
             Action::Local => self.start(Target::Local, w, cx),
             Action::Appearance => self.open_colors(w, cx),
             Action::Shortcuts => self.open_shortcuts(w, cx),
