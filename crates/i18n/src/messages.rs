@@ -373,6 +373,7 @@ labels! {
     confirm_delete_file: "Permanently delete this file?", "Удалить этот файл без возможности восстановления?";
     confirm_delete_folder: "Delete this folder? Only empty folders can be deleted.", "Удалить папку? Можно удалить только пустую папку.";
     changed_refresh: "Saved the change. Refresh the folder to see it.", "Изменение сохранено. Обнови папку, чтобы увидеть результат.";
+    waiting_for_slot: "Waiting for a slot", "В очереди на передачу";
     checking_files: "Checking dropped files", "Проверка файлов из Проводника";
     drop_count: "Drop up to 1,000 files at a time.", "Перетащи не более 1 000 файлов за раз.";
     drop_names: "Two dropped files have the same name.", "Среди выбранных файлов есть одинаковые имена.";
@@ -435,6 +436,7 @@ messages! {
     mib(count: f64): "{count:.1} MiB", "{count:.1} МиБ";
     skipped_remote(count: usize): "Skipped {count} links or special files", "Пропущено ссылок и особых файлов, {count}";
     skipped_local(count: usize): "Skipped items, {count}", "Пропущено объектов, {count}";
+    time_remaining(time: String): "{time} left", "Осталось {time}";
     per_second(size: &str): "{size}/s", "{size}/с";
     selected_files(count: usize, size: &str): "Selected {count}, {size}", "Выбрано {count}, {size}";
     folder_items(count:usize): "Items {count}", "Элементов {count}";

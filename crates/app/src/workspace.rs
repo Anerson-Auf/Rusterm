@@ -383,11 +383,12 @@ impl Workspace {
                             reload_local |= tab.finish_file(list);
                             tab.refresh_remote_filter(cx);
                         }
+                        Event::TransferCancelled => tab.files.cancelled(),
                         Event::FileError(error) => {
                             reload_local |= tab.files.was_downloading();
                             tab.files.failed(error);
                         }
-                        Event::Progress(n, total) => tab.files.progress = Some((n, total)),
+                        Event::Progress(progress) => tab.files.progress = Some(progress),
                     }
 
                     if reload_local {

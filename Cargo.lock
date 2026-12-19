@@ -7413,6 +7413,7 @@ dependencies = [
  "rusterm-sftp-engine",
  "rusterm-ssh-engine",
  "rusterm-terminal",
+ "rusterm-transfer",
  "serde",
  "serde_json",
  "tempfile",
@@ -7459,6 +7460,14 @@ version = "0.2.7"
 dependencies = [
  "alacritty_terminal",
  "rusterm-i18n",
+]
+
+[[package]]
+name = "rusterm-transfer"
+version = "0.2.7"
+dependencies = [
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

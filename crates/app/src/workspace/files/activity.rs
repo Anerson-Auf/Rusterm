@@ -1,6 +1,5 @@
 use super::*;
 use std::collections::VecDeque;
-use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct Activity {
@@ -13,7 +12,6 @@ struct Transfer {
     name: String,
     route: String,
     upload: bool,
-    started: Instant,
 }
 
 enum Outcome {
@@ -53,7 +51,6 @@ impl Activity {
             name,
             route,
             upload,
-            started: Instant::now(),
         });
         self.history = false;
     }
@@ -234,10 +231,10 @@ impl Workspace {
         let Some(item) = &activity.current else {
             return panel;
         };
-        let rate = files.progress.and_then(|(bytes, _)| {
-            let elapsed = item.started.elapsed().as_secs_f64();
-            (elapsed >= 0.25).then(|| tr::per_second(&pretty((bytes as f64 / elapsed) as u64)))
-        });
+        let running = match files.progress {
+            Some(Progress::Running { done, total, .. }) => Some((done, total)),
+            _ => None,
+        };
         let mut current = column()
             .px_2()
             .py_1()
@@ -255,7 +252,10 @@ impl Workspace {
                         .text_color(rgb(scheme.palette.accent)),
                     )
                     .child(div().min_w_0().flex_1().truncate().child(item.name.clone()))
-                    .when_some(files.progress, |r, (n, total)| {
+                    .when(files.progress == Some(Progress::Waiting), |r| {
+                        r.child(muted(cx).child(tr::waiting_for_slot()))
+                    })
+                    .when_some(running, |r, (n, total)| {
                         let percent =
                             (n as f64 / total.max(1) as f64 * 100.).clamp(0., 100.) as u32;
                         r.when(!compact, |r| {
@@ -266,18 +266,38 @@ impl Workspace {
             )
             .when(!short, |c| {
                 c.child(
-                    row()
-                        .child(
-                            muted(cx)
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(item.route.clone()),
-                        )
-                        .when_some(rate, |r, rate| r.child(muted(cx).child(rate))),
+                    row().child(
+                        muted(cx)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(item.route.clone()),
+                    ),
                 )
             });
-        if let Some((n, total)) = files.progress {
+        if let Some(
+            progress @ Progress::Running {
+                done,
+                total,
+                bytes_per_second: Some(rate),
+            },
+        ) = files.progress
+            && done < total
+        {
+            current = current.child(
+                row()
+                    .justify_between()
+                    .child(muted(cx).child(tr::per_second(&pretty(rate))))
+                    .when_some(progress.eta(), |r, eta| {
+                        let s = eta.as_secs();
+                        let time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+                        r.child(muted(cx).child(tr::time_remaining(time)))
+                    })
+                    .id("transfer-speed")
+                    .test_support(),
+            );
+        }
+        if let Some((n, total)) = running {
             current = current.child(
                 div()
                     .h(px(3.))

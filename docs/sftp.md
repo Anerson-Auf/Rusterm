@@ -24,9 +24,13 @@ Rusterm checks the source type, file size and available timestamps again before 
 
 ## Copy files
 
-Drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. The queue handles one file at a time and stops on an error or cancellation. Files already copied stay at the destination.
+Drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. Each tab copies its queue in order and stops on an error or cancellation. Files already copied stay at the destination.
 
-Each pane shows the number and combined size of selected files. The Transfers panel shows progress, average speed and pending files. Remove a waiting item with its close button or stop the whole queue from the panel header, even when collapsed. The sidebar shortcut opens the transfer panel. History keeps the last 100 results for this connection in memory.
+Across tabs, Rusterm runs up to four transfers at once, with up to two sharing the same verified SSH host key. Aliases for the same key share the limit. A waiting tab can still use its shell. Stop cancels a wait before the transfer opens a file.
+
+During a transfer the progress bar shows the byte count. Speed and remaining time use recent samples from the current file, excluding time spent waiting for a slot. The estimate starts after at least a quarter second of data and excludes the final rename and folder refresh.
+
+Each pane shows the number and combined size of selected files. The Transfers panel shows progress, speed over the last five seconds, estimated time remaining and pending files. Remove a waiting item with its close button or stop the whole queue from the panel header, even when collapsed. The sidebar shortcut opens the transfer panel. History keeps the last 100 results for this connection in memory.
 
 Uploads go to a temporary file. Rusterm checks the destination name with `LSTAT` before writing and again before renaming. An existing file or link, including a dangling link, stops the upload. A server that cannot check the name also stops the upload. The final [SFTP rename](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-6.5) relies on the server rejecting an occupied name. A lost connection can leave a `.rusterm-*.part` file on the server.
 

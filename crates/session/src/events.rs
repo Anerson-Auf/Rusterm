@@ -54,14 +54,20 @@ mod tests {
         let (tx, finish, events) = SessionEvents::channel();
         let capacity = tx.capacity().unwrap();
         for index in 0..capacity {
-            tx.try_send(Event::Progress(index as u64, capacity as u64))
-                .unwrap();
+            tx.try_send(Event::Progress(crate::Progress::Running {
+                done: index as u64,
+                total: capacity as u64,
+                bytes_per_second: None,
+            }))
+            .unwrap();
         }
         assert!(tx.is_full());
         finish(SessionState::Disconnected(DisconnectReason::TransportLost));
         assert!(tx.is_closed());
         for index in 0..capacity {
-            assert!(matches!(events.try_recv(), Ok(Event::Progress(i, _)) if i == index as u64));
+            assert!(
+                matches!(events.try_recv(), Ok(Event::Progress(crate::Progress::Running{done,..})) if done == index as u64)
+            );
         }
         assert!(matches!(
             events.recv().await,

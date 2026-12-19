@@ -3,7 +3,10 @@ use anyhow::{Context, Result};
 use rusterm_i18n as tr;
 use rusterm_sftp_engine::{DirectoryReader, Files, Listing};
 use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshError, SshSession};
-use std::time::Duration;
+use rusterm_transfer::{Meter, TransferManager};
+use std::{sync::LazyLock, time::Duration};
+
+static TRANSFERS: LazyLock<TransferManager> = LazyLock::new(TransferManager::default);
 
 pub(super) struct Login {
     profile: Profile,
@@ -206,6 +209,24 @@ async fn file_worker(
                 continue;
             }
         };
+        let permit = if matches!(job.action, FileAction::Upload(_) | FileAction::Download(..)) {
+            let slot = tokio::select! {
+                biased;
+                _=stop.cancelled()=>return,
+                slot=TRANSFERS.acquire(session.host_fingerprint(), &job.cancel, ||{
+                    let _=tx.try_send(Event::Progress(Progress::Waiting));
+                })=>slot
+            };
+            let Some(slot) = slot else {
+                if tx.send(Event::TransferCancelled).await.is_err() {
+                    return;
+                }
+                continue;
+            };
+            Some(slot)
+        } else {
+            None
+        };
         let started = Instant::now();
         let result = {
             let request = async {
@@ -242,8 +263,9 @@ async fn file_worker(
                     files = Some(Files::connect(session).await?);
                 }
                 let fs = files.as_ref().unwrap();
+                let mut meter = Meter::default();
                 let progress = |n, total| {
-                    let _ = tx.try_send(Event::Progress(n, total));
+                    let _ = tx.try_send(Event::Progress(meter.update(n, total)));
                 };
                 let path = &job.directory;
                 match job.action {
@@ -266,6 +288,7 @@ async fn file_worker(
                             .map_err(|error| anyhow::anyhow!("{} {error}", tr::changed_refresh()));
                     }
                 }
+                drop(permit);
                 if stop.is_cancelled() {
                     anyhow::bail!(tr::session_closed());
                 }

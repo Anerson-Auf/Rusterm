@@ -431,11 +431,27 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             );
             assert_eq!(files.refresh_local, !upload);
             assert_eq!(files.remaining(), usize::from(upload));
-            view.update(cx, |this, cx| {
-                this.current_mut().unwrap().files.progress = Some((228, 456));
-                cx.notify();
-            });
-            w.render_frame(cx);
+            for progress in [
+                super::Progress::Waiting,
+                super::Progress::Running {
+                    done: 16_384,
+                    total: 524_288,
+                    bytes_per_second: Some(1024),
+                },
+            ] {
+                view.update(cx, |this, cx| {
+                    this.current_mut().unwrap().files.progress = Some(progress);
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                assert!(w.find("stop").bounds().right() <= px(width));
+                if progress == super::Progress::Waiting {
+                    assert!(w.find_all("transfer-speed").is_empty());
+                } else {
+                    assert!(w.find("transfer-speed").visible());
+                    assert!(w.find("transfer-speed").bounds().right() <= px(width));
+                }
+            }
             w.click("toggle-transfers", cx);
             w.render_frame(cx);
             assert!(view.read(cx).file_layout.collapsed());
@@ -469,6 +485,14 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                 let files = &view.read(cx).current().unwrap().files;
                 assert!(!view.read(cx).file_layout.collapsed() && files.activity.history);
                 assert_eq!(files.path(), "/srv/agent");
+            } else {
+                view.update(cx, |this, _| {
+                    let files = &mut this.current_mut().unwrap().files;
+                    files.cancelled();
+                    assert!(matches!(files.status, Some(super::Notice::Stopped)));
+                    assert!(!files.busy());
+                    assert!(files.progress.is_none());
+                });
             }
         })
         .unwrap();

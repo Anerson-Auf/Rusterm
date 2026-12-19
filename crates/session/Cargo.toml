@@ -15,6 +15,7 @@ uuid = { version = "1", features = ["v4"] }
 tracing.workspace = true
 rusterm-ssh-engine.workspace = true
 rusterm-sftp-engine.workspace = true
+rusterm-transfer.workspace = true
 rusterm-terminal.workspace = true
 tokio.workspace = true
 tokio-util = "0.7"

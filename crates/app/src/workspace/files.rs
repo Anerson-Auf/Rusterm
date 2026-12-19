@@ -17,7 +17,7 @@ use transfer::{Queue, Side};
 use super::*;
 use gpui_kit::base::TestSupportExt as _;
 use history::{History, Navigation};
-use rusterm_session::Job;
+use rusterm_session::{Job, Progress};
 use rusterm_sftp_engine::{Change, Entry, Listing, UploadSource, join};
 use tokio_util::sync::CancellationToken;
 
@@ -47,7 +47,7 @@ pub(super) struct Browser {
     local_filter: Option<filter::Filter>,
     history: History<String>,
     navigation: Navigation,
-    pub progress: Option<(u64, u64)>,
+    pub progress: Option<Progress>,
     pending: Option<CancellationToken>,
     status: Option<Notice>,
     transfer: bool,
@@ -281,17 +281,26 @@ impl Browser {
         self.pending = None;
     }
     pub fn failed(&mut self, error: String) {
+        self.end_request(Notice::Error(error));
+    }
+
+    pub(super) fn cancelled(&mut self) {
+        self.end_request(Notice::Stopped);
+    }
+
+    fn end_request(&mut self, status: Notice) {
         self.reading = false;
         self.preview = None;
         self.activity.end(
             false,
-            self.pending.as_ref().is_some_and(|job| job.is_cancelled()),
+            matches!(status, Notice::Stopped)
+                || self.pending.as_ref().is_some_and(|job| job.is_cancelled()),
         );
         self.navigation = Navigation::Open;
         self.queue = Queue::default();
         self.selected_local.clear();
         self.selected_remote.clear();
-        self.status = Some(Notice::Error(error));
+        self.status = Some(status);
         self.progress = None;
         self.pending = None;
     }
@@ -335,6 +344,7 @@ impl Tab {
         self.files.refresh_local = matches!(action, FileAction::Download(..));
         self.files.transfer = matches!(action, FileAction::Upload(_) | FileAction::Download(..));
         self.files.status = None;
+        self.files.progress = None;
         self.files.pending = Some(cancel.clone());
         if self
             .session

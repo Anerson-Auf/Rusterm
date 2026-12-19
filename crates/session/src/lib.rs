@@ -65,13 +65,16 @@ pub struct Job {
     pub cancel: CancellationToken,
 }
 
+pub use rusterm_transfer::Progress;
+
 pub enum Event {
     Verify(String, oneshot::Sender<()>),
     State(SessionState),
     Output(Bytes),
     FilePage(Listing),
     Files(Listing),
-    Progress(u64, u64),
+    Progress(Progress),
+    TransferCancelled,
     FileError(String),
 }
 
