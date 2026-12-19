@@ -26,6 +26,25 @@ enum Outcome {
 impl Activity {
     pub fn begin(&mut self, remote: &str, action: &FileAction) {
         let (name, route, upload) = match action {
+            FileAction::Resume(item) => {
+                let remote = &item.remote;
+                let local = item.local.display();
+                let route = if item.upload {
+                    format!("{local}  →  {remote}")
+                } else {
+                    format!("{remote}  →  {local}")
+                };
+                let name = if item.upload {
+                    remote.rsplit('/').next().unwrap_or_default().to_owned()
+                } else {
+                    item.local
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                (name, route, item.upload)
+            }
             FileAction::Upload(source) => (
                 source
                     .path()
@@ -100,7 +119,7 @@ impl Activity {
 
 impl Browser {
     pub(in crate::workspace) fn has_transfers(&self) -> bool {
-        self.transferring() || !self.activity.log.is_empty()
+        self.transferring() || !self.activity.log.is_empty() || !self.recovery.rows.is_empty()
     }
 }
 
@@ -129,6 +148,8 @@ impl Workspace {
         self.file_layout.set_collapsed(false);
         if let Some(tab) = self.current_mut() {
             tab.files.activity.history = !tab.files.transferring();
+            tab.files.recovery.visible =
+                !tab.files.transferring() && !tab.files.recovery.rows.is_empty();
         }
         cx.notify();
     }
@@ -144,7 +165,8 @@ impl Workspace {
         let activity = &files.activity;
         let scheme = colors(cx);
         let count = files.remaining() + usize::from(files.transferring());
-        let history = activity.history || !files.transferring();
+        let recovery = files.recovery.visible && !files.recovery.rows.is_empty();
+        let history = !recovery && (activity.history || !files.transferring());
         let collapsed = self.file_layout.collapsed();
         let mut panel = column()
             .flex_shrink_0()
@@ -160,13 +182,14 @@ impl Workspace {
                         Button::new("active-transfers")
                             .ghost()
                             .xsmall()
-                            .aria_selected(!history)
+                            .aria_selected(!history && !recovery)
                             .label(format!("{}  {count}", tr::transfers()))
                             .disabled(count == 0)
-                            .when(!history, |b| b.bg(rgb(scheme.selection)))
+                            .when(!history && !recovery, |b| b.bg(rgb(scheme.selection)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(tab) = this.current_mut() {
                                     tab.files.activity.history = false;
+                                    tab.files.recovery.visible = false;
                                     this.file_layout.set_collapsed(false);
                                     cx.notify();
                                 }
@@ -183,11 +206,29 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(tab) = this.current_mut() {
                                     tab.files.activity.history = true;
+                                    tab.files.recovery.visible = false;
                                     this.file_layout.set_collapsed(false);
                                     cx.notify();
                                 }
                             })),
                     )
+                    .when(!files.recovery.rows.is_empty(), |r| {
+                        r.child(
+                            Button::new("interrupted-transfers")
+                                .xsmall()
+                                .ghost()
+                                .label(tr::interrupted_count(files.recovery.rows.len()))
+                                .aria_selected(recovery)
+                                .when(recovery, |b| b.bg(rgb(scheme.selection)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(tab) = this.current_mut() {
+                                        tab.files.recovery.visible = true;
+                                        this.file_layout.set_collapsed(false);
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                    })
                     .child(div().min_w_0().flex_1())
                     .when_some(files.pause.as_ref().filter(|_| {
                         matches!(files.progress,
@@ -238,6 +279,9 @@ impl Workspace {
             );
         if collapsed {
             return panel;
+        }
+        if recovery {
+            return panel.child(self.recovery_list(tab, short, cx));
         }
         if history {
             let height = activity.log.len().min(if short { 1 } else { 4 }) as f32 * 28.;

@@ -135,6 +135,10 @@ impl Profiles {
 }
 
 impl ProfileWriter {
+    pub fn transfer_directory(&self) -> Option<std::path::PathBuf> {
+        Some(Path::new(self.db.path()?).parent()?.join("transfers"))
+    }
+
     pub fn upgrade_pending(&self) -> bool {
         !self.db.is_autocommit()
     }

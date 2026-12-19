@@ -208,8 +208,16 @@ impl Workspace {
             Err(error) => (Profiles::default(), Some(error.to_string())),
         };
         let windows = windows::Windows::first();
+        let mut manager = SessionManager::new(runtime.clone());
+        if let Some(root) = profiles
+            .writer
+            .as_ref()
+            .and_then(|w| w.transfer_directory())
+        {
+            manager = manager.with_transfer_journal(root);
+        }
         let seed = windows::Seed {
-            manager: std::rc::Rc::new(SessionManager::new(runtime.clone())),
+            manager: std::rc::Rc::new(manager),
             store: store::Store::new(profiles.writer.take(), windows.clone(), cx),
             windows,
             runtime,
@@ -536,6 +544,7 @@ impl Workspace {
                                 tab.challenge = None;
                                 tab.error = state.message().map(String::from);
                                 tab.files.layout = files::Layout::Terminal;
+                                tab.files.set_interrupted(vec![]);
                                 tab.files.cancel();
                             }
                             tab.state = state;
@@ -573,6 +582,7 @@ impl Workspace {
                             reload_local |= tab.files.was_downloading();
                             tab.files.cancelled();
                         }
+                        Event::Interrupted(rows) => tab.files.set_interrupted(rows),
                         Event::TransferOutcome(outcome) => tab.files.record_outcome(outcome),
                         Event::FileError(error) => {
                             reload_local |= tab.files.was_downloading();

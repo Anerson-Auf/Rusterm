@@ -22,6 +22,7 @@ pub use conflict::{Conflict, CopyOutcome};
 mod directory;
 pub mod editor;
 pub mod local;
+pub mod recovery;
 mod tree;
 pub use change::{Change, local_name};
 pub use directory::DirectoryReader;
@@ -32,6 +33,10 @@ pub struct Files(SftpSession);
 
 pub trait Monitor {
     fn report(&mut self, done: u64, total: u64);
+
+    fn journal(&self) -> Option<&recovery::Journal> {
+        None
+    }
 
     fn pause_requested(&self) -> bool {
         false
@@ -185,7 +190,29 @@ impl Files {
         let mut input = self.0.open(remote.as_str()).await?;
         let initial = input.metadata().await?;
         let size = initial.len();
-        let (file, temp) = tempfile::NamedTempFile::new_in(destination)?.into_parts();
+        let pending = match (progress.journal(), initial.size, initial.modified()) {
+            (Some(journal), Some(total), Ok(stamp)) => Some(
+                journal
+                    .begin(false, target.clone(), remote.clone(), total, stamp)
+                    .await?,
+            ),
+            _ => None,
+        };
+        let mut builder = tempfile::Builder::new();
+        let name;
+        if let Some(record) = &pending {
+            name = record.entry.part_name();
+            builder.prefix(&name).rand_bytes(0).disable_cleanup(true);
+        }
+        let (file, temp) = match builder.tempfile_in(destination) {
+            Ok(temp) => temp.into_parts(),
+            Err(error) => {
+                if let Some(record) = pending {
+                    record.finish().await?;
+                }
+                return Err(error.into());
+            }
+        };
         let mut output = File::from_std(file);
         let matches = |attrs: &FileAttributes| {
             initial.size.is_some()
@@ -193,20 +220,35 @@ impl Files {
                 && attrs.size == initial.size
                 && attrs.mtime == initial.mtime
         };
-        let resumed = transfer(&mut input, &mut output, size, cancel, progress, || async {
-            let named = self.0.symlink_metadata(remote.as_str()).await?;
-            ensure!(
-                named.file_type().is_file() && matches(&named),
-                tr::item_changed()
-            );
-            ensure!(
-                !conflict::local_occupied(target.clone()).await?,
-                tr::file_exists()
-            );
-            Ok(())
-        })
-        .await?;
-        if resumed {
+        let result = transfer(
+            &mut input,
+            &mut output,
+            0..size,
+            cancel,
+            progress,
+            || async {
+                let named = self.0.symlink_metadata(remote.as_str()).await?;
+                ensure!(
+                    named.file_type().is_file() && matches(&named),
+                    tr::item_changed()
+                );
+                ensure!(
+                    !conflict::local_occupied(target.clone()).await?,
+                    tr::file_exists()
+                );
+                Ok(())
+            },
+        )
+        .await;
+        if let Some(record) = pending.as_ref()
+            && record.stopped(cancel)
+        {
+            drop(output);
+            temp.close()?;
+            pending.unwrap().finish().await?;
+            bail!(tr::transfer_cancelled());
+        }
+        if result? || pending.is_some() {
             ensure!(matches(&input.metadata().await?), tr::item_changed());
         }
         output.sync_all().await?;
@@ -214,6 +256,9 @@ impl Files {
         ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
         temp.persist_noclobber(target)
             .context(tr::save_download())?;
+        if let Some(record) = pending {
+            record.finish().await?;
+        }
         Ok(outcome)
     }
 
@@ -253,22 +298,47 @@ impl Files {
         let target = join(directory, chosen)?;
         let mut input = local.open_file().await?;
         let metadata = input.metadata().await?;
-        let temp = join(
-            directory,
-            &format!(".rusterm-{}.part", uuid::Uuid::new_v4()),
-        )?;
-        let mut output = self
+        let pending = if let Some(journal) = progress.journal() {
+            Some(
+                journal
+                    .begin(
+                        true,
+                        local.path().to_owned(),
+                        target.clone(),
+                        metadata.len(),
+                        metadata.modified()?,
+                    )
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let part = pending
+            .as_ref()
+            .map(|r| r.entry.part_name())
+            .unwrap_or_else(|| format!(".rusterm-{}.part", uuid::Uuid::new_v4()));
+        let temp = join(directory, &part)?;
+        let mut output = match self
             .0
             .open_with_flags(
                 temp.as_str(),
                 OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE,
             )
-            .await?;
+            .await
+        {
+            Ok(file) => file,
+            Err(error) => {
+                if let Some(record) = pending {
+                    record.finish().await?;
+                }
+                return Err(error.into());
+            }
+        };
         let result = async {
             transfer(
                 &mut input,
                 &mut output,
-                metadata.len(),
+                0..metadata.len(),
                 cancel,
                 progress,
                 || async {
@@ -298,7 +368,12 @@ impl Files {
         }
         .await;
         drop(output);
-        if result.is_err() {
+        if let Some(record) = pending {
+            if result.is_ok() || (record.stopped(cancel) && self.0.remove_file(temp).await.is_ok())
+            {
+                record.finish().await?;
+            }
+        } else if result.is_err() {
             let _ = self.0.remove_file(temp).await;
         }
         result
@@ -308,16 +383,16 @@ impl Files {
 async fn transfer<F: Future<Output = Result<()>>>(
     mut input: impl AsyncRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
-    total: u64,
+    range: std::ops::Range<u64>,
     cancel: &CancellationToken,
     mut progress: impl Monitor,
     mut recheck: impl FnMut() -> F,
 ) -> Result<bool> {
     let mut resumed = false;
     let mut buffer = vec![0; 65536];
-    let mut count = 0;
+    let (mut count, total) = (range.start, range.end);
     let mut last = Instant::now();
-    progress.report(0, total);
+    progress.report(count, total);
     tokio::select! {
         biased;
         _ = cancel.cancelled() => bail!(tr::transfer_cancelled()),
@@ -380,7 +455,7 @@ mod tests {
         let resumed = transfer(
             &b"done"[..],
             &mut dst,
-            4,
+            0..4,
             &CancellationToken::new(),
             LatePause(std::cell::Cell::new(0)),
             || async { Ok(()) },
@@ -399,7 +474,7 @@ mod tests {
         transfer(
             &bytes[..],
             &mut dst,
-            bytes.len() as u64,
+            0..bytes.len() as u64,
             &cancel,
             |_, _| {},
             || async { Ok(()) },
@@ -411,7 +486,7 @@ mod tests {
             transfer(
                 &[][..],
                 &mut dst,
-                1,
+                0..1,
                 &cancel,
                 |_, _| {},
                 || async { Ok(()) }
@@ -424,7 +499,7 @@ mod tests {
             transfer(
                 &bytes[..],
                 &mut dst,
-                130000,
+                0..130000,
                 &cancel,
                 |_, _| {},
                 || async { Ok(()) }

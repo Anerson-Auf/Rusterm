@@ -34,7 +34,10 @@ pub use profiles::{
     AgentProvider, ForgetPassword, LoginKey, PasswordSave, Profile, ProfileWriter, Profiles,
     SavedLogin, SavedServer, Server, ServerChange, ServerOptions,
 };
-use rusterm_sftp_engine::Listing;
+use rusterm_sftp_engine::{
+    Listing,
+    recovery::{Inspection, Interrupted},
+};
 pub use rusterm_ssh_engine::{AgentKey, Challenge, TmuxSession};
 use rusterm_terminal::Input;
 use std::path::PathBuf;
@@ -67,6 +70,12 @@ pub enum FileAction {
     Upload(rusterm_sftp_engine::UploadSource),
     Download(String, PathBuf),
     CopyFolder(rusterm_sftp_engine::FolderCopy),
+    Resume(Box<Interrupted>),
+    ReviewTransfer {
+        item: Box<Interrupted>,
+        forget: bool,
+        reply: oneshot::Sender<anyhow::Result<Option<Inspection>>>,
+    },
 }
 
 struct FolderQuery {
@@ -93,6 +102,7 @@ pub enum Event {
     Files(Listing),
     Progress(Progress),
     TransferCancelled,
+    Interrupted(Vec<Interrupted>),
     TransferOutcome(rusterm_sftp_engine::CopyOutcome),
     FileError(String),
 }
@@ -109,6 +119,7 @@ impl SessionId {
 
 pub struct SessionManager {
     runtime: Handle,
+    recovery: Option<PathBuf>,
     active: watch::Sender<usize>,
     shutdown: CancellationToken,
 }
@@ -125,8 +136,14 @@ impl SessionManager {
         Self {
             runtime,
             active: watch::channel(0).0,
+            recovery: None,
             shutdown: CancellationToken::new(),
         }
+    }
+
+    pub fn with_transfer_journal(mut self, root: PathBuf) -> Self {
+        self.recovery = Some(root);
+        self
     }
 
     pub fn active(&self) -> usize {
@@ -175,6 +192,7 @@ impl SessionManager {
         let (timing, latency) = watch::channel(None);
         let forwarding = forwarding::Link::default();
         let link = forwarding.clone();
+        let recovery = self.recovery.clone();
         let cancel = stop.clone();
         let overflow = Arc::new(AtomicBool::new(false));
         let saturated = overflow.clone();
@@ -189,7 +207,7 @@ impl SessionManager {
                 Target::Local => local::run(rx, tx.clone(), cancel.clone()).await,
                 Target::Saved(login) => {
                     remote::run(
-                        remote::Login::saved(login, keepalive).with_session(via, program),
+                        remote::Login::saved(login, keepalive).with_session(via, program, recovery),
                         rx,
                         (jobs, queries),
                         tx.clone(),
@@ -206,7 +224,7 @@ impl SessionManager {
                 } => {
                     remote::run(
                         remote::Login::manual(profile, secret, pin, keepalive)
-                            .with_session(via, program),
+                            .with_session(via, program, recovery),
                         rx,
                         (jobs, queries),
                         tx.clone(),
