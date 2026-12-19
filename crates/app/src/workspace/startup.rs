@@ -27,7 +27,10 @@ impl Startup {
 
 impl Workspace {
     pub(super) fn capture_layout(&self) -> Option<Layout> {
-        if self.tabs.is_empty() || self.tabs.len() > 100 {
+        if self.tabs.is_empty()
+            || self.tabs.len() > 100
+            || self.tabs.iter().any(|t| t.session.serial.is_some())
+        {
             return None;
         }
         Some(Layout {

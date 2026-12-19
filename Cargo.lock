@@ -7420,6 +7420,7 @@ dependencies = [
  "rusterm-transfer",
  "serde",
  "serde_json",
+ "serial2",
  "tempfile",
  "tokio",
  "tokio-util",

@@ -510,6 +510,14 @@ labels! {
     auth_error: "The server rejected the login. Check your username and authentication method.", "Сервер отклонил вход. Проверь логин и способ аутентификации.";
     key_error: "Could not open the key. Check its path and passphrase.", "Не удалось открыть ключ. Проверь путь и парольную фразу.";
     shell_error: "The server did not start a shell. Check PTY permissions.", "Сервер не открыл терминал. Проверь разрешения на PTY.";
+    serial_title: "Serial console", "Последовательный порт";
+    serial_error: "Serial port unavailable. Check the device, access and line settings.", "Порт недоступен. Проверь устройство, права и параметры линии.";
+    serial_baud: "Baud rate", "Скорость в бодах";
+    serial_frame: "Data, parity, stop", "Биты, чётность, стоп";
+    serial_flow: "Flow control", "Управление потоком";
+    serial_info: "Choose a port and match the line settings on the device. Close serial tabs before saving a workspace.", "Выбери порт и укажи параметры устройства. Перед сохранением раскладки закрой вкладки последовательных портов.";
+    serial_invalid: "Check the port name and baud rate", "Проверь имя порта и скорость";
+    serial_none: "No serial ports found", "Последовательных портов нет";
     local_error: "Local terminal failed. Check that the shell is available.", "Ошибка локального терминала. Проверь доступность оболочки.";
     input_overflow: "The server could not keep up with input. Rusterm stopped the session to avoid running a partial command.", "Сервер не успевает принимать ввод. Сеанс остановлен, чтобы избежать выполнения неполной команды.";
     worker_error: "The session stopped unexpectedly.", "Сеанс неожиданно остановлен.";

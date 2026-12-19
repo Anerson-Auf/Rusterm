@@ -3,6 +3,7 @@ pub mod broadcast;
 pub mod credentials;
 pub mod equipment;
 mod events;
+pub mod serial;
 pub mod forwarding;
 mod jumps;
 pub use jumps::{Gateway, Hop};
@@ -57,6 +58,7 @@ pub enum RemoteProgram {
 }
 
 pub enum Target {
+    Serial(serial::Config),
     Local,
     Saved(SavedLogin),
     Ssh {
@@ -203,7 +205,13 @@ impl SessionManager {
         let stop = self.shutdown.child_token();
         let (input, rx) = input::channel(stop.clone(), size);
         let queue = input.queue.clone();
-        if matches!(program, RemoteProgram::Sftp) && !matches!(target, Target::Local) {
+        let serial = match &target {
+            Target::Serial(config) => Some(config.clone()),
+            _ => None,
+        };
+        if matches!(program, RemoteProgram::Sftp)
+            && !matches!(target, Target::Local | Target::Serial(_))
+        {
             queue.close();
         }
         let (files, jobs) = bounded(1);
@@ -221,9 +229,11 @@ impl SessionManager {
         self.runtime.spawn(async move {
             let _running = running;
             let started = Instant::now();
-            let local = matches!(target, Target::Local);
+            let device = matches!(target, Target::Serial(_));
+            let local = matches!(target, Target::Local) || device;
             tracing::info!(target:"rusterm",session=id.0,local,"session_started");
             let result = match target {
+                Target::Serial(port) => serial::run(port, rx, tx.clone(), cancel.clone()).await,
                 Target::Local => local::run(rx, tx.clone(), cancel.clone()).await,
                 Target::Saved(login) => {
                     remote::run(
@@ -266,6 +276,11 @@ impl SessionManager {
             } else {
                 match result {
                     Ok(reason) => SessionState::Disconnected(reason),
+                    Err(error) if device => SessionState::Failed(SessionError {
+                        kind: Failure::Serial,
+                        host_keys: None,
+                        detail: error.to_string(),
+                    }),
                     Err(error) => SessionState::Failed(SessionError::from_error(error, local)),
                 }
             };
@@ -291,6 +306,7 @@ impl SessionManager {
         (
             Session {
                 id,
+                serial,
                 input,
                 files,
                 folders,
@@ -306,6 +322,7 @@ impl SessionManager {
 
 pub struct Session {
     pub id: SessionId,
+    pub serial: Option<serial::Config>,
     input: input::InputSender,
     pub files: Sender<Job>,
     folders: Sender<FolderQuery>,
@@ -321,6 +338,7 @@ impl Session {
         let stop = CancellationToken::new();
         stop.cancel();
         Self {
+            serial: None,
             id: SessionId::next(),
             input: input::channel(stop.clone(), Size::default()).0,
             files: bounded(1).0,

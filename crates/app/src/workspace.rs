@@ -2,6 +2,7 @@ use rusterm_i18n as tr;
 pub(crate) mod appearance;
 use appearance::colors;
 mod broadcast;
+mod console;
 mod challenge;
 mod commands;
 mod connect;
@@ -145,6 +146,9 @@ impl Tab {
         !self.file_only && self.state.ready()
     }
     fn label(&self) -> String {
+        if let Some(serial) = &self.session.serial {
+            return serial.label();
+        }
         if self.file_only && let Some(p) = &self.profile {
             return format!("SFTP  {}", p.label());
         }
@@ -189,6 +193,7 @@ pub struct Workspace {
     text_editor: Option<files::editor::Editor>,
     log_viewer: Option<files::logs::Viewer>,
     settings: Option<settings::Review>,
+    console: Option<console::Console>,
     diagnostics: Option<diagnostics::Panel>,
     overview: Option<files::Overview>,
     shortcuts: Option<shortcuts::Editor>,
@@ -281,6 +286,7 @@ impl Workspace {
             log_viewer: None,
             shortcuts: None,
             settings: None,
+            console: None,
             diagnostics: None,
             overview: None,
             startup: Default::default(),
@@ -416,7 +422,7 @@ impl Workspace {
             return;
         }
         let profile = match &target {
-            Target::Local => None,
+            Target::Local | Target::Serial(_) => None,
             Target::Saved(login) => Some(login.profile().clone()),
             Target::Ssh { profile, .. } => Some(profile.clone()),
         };
@@ -430,10 +436,12 @@ impl Workspace {
             .as_ref()
             .map(|g| g.path().to_vec())
             .unwrap_or_default();
+        let serial = matches!(target, Target::Serial(_));
         let reuse = self.retry.take().and_then(|id| {
             self.tabs.iter_mut().find(|t| {
                 t.id == id
                     && t.state.closed()
+                    && t.session.serial.is_some() == serial
                     && t.file_only == file_only
                     && t.profile == profile
                     && t.options.via == options.via
@@ -818,6 +826,14 @@ impl Workspace {
         if self.editor.is_some() {
             return;
         }
+        if self.console.is_some() {
+            if event.keystroke.key == "escape" {
+                self.close_console(w, cx);
+                cx.stop_propagation();
+                w.prevent_default();
+            }
+            return;
+        }
         if self.log_viewer.is_some() {
             self.log_key(event, w, cx);
             return;
@@ -995,6 +1011,8 @@ impl Render for Workspace {
             self.snippet_page(library, cx).into_any_element()
         } else if let Some(review) = &self.host_review {
             self.host_key_page(review, cx).into_any_element()
+        } else if let Some(form) = &self.console {
+            form.page(cx).into_any_element()
         } else if let Some(panel) = &self.forwarding {
             self.tunnel_page(panel, cx).into_any_element()
         } else if let Some(panel) = &self.overview {
