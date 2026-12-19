@@ -210,6 +210,7 @@ impl Workspace {
                     other.next_id += 1;
                     *tab.route.0.borrow_mut() = (cx.weak_entity(), tab.id);
                     tab.terminal = terminal::FrameCache::default();
+                    tab.origin = point(px(0.), px(0.));
                     tab.files.rebind(target, cx);
                     let id = tab.id;
                     if pinned {
