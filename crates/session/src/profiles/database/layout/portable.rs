@@ -24,6 +24,23 @@ struct SavedRule {
     mode: Mode,
 }
 
+pub(in crate::profiles::database) mod presets {
+    use super::*;
+    use serde::{Deserializer, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(transparent)]
+    struct Stored(#[serde(with = "SavedRule")] Rule);
+
+    pub fn serialize<S: Serializer>(rules: &[Rule], s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(rules.iter().cloned().map(Stored))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Rule>, D::Error> {
+        Vec::<Stored>::deserialize(d).map(|items| items.into_iter().map(|r| r.0).collect())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedTunnel {

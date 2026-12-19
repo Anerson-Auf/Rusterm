@@ -4,6 +4,10 @@ In an open SSH tab, choose Port forwarding in the status bar or press `Ctrl+Shif
 
 Leave a local or SOCKS5 listening port blank for automatic assignment. The new row shows the assigned port, current connections and failures. Close returns to the terminal with the tunnel running. To release the port, choose Stop on its row. Remove clears a stopped or failed row. Each tab holds eight rows.
 
+When you connect from a saved server, Review also offers Save to profile. Store up to eight rules there. Next time, open Port forwarding, review a saved rule and choose Open tunnel. Saving a rule never opens a listener. Remove from profile forgets the rule without closing a running tunnel or editing a workspace file.
+
+Rules stay in the local profile database. Renaming a server preserves them. Changing the account, key, address, port or jump path clears them. Server exports omit them.
+
 An authenticated SSH connection owns each tunnel. The local and SOCKS5 listeners bind to `127.0.0.1` on this computer. The remote listener requests `127.0.0.1` on the server. An SSH server administrator can override the bind address with [GatewayPorts](https://man.openbsd.org/sshd_config#GatewayPorts).
 
 | Mode | Listener | Destination |

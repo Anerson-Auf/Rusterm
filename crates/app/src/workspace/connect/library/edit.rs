@@ -52,6 +52,7 @@ impl Editor {
                 keepalive,
                 tmux,
                 via: self.via.clone(),
+                tunnels: Vec::new(),
                 typography: self
                     .font
                     .as_ref()

@@ -1,4 +1,4 @@
-mod portable;
+pub(super) mod portable;
 use super::ProfileWriter;
 use crate::Profile;
 use anyhow::{Result, ensure};

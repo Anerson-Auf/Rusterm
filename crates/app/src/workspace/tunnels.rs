@@ -81,6 +81,8 @@ pub(super) struct Panel {
     target: Entity<InputState>,
     review: Option<Rule>,
     error: Option<Error>,
+    saving: bool,
+    save_error: Option<String>,
 }
 
 impl Panel {
@@ -148,6 +150,8 @@ impl Workspace {
             }),
             review: None,
             error: None,
+            saving: false,
+            save_error: None,
         });
         cx.notify();
     }
@@ -164,21 +168,95 @@ impl Workspace {
         cx.notify();
     }
 
-    fn review_preset(
+    fn tunnel_profile(&self, tab: &Tab) -> Option<&rusterm_session::SavedServer> {
+        let id = tab.server_id?;
+        self.profiles.saved.iter().find(|saved| {
+            saved.id == id
+                && Some(&saved.server.profile) == tab.profile.as_ref()
+                && saved.server.options.via == tab.options.via
+        })
+    }
+
+    fn edit_tunnel_preset(
         &mut self,
-        session: SessionId,
-        index: usize,
-        w: &mut Window,
+        id: SessionId,
+        rule: &Rule,
+        keep: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(rule) = self
+        let Some(tab) = self
             .current()
-            .filter(|tab| tab.session.id == session && tab.shell_ready())
-            .and_then(|tab| tab.tunnels.presets.get(index))
-            .cloned()
+            .filter(|t| t.session.id == id && t.shell_ready())
         else {
             return;
         };
+        let Some(saved) = self.tunnel_profile(tab) else {
+            return;
+        };
+        if saved.server.options.tunnels.contains(rule) == keep {
+            return;
+        }
+        let change = rusterm_session::ServerChange::Tunnel {
+            expected: Box::new(saved.clone()),
+            rule: rule.clone(),
+            keep,
+        };
+        let Some(panel) = self
+            .forwarding
+            .as_mut()
+            .filter(|p| p.session == id && !p.saving && p.review.as_ref() == Some(rule))
+        else {
+            return;
+        };
+        panel.saving = self.store.tunnel(id, change);
+        panel.save_error = (!panel.saving).then(|| tr::store_unavailable().into());
+        cx.notify();
+    }
+
+    pub(super) fn finish_tunnel_edit(
+        &mut self,
+        id: SessionId,
+        result: anyhow::Result<Profiles>,
+        cx: &mut Context<Self>,
+    ) {
+        let error = match result {
+            Ok(profiles) => {
+                self.show_profiles(profiles, cx);
+                None
+            }
+            Err(error) => Some(tr::save_profile(error)),
+        };
+        if let Some(panel) = self.forwarding.as_mut().filter(|p| p.session == id) {
+            panel.saving = false;
+            panel.save_error = error;
+        } else if let Some(error) = error
+            && let Some(tab) = self.tabs.iter_mut().find(|t| t.session.id == id)
+        {
+            tab.error = Some(error);
+        }
+        cx.notify();
+    }
+
+    fn review_preset(
+        &mut self,
+        session: SessionId,
+        rule: &Rule,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self
+            .current()
+            .filter(|t| t.session.id == session && t.shell_ready())
+        else {
+            return;
+        };
+        if !tab.tunnels.presets.contains(rule)
+            && !self
+                .tunnel_profile(tab)
+                .is_some_and(|s| s.server.options.tunnels.contains(rule))
+        {
+            return;
+        }
         let Some(panel) = self
             .forwarding
             .as_mut()
@@ -221,6 +299,7 @@ impl Workspace {
             Ok(rule) => {
                 panel.error = None;
                 panel.review = Some(rule);
+                panel.save_error = None;
                 self.focus.focus(w, cx);
             }
             Err(error) => panel.error = Some(error),

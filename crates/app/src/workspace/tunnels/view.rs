@@ -41,7 +41,11 @@ fn input(cx: &App, id: &'static str, label: &'static str, value: &Entity<InputSt
 }
 
 impl Panel {
-    fn controls(&self, cx: &Context<Workspace>) -> Div {
+    fn controls(
+        &self,
+        profile: Option<&rusterm_session::SavedServer>,
+        cx: &Context<Workspace>,
+    ) -> Div {
         let session = self.session;
         let note = match self.kind {
             Kind::Local => tr::tunnel_local_note(),
@@ -64,6 +68,34 @@ impl Panel {
                         .child(describe(&rule, Phase::Starting)),
                 )
                 .child(div().child(note))
+                .when_some(profile, |d, saved| {
+                    let keep = !saved.server.options.tunnels.contains(&rule);
+                    let rule = rule.clone();
+                    d.child(
+                        row()
+                            .gap_2()
+                            .child(
+                                muted(cx)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(saved.server.name.clone()),
+                            )
+                            .child(
+                                Button::new("tunnel-save")
+                                    .small()
+                                    .disabled(self.saving)
+                                    .label(if keep {
+                                        tr::tunnel_save()
+                                    } else {
+                                        tr::tunnel_forget()
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.edit_tunnel_preset(session, &rule, keep, cx)
+                                    })),
+                            ),
+                    )
+                })
                 .child(
                     row()
                         .justify_end()
@@ -220,6 +252,36 @@ impl Workspace {
             )
     }
 
+    fn preset_row(
+        &self,
+        session: SessionId,
+        id: &'static str,
+        index: usize,
+        rule: &Rule,
+        cx: &Context<Self>,
+    ) -> Div {
+        let rule = rule.clone();
+        row()
+            .gap_2()
+            .flex_shrink_0()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(describe(&rule, Phase::Starting)),
+            )
+            .child(
+                Button::new((id, index))
+                    .small()
+                    .label(tr::tunnel_review())
+                    .on_click(
+                        cx.listener(move |this, _, w, cx| {
+                            this.review_preset(session, &rule, w, cx)
+                        }),
+                    ),
+            )
+    }
+
     pub(in crate::workspace) fn tunnel_page(
         &self,
         panel: &Panel,
@@ -264,6 +326,12 @@ impl Workspace {
                     ),
             );
         if let Some(tab) = tab.filter(|t| t.state.ready()) {
+            let profile = self.tunnel_profile(tab);
+            let saved = profile
+                .map(|s| s.server.options.tunnels.as_slice())
+                .unwrap_or_default();
+            let show = panel.review.is_none() && tab.tunnels.entries.len() < LIMIT;
+            let workspace_only = tab.tunnels.presets.iter().filter(|r| !saved.contains(r));
             body = body.child(
                 column()
                     .id("tunnel-list")
@@ -271,38 +339,26 @@ impl Workspace {
                     .overflow_y_scroll()
                     .gap_2()
                     .pb_3()
-                    .when(
-                        !tab.tunnels.presets.is_empty()
-                            && panel.review.is_none()
-                            && tab.tunnels.entries.len() < LIMIT,
-                        |d| {
-                            let session = panel.session;
-                            d.child(muted(cx).child(tr::workspace_tunnels())).children(
-                                tab.tunnels.presets.iter().enumerate().map(|(index, rule)| {
-                                    row()
-                                        .gap_2()
-                                        .flex_shrink_0()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .child(describe(rule, Phase::Starting)),
-                                        )
-                                        .child(
-                                            Button::new(("tunnel-preset", index))
-                                                .small()
-                                                .label(tr::tunnel_review())
-                                                .on_click(cx.listener(move |this, _, w, cx| {
-                                                    this.review_preset(session, index, w, cx)
-                                                })),
-                                        )
-                                }),
-                            )
-                        },
-                    )
+                    .when_some(panel.save_error.clone(), |d, e| {
+                        d.child(muted(cx).text_color(rgb(colors(cx).error)).child(e))
+                    })
+                    .when(show && !saved.is_empty(), |d| {
+                        d.child(muted(cx).child(tr::tunnel_presets())).children(
+                            saved.iter().enumerate().map(|(i, rule)| {
+                                self.preset_row(panel.session, "profile-tunnel", i, rule, cx)
+                            }),
+                        )
+                    })
+                    .when(show && workspace_only.clone().next().is_some(), |d| {
+                        d.child(muted(cx).child(tr::workspace_tunnels())).children(
+                            workspace_only.enumerate().map(|(i, rule)| {
+                                self.preset_row(panel.session, "tunnel-preset", i, rule, cx)
+                            }),
+                        )
+                    })
                     .when_else(
                         tab.tunnels.entries.len() < LIMIT,
-                        |d| d.child(panel.controls(cx)),
+                        |d| d.child(panel.controls(profile, cx)),
                         |d| d.child(muted(cx).child(tr::tunnel_limit())),
                     )
                     .children(

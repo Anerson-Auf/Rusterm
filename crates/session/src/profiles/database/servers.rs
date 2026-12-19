@@ -1,5 +1,6 @@
 use super::{Profile, ProfileWriter, Profiles, snapshot};
 use crate::appearance::Typography;
+use crate::forwarding::Rule;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, TransactionBehavior, params};
 use rusterm_i18n as tr;
@@ -16,6 +17,11 @@ pub struct ServerOptions {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub via: Vec<crate::Hop>,
     pub typography: Option<Typography>,
+    #[serde(
+        with = "super::layout::portable::presets",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub tunnels: Vec<Rule>,
 }
 
 mod tmux {
@@ -49,6 +55,7 @@ impl Default for ServerOptions {
             tmux: None,
             via: vec![],
             typography: None,
+            tunnels: Vec::new(),
         }
     }
 }
@@ -72,6 +79,11 @@ pub struct SavedServer {
 
 pub enum ServerChange {
     Save(Option<i64>, Server),
+    Tunnel {
+        expected: Box<SavedServer>,
+        rule: Rule,
+        keep: bool,
+    },
     Remove(i64),
     ForgetPassword(super::passwords::ForgetPassword),
     Import(Vec<Server>),
@@ -80,6 +92,15 @@ pub enum ServerChange {
 impl Server {
     pub(in crate::profiles) fn normalize(&mut self) -> Result<()> {
         self.profile.validate()?;
+        let rules = &self.options.tunnels;
+        ensure!(
+            rules.len() <= 8
+                && rules
+                    .iter()
+                    .enumerate()
+                    .all(|(i, r)| r.valid() && !rules[..i].contains(r)),
+            tr::tunnel_invalid()
+        );
         crate::Hop::validate(&self.options.via, &self.profile)?;
         if let Some(text) = &self.options.typography {
             text.validate()?;
@@ -117,6 +138,22 @@ impl Server {
         self.tags.dedup();
         Ok(())
     }
+}
+
+fn stored_options(db: &Connection, id: i64) -> Result<(Profile, ServerOptions)> {
+    use rusqlite::OptionalExtension;
+    let (profile, options): (String, String) = db
+        .query_row(
+            "SELECT profile, settings FROM saved_servers WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| anyhow::anyhow!(tr::server_missing()))?;
+    Ok((
+        serde_json::from_str(&profile)?,
+        serde_json::from_str(&options)?,
+    ))
 }
 
 pub(super) fn read(db: &Connection) -> Result<Arc<[SavedServer]>> {
@@ -162,6 +199,14 @@ pub(super) fn read(db: &Connection) -> Result<Arc<[SavedServer]>> {
 
 pub(super) fn save(db: &Connection, id: Option<i64>, mut server: Server) -> Result<i64> {
     server.normalize()?;
+    // An open editor may predate a tunnel edit in another window.
+    server.options.tunnels.clear();
+    if let Some(id) = id {
+        let (profile, previous) = stored_options(db, id)?;
+        if profile == server.profile && previous.via == server.options.via {
+            server.options.tunnels = previous.tunnels;
+        }
+    }
     db.execute(
         "INSERT INTO groups(path) VALUES (?1) ON CONFLICT DO NOTHING",
         [&server.folder],
@@ -207,6 +252,33 @@ impl ProfileWriter {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let selected = match change {
             ServerChange::Save(id, server) => Some(save(&tx, id, server)?),
+            ServerChange::Tunnel {
+                expected,
+                rule,
+                keep,
+            } => {
+                let (profile, mut options) = stored_options(&tx, expected.id)?;
+                ensure!(
+                    profile == expected.server.profile
+                        && options.via == expected.server.options.via
+                        && options.tunnels == expected.server.options.tunnels,
+                    tr::tunnel_changed()
+                );
+                ensure!(rule.valid(), tr::tunnel_invalid());
+                if keep {
+                    ensure!(options.tunnels.len() < 8, tr::tunnel_preset_limit());
+                    ensure!(!options.tunnels.contains(&rule), tr::tunnel_changed());
+                    options.tunnels.push(rule);
+                } else {
+                    ensure!(options.tunnels.contains(&rule), tr::tunnel_changed());
+                    options.tunnels.retain(|entry| entry != &rule);
+                }
+                tx.execute(
+                    "UPDATE saved_servers SET settings=?1 WHERE id=?2",
+                    params![serde_json::to_string(&options)?, expected.id],
+                )?;
+                Some(expected.id)
+            }
             ServerChange::Import(mut servers) => {
                 for server in &mut servers {
                     server.normalize()?;
