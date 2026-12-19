@@ -100,6 +100,44 @@ fn open(
 }
 
 #[gpui_kit::test]
+fn local_comparison_keeps_both_files_and_the_open_draft(cx: &mut TestAppContext) {
+    let (rt, disk, view, handle) = open(cx, true, false);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("other.txt");
+    std::fs::write(&path, "local text\n").unwrap();
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            let f = &mut v.current_mut().unwrap().files;
+            let (folder, entries, _) = super::local::read(Some(dir.path().to_owned())).unwrap();
+            f.local.path = Some(folder);
+            f.local.entries = entries.into();
+            f.selected_local.insert("other.txt".into());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("text-compare-local", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        let diff = panel.diff.as_ref().expect("local comparison");
+        assert_eq!(diff.local.as_deref(), Some("other.txt"));
+        assert_eq!(diff.line(0), "first\n");
+        assert_eq!(diff.line(1), "local text\n");
+        w.click("compare-back", cx);
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        assert_eq!(panel.field.read(cx).value().as_ref(), "second\nтретья");
+        assert_eq!(disk.0.lock().unwrap().replaced, 0);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "local text\n");
+        view.read(cx).current().unwrap().session.disconnect();
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| v.manager.active() == 0);
+}
+
+#[gpui_kit::test]
 fn edit_over_ssh_preserves_permissions_and_refreshes_the_folder(cx: &mut TestAppContext) {
     let (rt, disk, view, handle) = open(cx, true, true);
     cx.update_window(handle, |_, w, cx| {

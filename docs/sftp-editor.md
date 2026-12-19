@@ -10,6 +10,10 @@ Choose Compare to read the current file over SFTP and jump to the first changed 
 
 Back or Escape returns to the same buffer. Comparing keeps the original version used to detect conflicts. If the server changed, use Save as to keep your draft or Reload to discard it after confirmation.
 
+## Compare two files
+
+Select one file in the local panel, open a remote file with Edit text and choose Compare local file. Rusterm reads both files again. The first column refers to the server and the second to the selected local file. Both use the same UTF-8 and size checks. Line endings and a leading UTF-8 BOM are normalized for comparison. Back restores your draft without copying text into it or saving either file.
+
 ## Saving
 
 Rusterm compares the original content and metadata before writing. It creates an exclusive temporary file in the same directory with mode 0600, checks its owner and group, writes the new data and reads it back. For replacement, the owner and group must match the original, the owner write bit must be set and special permission bits must be clear. Rusterm restores the ordinary mode bits before replacement.

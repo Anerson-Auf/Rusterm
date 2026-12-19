@@ -93,10 +93,16 @@ impl Workspace {
             error: None,
         });
         self.focus.focus(w, cx);
-        self.send_edit(Edit::Open(entry), false, w, cx);
+        self.send_edit(Edit::Open(entry), None, w, cx);
     }
 
-    fn send_edit(&mut self, edit: Edit, compare: bool, w: &mut Window, cx: &mut Context<Self>) {
+    fn send_edit(
+        &mut self,
+        edit: Edit,
+        compare: Option<compare::Source>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.current().filter(|t| t.state.ready()) else {
             return;
         };
@@ -109,8 +115,8 @@ impl Workspace {
         else {
             return;
         };
-        let draft = compare.then(|| panel.field.read(cx).value());
-        if draft.as_ref().is_some_and(|s| s.len() > 256 * 1024) {
+        if matches!(&compare, Some(compare::Source::Draft(s)) if s.len() > rusterm_sftp_engine::editor::LIMIT)
+        {
             panel.error = Some(tr::text_file_only().into());
             cx.notify();
             return;
@@ -141,12 +147,12 @@ impl Workspace {
             let result = rx
                 .await
                 .unwrap_or_else(|_| Err(anyhow::anyhow!(tr::text_disconnected())));
-            let diff = if let (Ok(server), Some(draft)) = (&result, draft) {
+            let diff = if let (Ok(server), Some(source)) = (&result, compare) {
                 let current = server.text().to_owned();
                 let ending = server.line_ending();
                 Some(
                     executor
-                        .spawn(async move { compare::Comparison::new(&current, &draft, ending) })
+                        .spawn(async move { source.compare(&current, ending) })
                         .await,
                 )
             } else {
@@ -158,6 +164,15 @@ impl Workspace {
                 };
                 panel.busy = false;
                 if let Some(diff) = diff {
+                    let diff = match diff {
+                        Ok(diff) => diff,
+                        Err(error) => {
+                            panel.error = Some(error.to_string().chars().take(360).collect());
+                            panel.focus(w, cx);
+                            cx.notify();
+                            return;
+                        }
+                    };
                     panel.diff_scroll = Default::default();
                     panel.diff_scroll.scroll_to_item(
                         diff.first.unwrap_or(0).saturating_sub(3),
@@ -235,7 +250,7 @@ impl Workspace {
                 text,
                 copy,
             },
-            false,
+            None,
             w,
             cx,
         );
@@ -268,7 +283,7 @@ impl Workspace {
         if !discard && panel.modified(cx) {
             self.text_mode(Mode::Reload, w, cx);
         } else {
-            self.send_edit(Edit::Reload(doc), false, w, cx);
+            self.send_edit(Edit::Reload(doc), None, w, cx);
         }
     }
 

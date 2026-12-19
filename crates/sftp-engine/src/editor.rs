@@ -73,18 +73,43 @@ fn validate(text: &str) -> Result<()> {
     Ok(())
 }
 
+fn decode_text(bytes: Vec<u8>) -> Result<(String, bool, bool)> {
+    let raw = String::from_utf8(bytes).map_err(|_| anyhow::anyhow!(tr::text_file_only()))?;
+    let bom = raw.starts_with(BOM);
+    let source = raw.strip_prefix(BOM).unwrap_or(&raw);
+    let crlf = source.contains("\r\n");
+    ensure!(
+        !crlf || !source.replace("\r\n", "").contains('\n'),
+        tr::text_newlines()
+    );
+    let text = source.replace("\r\n", "\n");
+    validate(&text)?;
+    Ok((text, bom, crlf))
+}
+
+pub fn read_local_text(directory: &Path, entry: &Entry) -> Result<String> {
+    use std::io::Read;
+    ensure!(
+        !entry.directory && entry.size <= LIMIT as u64,
+        tr::text_file_only()
+    );
+    local_name(&entry.name)?;
+    let stamp = entry.stamp.context(tr::item_changed())?;
+    let source = UploadSource::from_scan(directory.join(&entry.name), entry.size, stamp);
+    let mut file = source.open()?;
+    let mut bytes = Vec::with_capacity(entry.size as usize);
+    (&mut file).take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    let after = file.metadata()?;
+    ensure!(
+        bytes.len() as u64 == entry.size && after.len() == entry.size && after.modified()? == stamp,
+        tr::item_changed()
+    );
+    Ok(decode_text(bytes)?.0)
+}
+
 impl Document {
     fn decode(directory: &str, name: &str, stamp: Stamp, bytes: Vec<u8>) -> Result<Self> {
-        let raw = String::from_utf8(bytes).map_err(|_| anyhow::anyhow!(tr::text_file_only()))?;
-        let bom = raw.starts_with(BOM);
-        let source = raw.strip_prefix(BOM).unwrap_or(&raw);
-        let crlf = source.contains("\r\n");
-        ensure!(
-            !crlf || !source.replace("\r\n", "").contains('\n'),
-            tr::text_newlines()
-        );
-        let text = source.replace("\r\n", "\n");
-        validate(&text)?;
+        let (text, bom, crlf) = decode_text(bytes)?;
         Ok(Self {
             directory: directory.to_owned(),
             name: name.to_owned(),

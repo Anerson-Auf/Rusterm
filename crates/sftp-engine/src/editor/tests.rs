@@ -16,6 +16,27 @@ fn open(bytes: &[u8]) -> Result<Document> {
 }
 
 #[test]
+fn local_text_checks_the_listing_and_uses_the_same_decoder() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("draft.txt");
+    std::fs::write(&path, b"\xef\xbb\xbftext\r\n")?;
+    let meta = path.metadata()?;
+    let mut item = Entry {
+        name: "draft.txt".into(),
+        hidden: false,
+        stamp: Some(meta.modified()?),
+        directory: false,
+        size: meta.len(),
+    };
+    assert_eq!(read_local_text(dir.path(), &item)?, "text\n");
+    std::fs::write(&path, b"replaced")?;
+    assert!(read_local_text(dir.path(), &item).is_err());
+    item.name = "../draft.txt".into();
+    assert!(read_local_text(dir.path(), &item).is_err());
+    Ok(())
+}
+
+#[test]
 fn unchanged_text_round_trips_byte_for_byte() -> Result<()> {
     for text in [
         "",

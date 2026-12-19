@@ -216,6 +216,8 @@ labels! {
     text_save_copy: "The server does not support atomic replacement. Use Save as.", "Сервер не поддерживает атомарную замену. Выбери «Сохранить как».";
     text_save_as: "Save as", "Сохранить как";
     text_compare: "Compare", "Сравнить";
+    text_compare_local: "Compare local file", "Сравнить с локальным";
+    text_pair_key: "− Server   + Local file", "− Сервер   + Локальный файл";
     text_diff_key: "− Server   + Draft", "− Сервер   + Черновик";
     text_identical: "The text matches the server.", "Текст совпадает с файлом на сервере.";
     text_no_newline: "No final newline", "Нет перевода строки в конце";
