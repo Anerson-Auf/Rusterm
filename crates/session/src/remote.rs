@@ -1,7 +1,7 @@
 use super::*;
 use anyhow::{Context, Result};
 use rusterm_i18n as tr;
-use rusterm_sftp_engine::Files;
+use rusterm_sftp_engine::{DirectoryReader, Files, Listing};
 use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshError, SshSession};
 use std::time::Duration;
 
@@ -174,6 +174,7 @@ async fn file_worker(
     stop: &CancellationToken,
 ) {
     let mut files: Option<Files> = None;
+    let mut reader: Option<DirectoryReader> = None;
     loop {
         let job = tokio::select! {
             biased;
@@ -182,20 +183,25 @@ async fn file_worker(
             query=queries.recv()=>{
                 let Ok(FolderQuery{path,mut reply})=query else{return};
                 if reply.is_closed(){continue;}
-                let lookup=async{
-                    if files.is_none(){files=Some(Files::connect(session).await?);}
-                    files.as_ref().unwrap().list(&path).await
-                };
-                tokio::select! {
-                    biased;
-                    _=stop.cancelled()=>return,
-                    _=reply.closed()=>{},
-                    result=tokio::time::timeout(Duration::from_secs(5),lookup)=>{
-                        if let Ok(Ok(list))=result{
-                            let names=list.entries.into_iter().filter(|e|e.directory).map(|e|e.name).collect();
-                            let _=reply.send(names);
-                        }
+                files = None;
+                let lookup = async {
+                    if reader.is_none() {
+                        reader = Some(DirectoryReader::connect(session).await?);
                     }
+                    reader.as_ref().unwrap().list(&path, stop, |_, _| {}).await
+                };
+                let result = tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => return,
+                    _ = reply.closed() => None,
+                    result = tokio::time::timeout(Duration::from_secs(5), lookup) => result.ok().and_then(Result::ok)
+                };
+                if let Some(list) = result {
+                    let names = list.entries.into_iter().filter(|e| e.directory).map(|e| e.name).collect();
+                    let _ = reply.send(names);
+                } else {
+                    // A cancelled READDIR can leave a handle open on this channel.
+                    reader = None;
                 }
                 continue;
             }
@@ -203,6 +209,35 @@ async fn file_worker(
         let started = Instant::now();
         let result = {
             let request = async {
+                // Use a single SFTP channel. Keep the low-level reader across folder hops
+                // and the pipelined file client across a batch of transfers.
+                if matches!(job.action, FileAction::List | FileAction::Refresh) {
+                    files = None;
+                    if reader.is_none() {
+                        reader = Some(tokio::select! {
+                            biased;
+                            _ = job.cancel.cancelled() => anyhow::bail!(tr::folder_stopped()),
+                            reader = DirectoryReader::connect(session) => reader?,
+                        });
+                    }
+                    let mut preview = matches!(job.action, FileAction::List);
+                    return reader
+                        .as_ref()
+                        .unwrap()
+                        .list(&job.directory, &job.cancel, |path, page| {
+                            if preview {
+                                preview = tx
+                                    .try_send(Event::FilePage(Listing {
+                                        path: path.to_owned(),
+                                        entries: page.to_vec(),
+                                        skipped: 0,
+                                    }))
+                                    .is_ok();
+                            }
+                        })
+                        .await;
+                }
+                reader = None;
                 if files.is_none() {
                     files = Some(Files::connect(session).await?);
                 }
@@ -212,7 +247,7 @@ async fn file_worker(
                 };
                 let path = &job.directory;
                 match job.action {
-                    FileAction::List => {}
+                    FileAction::List | FileAction::Refresh => unreachable!(),
                     FileAction::Upload(source) => {
                         fs.upload(path, &source, &job.cancel, progress).await?
                     }
@@ -242,6 +277,7 @@ async fn file_worker(
             Ok(list) => Event::Files(list),
             Err(error) => {
                 files = None;
+                reader = None;
                 Event::FileError(format!("{error:#}"))
             }
         };

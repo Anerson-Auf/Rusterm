@@ -168,7 +168,7 @@ impl Tab {
             files.loaded(listing);
         }
         if stopped || files.queue.names.is_empty() {
-            if stopped {
+            if stopped && files.transfer {
                 files.status = Some(Notice::Stopped);
             }
             files.queue = Queue::default();

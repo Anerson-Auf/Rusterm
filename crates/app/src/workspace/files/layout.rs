@@ -131,12 +131,27 @@ impl Workspace {
                 group.child(self.activity(tab, !paired, w.viewport_size().height < px(570.), cx));
         }
         if files.pending.is_some() && !files.transfer {
-            let status = if files.preview.is_some() {
+            let status = if files.preview.as_ref().is_some_and(|p| p.cached) {
                 tr::cached_folder()
             } else {
                 tr::reading_folder()
             };
-            group = group.child(muted(cx).px_2().py_1().child(status));
+            group = group.child(
+                row()
+                    .px_2()
+                    .py_1()
+                    .child(muted(cx).min_w_0().flex_1().truncate().child(status))
+                    .when(files.reading, |d| {
+                        d.child(
+                            icon("stop-reading-folder", IconName::Close, tr::stop_folder())
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    if let Some(tab) = this.current() {
+                                        tab.files.cancel();
+                                    }
+                                })),
+                        )
+                    }),
+            );
         }
         group = group.when_some(files.status.as_ref().map(Notice::text), |d, status| {
             d.child(

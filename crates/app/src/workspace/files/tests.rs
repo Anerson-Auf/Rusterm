@@ -176,6 +176,99 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn streamed_page_is_read_only_and_cancel_keeps_the_last_confirmed_folder(cx: &mut TestAppContext) {
+    use super::{FileAction, Navigation};
+    init(cx);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut view = None;
+    let handle = cx.open_window(size(px(940.), px(610.)), |w, cx| {
+        let workspace = cx.new(|cx| {
+            Workspace::with_profiles(
+                runtime.handle().clone(),
+                Ok(Profiles::default()),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        view = Some(workspace.clone());
+        Root::new(workspace, w, cx)
+    });
+    let view = view.unwrap();
+    let page = |from: usize| Listing {
+        path: "/logs".into(),
+        entries: (from..from + 1000)
+            .map(|i| Entry {
+                name: format!("file-{i:06}"),
+                directory: false,
+                size: 32,
+            })
+            .collect(),
+        skipped: 0,
+    };
+    cx.update_window(handle.into(), |_, w, cx| {
+        let id = view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = SessionState::Ready;
+            tab.profile = Some(Profile {
+                host: "host".into(),
+                port: 22,
+                user: "ops".into(),
+                key: None,
+            });
+            tab.files.layout = Layout::Files;
+            tab.files.loaded(Listing {
+                path: "/home".into(),
+                entries: vec![],
+                skipped: 0,
+            });
+            tab.request("/logs".into(), FileAction::List);
+            tab.files.page(page(0));
+            tab.session.id.0
+        });
+        let name = |i| SharedString::from(format!("{id}-remote-file-{i:06}"));
+        w.render_frame(cx);
+        assert!(w.find(name(0)).visible());
+        assert!(w.find_all(name(900)).is_empty());
+        w.click(name(0), cx);
+        view.update(cx, |v, cx| {
+            let files = &mut v.current_mut().unwrap().files;
+            files.page(page(1000));
+            assert_eq!(files.displayed().unwrap().entries.len(), 2000);
+            assert!(files.selected_remote.is_empty());
+            assert_eq!(files.path(), "/home");
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.scroll(
+            "remote-pane",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-1500. * super::history::ROW_HEIGHT))),
+            cx,
+        );
+        assert!(w.find(name(1501)).visible());
+        w.click("stop-reading-folder", cx);
+        view.update(cx, |v, cx| {
+            let files = &mut v.current_mut().unwrap().files;
+            assert!(files.pending.as_ref().unwrap().is_cancelled());
+            files.page(page(2000));
+            assert_eq!(files.displayed().unwrap().entries.len(), 2000);
+            files.loaded(page(0));
+            assert_eq!(files.displayed().unwrap().path, "/home");
+            assert!(files.history.target(Navigation::Back).is_none());
+            assert!(!files.busy());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.find_all(name(1501)).is_empty());
+        assert!(w.find_all("stop-reading-folder").is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn remote_writes_invalidate_previews_even_if_refresh_fails(cx: &mut TestAppContext) {
     use super::{Browser, FileAction};
     init(cx);

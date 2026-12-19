@@ -136,6 +136,7 @@ impl server::Handler for Host {
                 resume: self.resume.take(),
                 upload: self.upload.clone(),
                 staged: Vec::new(),
+                index: 0,
             },
         )
         .await;
@@ -147,6 +148,7 @@ struct Payload {
     resume: Option<Arc<Notify>>,
     upload: Arc<Upload>,
     staged: Vec<u8>,
+    index: usize,
 }
 
 pub(super) fn bytes(offset: usize, len: usize) -> Vec<u8> {
@@ -271,22 +273,37 @@ impl russh_sftp::server::Handler for Payload {
         Ok(ok(id))
     }
 
-    async fn realpath(&mut self, id: u32, _: SftpString) -> Result<Name, StatusCode> {
+    async fn realpath(&mut self, id: u32, path: SftpString) -> Result<Name, StatusCode> {
         Ok(Name {
             id,
-            files: vec![File::dummy("/")],
+            files: vec![File::dummy(path)],
         })
     }
 
-    async fn opendir(&mut self, id: u32, _: SftpString) -> Result<Handle, StatusCode> {
+    async fn opendir(&mut self, id: u32, path: SftpString) -> Result<Handle, StatusCode> {
+        self.index = 0;
         Ok(Handle {
             id,
-            handle: "dir".into(),
+            handle: path.into_bytes().into(),
         })
     }
 
-    async fn readdir(&mut self, _: u32, _: SftpHandle) -> Result<Name, StatusCode> {
-        Err(StatusCode::Eof)
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
+        const COUNT: usize = 100_000;
+        if handle.as_bytes() != b"/large" || self.index >= COUNT {
+            return Err(StatusCode::Eof);
+        }
+        if self.index > 0
+            && let Some(resume) = self.resume.take()
+        {
+            resume.notified().await;
+        }
+        let end = (self.index + 256).min(COUNT);
+        let files = (self.index..end)
+            .map(|i| File::dummy(format!("dir-{:06}", COUNT - i)))
+            .collect();
+        self.index = end;
+        Ok(Name { id, files })
     }
 }
 

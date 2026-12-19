@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use russh_sftp::{
     client::{SftpSession, error::Error},
-    protocol::{OpenFlags, StatusCode},
+    protocol::{FileAttributes, OpenFlags, SftpString, StatusCode},
 };
 use rusterm_i18n as tr;
 use rusterm_ssh_engine::SshSession;
@@ -15,6 +15,9 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
+
+mod directory;
+pub use directory::DirectoryReader;
 
 pub struct Files(SftpSession);
 
@@ -41,13 +44,36 @@ pub struct Listing {
     pub skipped: usize,
 }
 
+impl Listing {
+    fn append(&mut self, filename: SftpString, attrs: FileAttributes) {
+        if filename == "." || filename == ".." {
+            return;
+        }
+        let kind = attrs.file_type();
+        let Ok(name) = String::from_utf8(filename.into_bytes()) else {
+            self.skipped += 1;
+            return;
+        };
+        if !valid_name(&name) || !(kind.is_dir() || kind.is_file()) {
+            self.skipped += 1;
+            return;
+        }
+        self.entries.push(Entry {
+            name,
+            directory: kind.is_dir(),
+            size: attrs.len(),
+        });
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && !name.contains(['/', '\\', '\0'])
+        && !name.chars().any(char::is_control)
+}
+
 pub fn join(directory: &str, name: &str) -> Result<String> {
-    ensure!(
-        !matches!(name, "" | "." | "..")
-            && !name.contains(['/', '\\', '\0'])
-            && !name.chars().any(char::is_control),
-        tr::invalid_file()
-    );
+    ensure!(valid_name(name), tr::invalid_file());
     Ok(format!("{}/{name}", directory.trim_end_matches('/')))
 }
 
@@ -89,31 +115,16 @@ impl Files {
             path.starts_with('/') && !path.chars().any(char::is_control),
             tr::invalid_remote_path()
         );
-        let mut entries = Vec::new();
-        let mut skipped = 0;
-        for item in self.0.read_dir(path.as_str()).await? {
-            let filename = item.file_name();
-            let kind = item.file_type();
-            let Ok(name) = filename.to_str() else {
-                skipped += 1;
-                continue;
-            };
-            if join(&path, name).is_err() || !(kind.is_dir() || kind.is_file()) {
-                skipped += 1;
-                continue;
-            }
-            entries.push(Entry {
-                name: name.into(),
-                directory: kind.is_dir(),
-                size: item.metadata().len(),
-            });
-        }
-        entries.sort_by(Entry::by_name);
-        Ok(Listing {
+        let mut list = Listing {
             path,
-            entries,
-            skipped,
-        })
+            entries: Vec::new(),
+            skipped: 0,
+        };
+        for item in self.0.read_dir(list.path.as_str()).await? {
+            list.append(item.file_name(), item.metadata());
+        }
+        list.entries.sort_unstable_by(Entry::by_name);
+        Ok(list)
     }
 
     pub async fn mkdir(&self, directory: &str, name: &str) -> Result<()> {

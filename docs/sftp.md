@@ -22,6 +22,12 @@ Uploads go to a temporary file. Rusterm checks the destination name with `LSTAT`
 
 Directories open for browsing. Directory trees and symbolic links are excluded from drag and drop.
 
+## Large remote folders
+
+New folders show a read-only preview as the server sends names. Scroll while the rest arrives. The complete listing puts folders first and sorts each group by name. Use the stop button beside Reading folder to cancel. A cancelled read keeps the last successful folder and its history.
+
+Interactive browsing stops if entry records and filenames exceed 64 MiB in one listing. Invalid names and symbolic links count toward this limit and stay out of the list.
+
 ## Cached folders
 
 Returning to a recently opened remote folder shows the last listing while Rusterm checks the server. Scroll through the preview while it refreshes. Copy, drag and folder actions wait for a fresh listing. A failed refresh returns you to the previous folder without changing Back or Forward.

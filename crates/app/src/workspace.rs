@@ -378,6 +378,7 @@ impl Workspace {
                             );
                             return true;
                         }
+                        Event::FilePage(page) => tab.files.page(page),
                         Event::Files(list) => reload_local |= tab.finish_file(list),
                         Event::FileError(error) => {
                             reload_local |= tab.files.was_downloading();

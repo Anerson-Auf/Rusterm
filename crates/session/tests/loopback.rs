@@ -689,14 +689,19 @@ async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {
         .unwrap();
     let mut echoed = false;
     let mut listed = false;
-    for _ in 0..2 {
+    let mut preview = false;
+    for _ in 0..3 {
         match events.recv().await? {
             Event::Output(data) => echoed = data.as_ref() == b"test",
-            Event::Files(list) => listed = list.entries.len() == 1,
+            Event::FilePage(page) => {
+                assert!(!listed);
+                preview = page.entries.len() == 1 && page.entries[0].name == "home";
+            }
+            Event::Files(list) => listed = list.entries.len() == 1 && list.skipped == 1,
             _ => anyhow::bail!("Unexpected event"),
         }
     }
-    assert!(listed && echoed);
+    assert!(preview && listed && echoed);
     assert_eq!(
         tab.folders("/".into()).await,
         Some(vec!["home".to_string()])
