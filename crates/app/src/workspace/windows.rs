@@ -119,6 +119,16 @@ impl Workspace {
     }
 
     pub(super) fn new_window(&mut self, move_tab: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.open_windows(move_tab, Default::default(), w, cx);
+    }
+
+    pub(super) fn open_windows(
+        &mut self,
+        move_tab: bool,
+        mut queue: std::collections::VecDeque<rusterm_session::layout::SavedWindow>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.windows.opening() || self.shutting_down || move_tab && !self.movable() {
             return;
         }
@@ -144,7 +154,24 @@ impl Workspace {
         let source = cx.weak_entity();
         let file_layout = self.file_layout.clone();
         let agent = self.selected_agent();
-        let open = gpui_kit::open_window(crate::window_options(cx), cx, move |w, cx| {
+        let saved_window = queue.pop_front();
+        let mut options = crate::window_options(cx);
+        if let Some(saved) = &saved_window {
+            let [x, y, width, height] = saved.bounds;
+            let rect = Bounds::new(
+                point(px(x), px(y)),
+                size(px(width.max(580.)), px(height.max(430.))),
+            );
+            // A saved window can belong to a monitor that is no longer connected.
+            if cx.displays().iter().any(|d| {
+                let b = d.bounds();
+                b.contains(&rect.origin)
+                    && b.contains(&(rect.bottom_right() - point(px(1.), px(1.))))
+            }) {
+                options.window_bounds = Some(WindowBounds::Windowed(rect));
+            }
+        }
+        let open = gpui_kit::open_window(options, cx, move |w, cx| {
             #[cfg(windows)]
             crate::configure_window(w);
             if let Some(view) = source.upgrade() {
@@ -156,7 +183,9 @@ impl Workspace {
             cx.new(|cx| {
                 let mut workspace = Self::build(seed, w, cx);
                 workspace.file_layout = file_layout;
-                if let Some(provider) = agent {
+                if let Some(saved) = saved_window {
+                    workspace.restore_layout(saved.layout, w, cx);
+                } else if let Some(provider) = agent {
                     workspace.scan_agent(provider, w, cx);
                 }
                 workspace
@@ -170,6 +199,8 @@ impl Workspace {
                     this.window_notice = Some(tr::window_failed());
                 } else if let Some(id) = attempt {
                     this.move_session(id, number, w, cx);
+                } else if !queue.is_empty() {
+                    this.open_windows(false, queue, w, cx);
                 }
                 cx.refresh_windows();
             });

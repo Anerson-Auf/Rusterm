@@ -62,6 +62,12 @@ A moved tab keeps its shell, output, pin and SFTP history. It leaves its split g
 
 Windows share saved servers, trusted hosts and appearance settings. Closing one window stops only the sessions it still contains. Close other windows before installing an update. The startup layout belongs to whichever window last saved it.
 
+## Named workspaces
+
+Use Save workspace as a file in the command palette to save all nonempty windows under a name such as `production.json`. Use a new filename for each snapshot. A workspace contains up to 12 windows and 200 tabs in total, with at most 100 tabs in one window.
+
+Open workspace in new windows restores the saved tabs, pins, splits and SFTP views without touching current sessions. Windows that no longer fit a connected display use the default placement. Restored tabs stay disconnected. The file includes usernames, addresses and jump routes. It excludes passwords, keys, terminal output and pending jobs. Store it privately.
+
 ## Save a startup layout
 
 Open the command palette and choose Save current layout for startup. Confirm to replace the saved layout. Rusterm remembers up to 100 tabs, the active tab, pins, 16 levels of splits, divider positions and the terminal or file view. Changes made later stay in this window until you save again. Each restored SSH tab uses its saved SFTP width until you drag the divider. New tabs use the last width you set.
