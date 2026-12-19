@@ -213,6 +213,10 @@ fn choose_certificate_after_the_key_and_clear_it_on_profile_change(cx: &mut Test
     cx.update_window(handle, |_, w, cx| {
         view.update(cx, |v, cx| v.load_profile(&profile, w, cx));
         w.render_frame(cx);
+        let key_row = w.find("key").bounds();
+        let cert_row = w.find("certificate").bounds();
+        assert_eq!(key_row.top(), cert_row.top());
+        assert!(key_row.right() <= cert_row.left());
         w.click("pick-certificate", cx);
     })
     .unwrap();

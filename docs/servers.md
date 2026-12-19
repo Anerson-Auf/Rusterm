@@ -34,7 +34,7 @@ On first launch, check the connection form and choose Connect. If Rusterm is alr
 
 ## OpenSSH user certificates
 
-Select a private key, then choose its user certificate in the optional field below it. Use absolute paths to separate files, for example `id_ed25519` and `id_ed25519-cert.pub`. Enter the key passphrase if required. Saved profiles remember both paths. Portable exports omit both.
+Select a private key, then choose its user certificate in the optional field beside it. Use absolute paths to separate files, for example `id_ed25519` and `id_ed25519-cert.pub`. Enter the key passphrase if required. Saved profiles remember both paths. Portable exports omit both.
 
 Rusterm reads the files after host key verification. It checks the certificate type, signature, validity interval and matching public key before offering it. The server decides which issuers and principals to accept. Failure stops this login. Clear the certificate field to use the key alone.
 

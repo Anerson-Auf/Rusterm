@@ -85,7 +85,6 @@ labels! {
     host_hint: "example.org or IP address", "example.org или IP";
     user_hint: "Username", "Имя пользователя";
     certificate: "SSH certificate", "SSH-сертификат";
-    certificate_optional: "User certificate (optional)", "Сертификат пользователя (необязательно)";
     certificate_hint: "OpenSSH certificate file", "Файл сертификата OpenSSH";
     certificate_error: "Check the user certificate, its dates and the selected private key.", "Проверь сертификат пользователя, срок действия и выбранный приватный ключ.";
     certificate_paths: "Choose separate absolute paths for the private key and certificate.", "Укажи разные абсолютные пути к ключу и сертификату.";

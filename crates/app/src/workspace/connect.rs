@@ -333,6 +333,61 @@ impl Workspace {
         .detach();
     }
 
+    fn identity_files(&self, cx: &Context<Self>) -> Div {
+        let show_certificate = !self.form.key.read(cx).value().trim().is_empty()
+            || !self.form.certificate.read(cx).value().is_empty();
+        let picker = |input: &Entity<InputState>,
+                      id: &'static str,
+                      action: &'static str,
+                      hint: &'static str,
+                      certificate: bool| {
+            row()
+                .child(
+                    div().min_w_0().flex_1().child(
+                        Input::new(input)
+                            .id(id)
+                            .aria_label(if certificate { hint } else { tr::private_key() })
+                            .cleanable(true),
+                    ),
+                )
+                .child(icon(action, IconName::FolderOpen, hint).on_click(
+                    cx.listener(move |this, _, w, cx| this.choose_key(certificate, w, cx)),
+                ))
+        };
+        row()
+            .gap_2()
+            .child(
+                labeled(
+                    cx,
+                    if show_certificate {
+                        tr::private_key()
+                    } else {
+                        tr::optional_key()
+                    },
+                    picker(&self.form.key, "key", "pick-key", tr::choose_key(), false),
+                )
+                .min_w_0()
+                .flex_1(),
+            )
+            .when(show_certificate, |r| {
+                r.child(
+                    labeled(
+                        cx,
+                        tr::certificate(),
+                        picker(
+                            &self.form.certificate,
+                            "certificate",
+                            "pick-certificate",
+                            tr::certificate_hint(),
+                            true,
+                        ),
+                    )
+                    .min_w_0()
+                    .flex_1(),
+                )
+            })
+    }
+
     pub(super) fn connect_page(
         &self,
         w: &Window,
@@ -402,64 +457,14 @@ impl Workspace {
                 None if self.form.interactive => {
                     form.child(muted(cx).child(tr::interactive_hint()))
                 }
-                None => form
-                    .child(labeled(
-                        cx,
-                        tr::optional_key(),
-                        row()
-                            .child(
-                                div().min_w_0().flex_1().child(
-                                    Input::new(&self.form.key)
-                                        .id("key")
-                                        .aria_label(tr::private_key())
-                                        .cleanable(true),
-                                ),
-                            )
-                            .child(
-                                icon("pick-key", IconName::FolderOpen, tr::choose_key()).on_click(
-                                    cx.listener(|this, _, w, cx| this.choose_key(false, w, cx)),
-                                ),
-                            ),
-                    ))
-                    .when(
-                        !self.form.key.read(cx).value().trim().is_empty()
-                            || !self.form.certificate.read(cx).value().is_empty(),
-                        |d| {
-                            d.child(labeled(
-                                cx,
-                                tr::certificate_optional(),
-                                row()
-                                    .child(
-                                        div().min_w_0().flex_1().child(
-                                            Input::new(&self.form.certificate)
-                                                .id("certificate")
-                                                .aria_label(tr::certificate_hint())
-                                                .cleanable(true),
-                                        ),
-                                    )
-                                    .child(
-                                        icon(
-                                            "pick-certificate",
-                                            IconName::FolderOpen,
-                                            tr::certificate_hint(),
-                                        )
-                                        .on_click(
-                                            cx.listener(|this, _, w, cx| {
-                                                this.choose_key(true, w, cx)
-                                            }),
-                                        ),
-                                    ),
-                            ))
-                        },
-                    )
-                    .child(labeled(
-                        cx,
-                        tr::password_or_passphrase(),
-                        Input::new(&self.form.secret)
-                            .id("secret")
-                            .aria_label(tr::password_or_passphrase())
-                            .mask_toggle(),
-                    )),
+                None => form.child(self.identity_files(cx)).child(labeled(
+                    cx,
+                    tr::password_or_passphrase(),
+                    Input::new(&self.form.secret)
+                        .id("secret")
+                        .aria_label(tr::password_or_passphrase())
+                        .mask_toggle(),
+                )),
             })
             .when_some(
                 self.form
