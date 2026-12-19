@@ -23,6 +23,9 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if layout != Layout::Terminal {
+            self.pair = None;
+        }
         let Some(tab) = self
             .current_mut()
             .filter(|t| t.profile.is_some() && t.state.ready())
