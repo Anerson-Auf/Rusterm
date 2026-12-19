@@ -2,6 +2,29 @@ use super::{Profile, Profiles, Target, Workspace};
 use gpui_kit::{AppContext, TestAppContext, px, size};
 use gpui_kit::{base::Root, test::TestWindowExt};
 
+pub(super) struct LanguageGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    language: rusterm_i18n::Language,
+    locale: String,
+}
+
+impl Drop for LanguageGuard {
+    fn drop(&mut self) {
+        self.language.activate();
+        gpui_kit::component::set_locale(&self.locale);
+    }
+}
+
+// Both the session workers and GPUI read process-wide language settings.
+pub(super) fn lock_language() -> LanguageGuard {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LanguageGuard {
+        _lock: LOCK.lock().unwrap_or_else(|e| e.into_inner()),
+        language: rusterm_i18n::Language::current(),
+        locale: gpui_kit::component::locale().to_string(),
+    }
+}
+
 fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);

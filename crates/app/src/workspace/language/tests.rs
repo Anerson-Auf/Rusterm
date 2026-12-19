@@ -25,6 +25,7 @@ fn preference_is_bounded_and_separate_from_profiles() -> anyhow::Result<()> {
 #[gpui_kit::test]
 fn language_switch_preserves_input_and_refreshes_open_views(cx: &mut TestAppContext) {
     use crate::workspace::appearance;
+    let _language = crate::workspace::tests::lock_language();
     cx.update(|cx| {
         gpui_kit::init(cx);
         appearance::apply(appearance::default_palette(), cx);
