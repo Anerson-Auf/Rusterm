@@ -9,6 +9,7 @@ pub use jumps::{Gateway, Hop};
 pub use events::SessionEvents;
 mod input;
 mod local;
+pub mod monitor;
 mod state;
 use input::InputReader;
 pub use input::{InputError, InputStats};

@@ -1,6 +1,9 @@
 use super::*;
 use gpui_kit::base::TestSupportExt as _;
 use rusterm_session::Progress;
+use rusterm_session::monitor::Monitor;
+
+mod linux;
 
 #[cfg(test)]
 mod tests;
@@ -54,6 +57,17 @@ pub(super) struct Panel {
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
     _refresh: Task<()>,
+    _visibility: Subscription,
+    monitor: Option<Monitor>,
+}
+
+impl Panel {
+    fn select(&mut self, id: usize) {
+        if self.selected != Some(id) {
+            self.monitor = None;
+            self.selected = Some(id);
+        }
+    }
 }
 
 impl Workspace {
@@ -75,11 +89,21 @@ impl Workspace {
                 }
             }
         });
+        let visibility = cx.observe_window_visibility(w, |this, visibility, _, cx| {
+            if !visibility.is_visible()
+                && let Some(panel) = &mut this.diagnostics
+                && panel.monitor.take().is_some()
+            {
+                cx.notify();
+            }
+        });
         self.diagnostics = Some(Panel {
             previous: w.focused(cx),
             selected,
             scroll,
             _refresh: refresh,
+            _visibility: visibility,
+            monitor: None,
         });
         self.focus.focus(w, cx);
         cx.notify();
@@ -136,7 +160,7 @@ impl Workspace {
             && !self.tabs.is_empty()
         {
             let index = index.saturating_add_signed(step).min(self.tabs.len() - 1);
-            panel.selected = Some(self.tabs[index].id);
+            panel.select(self.tabs[index].id);
             panel.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
             cx.notify();
         }
@@ -212,7 +236,7 @@ impl Workspace {
                                 .child(muted(cx).truncate().child(status))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(panel) = &mut this.diagnostics {
-                                        panel.selected = Some(id);
+                                        panel.select(id);
                                         cx.notify();
                                     }
                                 }))
@@ -231,7 +255,7 @@ impl Workspace {
             .items_stretch()
             .gap_3()
             .child(column().w(relative(0.33)).max_w(px(280.)).child(list))
-            .when_some(selected, |area, tab| area.child(details(tab, cx)));
+            .when_some(selected, |area, tab| area.child(details(tab, panel, cx)));
         page = page.child(body);
         page.child(
             row()
@@ -257,7 +281,7 @@ impl Workspace {
     }
 }
 
-fn details(tab: &Tab, cx: &App) -> impl IntoElement + use<> {
+fn details(tab: &Tab, panel: &Panel, cx: &Context<Workspace>) -> impl IntoElement + use<> {
     let theme = colors(cx);
     let input = tab.session.input_stats();
     let grid = tab.screen.size();
@@ -296,6 +320,9 @@ fn details(tab: &Tab, cx: &App) -> impl IntoElement + use<> {
         .rounded_md()
         .bg(rgb(theme.palette.panel))
         .overflow_y_scroll()
+        .when(tab.profile.is_some() && tab.shell_ready(), |d| {
+            d.child(linux::section(tab, panel, cx))
+        })
         .when(tab.profile.is_some(), |d| {
             let latency = tab
                 .session

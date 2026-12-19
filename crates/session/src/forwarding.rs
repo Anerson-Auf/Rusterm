@@ -8,7 +8,7 @@ use tokio::runtime::Handle;
 pub(super) struct Link(pub(super) Arc<OnceLock<Transport>>);
 
 pub(super) struct Transport {
-    runtime: Handle,
+    pub(super) runtime: Handle,
     fingerprint: String,
     pub ssh: Weak<SshSession>,
     pub path: Vec<Hop>,

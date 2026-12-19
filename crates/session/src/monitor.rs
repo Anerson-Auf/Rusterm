@@ -1,0 +1,255 @@
+//! Opt-in Linux statistics on dedicated, short-lived SSH exec channels.
+use crate::{Session, SessionId};
+use rusterm_ssh_engine::{SshSession, output::BufferedSink};
+use std::{
+    collections::BTreeMap,
+    sync::Weak,
+    time::{Duration, Instant},
+};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+
+#[cfg(test)]
+mod tests;
+
+const QUERY: &str = "head -n 1 /proc/stat && cat /proc/meminfo /proc/net/dev && LC_ALL=C df -Pk /";
+const INTERVAL: Duration = Duration::from_secs(3);
+const TIMEOUT: Duration = Duration::from_secs(8);
+const MAX_OUTPUT: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage {
+    pub used: u64,
+    pub total: u64,
+}
+
+impl Usage {
+    pub fn percent(self) -> u8 {
+        (u128::from(self.used) * 100 / u128::from(self.total.max(1))).min(100) as u8
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stats {
+    pub cpu: Option<u8>,
+    pub memory: Usage,
+    pub root: Usage,
+    pub network: Option<(u64, u64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    Waiting,
+    Live(Stats),
+    Unavailable,
+}
+
+pub struct Monitor {
+    pub session: SessionId,
+    stop: CancellationToken,
+    sample: watch::Receiver<Reading>,
+}
+
+impl Monitor {
+    pub fn reading(&self) -> Reading {
+        *self.sample.borrow()
+    }
+}
+
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+impl Session {
+    /// Start a new sampling lifetime for this verified shell only.
+    pub fn monitor_linux(&self) -> Option<Monitor> {
+        let link = self.forwarding.0.get()?;
+        if self.stop.is_cancelled() || link.ssh.upgrade().is_none() {
+            return None;
+        }
+        let stop = self.stop.child_token();
+        let (send, sample) = watch::channel(Reading::Waiting);
+        link.runtime
+            .spawn(poll(link.ssh.clone(), stop.clone(), send));
+        Some(Monitor {
+            session: self.id,
+            stop,
+            sample,
+        })
+    }
+}
+
+async fn read(ssh: &SshSession, stop: &CancellationToken) -> Option<Snapshot> {
+    let token = stop.child_token();
+    let mut sink = BufferedSink::with_limit(MAX_OUTPUT);
+    {
+        let request = ssh.call_stream(QUERY, token.clone(), &mut sink);
+        tokio::pin!(request);
+        let done = tokio::select! {
+            biased;
+            _ = tokio::time::sleep(TIMEOUT) => {
+                token.cancel();
+                let _ = request.await;
+                return None;
+            }
+            result = &mut request => result.ok()?,
+        };
+        if !done.success() || stop.is_cancelled() {
+            return None;
+        }
+    }
+    let (stdout, _) = sink.into_parts();
+    Snapshot::parse(std::str::from_utf8(&stdout).ok()?)
+}
+
+async fn poll(ssh: Weak<SshSession>, stop: CancellationToken, send: watch::Sender<Reading>) {
+    let mut previous = None;
+    while !stop.is_cancelled() {
+        let Some(session) = ssh.upgrade() else {
+            break;
+        };
+        let Some(current) = read(&session, &stop).await else {
+            break;
+        };
+        drop(session);
+        if send
+            .send(Reading::Live(current.stats(previous.as_ref())))
+            .is_err()
+        {
+            return;
+        }
+        previous = Some(current);
+        tokio::select! {
+            biased;
+            _=stop.cancelled()=>return,
+            _=tokio::time::sleep(INTERVAL)=>{}
+        }
+    }
+    let _ = send.send(Reading::Unavailable);
+}
+
+struct Snapshot {
+    time: Instant,
+    total: u64,
+    idle: u64,
+    memory: Usage,
+    root: Usage,
+    interfaces: BTreeMap<String, (u64, u64)>,
+}
+
+fn kib(value: &str) -> Option<u64> {
+    value.parse::<u64>().ok()?.checked_mul(1024)
+}
+
+impl Snapshot {
+    fn parse(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        let mut cpu = lines.next()?.split_ascii_whitespace();
+        if cpu.next()? != "cpu" {
+            return None;
+        }
+        // guest and guest_nice are already included in user and nice.
+        let mut total = 0u64;
+        let mut idle = 0u64;
+        for i in 0..8 {
+            let ticks = cpu.next()?.parse::<u64>().ok()?;
+            total = total.checked_add(ticks)?;
+            if matches!(i, 3 | 4) {
+                idle = idle.checked_add(ticks)?;
+            }
+        }
+        let mut memory = None;
+        let mut available = None;
+        let mut root = None;
+        let mut interfaces = BTreeMap::new();
+        let mut network = false;
+        let mut header = false;
+        for line in lines {
+            if let Some(value) = line.strip_prefix("MemTotal:") {
+                memory = Some(kib(value.split_ascii_whitespace().next()?)?);
+            } else if let Some(value) = line.strip_prefix("MemAvailable:") {
+                available = Some(kib(value.split_ascii_whitespace().next()?)?);
+            } else if line.starts_with("Inter-|") {
+                network = true;
+                header = true;
+            } else if network && line.starts_with("Filesystem") {
+                network = false;
+            } else if network {
+                if let Some((name, data)) = line.trim().rsplit_once(':') {
+                    if name == "lo" {
+                        continue;
+                    }
+                    let mut fields = data.split_ascii_whitespace();
+                    let rx = fields.next()?.parse().ok()?;
+                    let tx = fields.nth(7)?.parse().ok()?;
+                    interfaces.insert(name.to_owned(), (rx, tx));
+                }
+            } else if line.ends_with(" /") {
+                let mut fields = line.split_ascii_whitespace().rev();
+                if fields.next()? != "/" || !fields.next()?.ends_with('%') {
+                    return None;
+                }
+                let _available = fields.next()?.parse::<u64>().ok()?;
+                let used = kib(fields.next()?)?;
+                let capacity = kib(fields.next()?)?;
+                if capacity == 0 || used > capacity {
+                    return None;
+                }
+                root = Some(Usage {
+                    used,
+                    total: capacity,
+                });
+            }
+        }
+        if !header || network {
+            return None;
+        }
+        let memory = memory.filter(|&n| n > 0)?;
+        let used = memory.checked_sub(available?)?;
+        Some(Self {
+            time: Instant::now(),
+            total,
+            idle,
+            memory: Usage {
+                used,
+                total: memory,
+            },
+            root: root?,
+            interfaces,
+        })
+    }
+
+    fn stats(&self, before: Option<&Self>) -> Stats {
+        let cpu = before.and_then(|last| {
+            let total = self.total.checked_sub(last.total).filter(|n| *n > 0)?;
+            let busy = total.checked_sub(self.idle.checked_sub(last.idle)?)?;
+            Some(Usage { used: busy, total }.percent())
+        });
+        let network = before.and_then(|last| {
+            let elapsed = self.time.checked_duration_since(last.time)?.as_nanos();
+            if elapsed == 0
+                || self.interfaces.is_empty()
+                || self.interfaces.len() != last.interfaces.len()
+            {
+                return None;
+            }
+            let mut rx = 0u64;
+            let mut tx = 0u64;
+            for (name, (received, sent)) in &self.interfaces {
+                let (old_rx, old_tx) = last.interfaces.get(name)?;
+                rx = rx.checked_add(received.checked_sub(*old_rx)?)?;
+                tx = tx.checked_add(sent.checked_sub(*old_tx)?)?;
+            }
+            let rate = |n: u64| u64::try_from(u128::from(n) * 1_000_000_000 / elapsed).ok();
+            Some((rate(rx)?, rate(tx)?))
+        });
+        Stats {
+            cpu,
+            network,
+            memory: self.memory,
+            root: self.root,
+        }
+    }
+}

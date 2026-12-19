@@ -119,6 +119,31 @@ impl server::Handler for Echo {
         }
         session.channel_success(id)
     }
+    async fn exec_request(
+        &mut self,
+        id: ChannelId,
+        command: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if command
+            != b"head -n 1 /proc/stat && cat /proc/meminfo /proc/net/dev && LC_ALL=C df -Pk /"
+        {
+            return session.channel_failure(id);
+        }
+        assert!(self.shell.is_some() && self.shell != Some(id));
+        session.channel_success(id)?;
+        let sample = concat!(
+            "cpu 1 2 3 4 5 6 7 8 9 10\nMemTotal: 1024 kB\nMemAvailable: 64 kB\n",
+            "Inter-| Receive | Transmit\nprivate-interface: 123 0 0 0 0 0 0 0 456 0 0 0 0 0 0 0\n",
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n",
+            "/dev/private 4096 2048 2048 50% /\n"
+        );
+        session.data(id, sample.as_bytes().to_vec())?;
+        session.exit_status_request(id, 0)?;
+        session.eof(id)?;
+        session.close(id)
+    }
+
     async fn subsystem_request(
         &mut self,
         id: ChannelId,
