@@ -46,7 +46,9 @@ A scan allows up to 100,000 entries including the root and skipped items, 64 lev
 
 ## Copy files
 
-Drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. Each tab copies its queue in order and stops on an error or cancellation. Files already copied stay at the destination.
+Within Rusterm, drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. Each tab copies its queue in order and stops on an error or cancellation. Files already copied stay at the destination.
+
+To copy a whole folder between panes, open its File actions menu and choose [Copy folder](#copy-a-folder). Dragging a folder from [Windows Explorer](#upload-from-windows-explorer) to the server pane also works. Check the destination before confirming either operation. Both skip symbolic links inside the folder.
 
 Open Name conflicts in the SFTP toolbar to choose how this tab handles existing names. Stop ends the queue at the first collision. Skip leaves that name alone and moves to the next file. Keep both tries up to 100 numbered names such as `notes (1).txt` or `.env (1)`. The setting applies to uploads and downloads, including drops from Explorer. New tabs start with Stop.
 
@@ -78,8 +80,6 @@ Choose Transfers on the left to see active and queued files across connected tab
 Recovery covers the active file and waiting files when the source reports a size and modification time. Reconnect and open Interrupted to review each waiting path. Check verifies the source and an empty destination before starting a fresh copy. The queue never runs automatically. Removing a waiting row does not remove a local or remote file. Once the folder scan and directory creation finish, a folder copy also records its active file and remaining files with known timestamps. Reconnect to check and continue those files individually. Rusterm leaves completed files alone. An interruption during the initial scan or directory creation requires a new copy. Records under `transfers` beside the profile database contain paths, size and time. Keep that directory private. A changed timestamp or a missing file can require starting over. A matching prefix cannot detect changes confined to the remaining bytes if the source timestamp and size were preserved.
 
 Uploads go to a temporary file. Rusterm checks the destination name with `LSTAT` before writing and again before renaming. An existing file or link, including a dangling link, counts as a conflict. A server that cannot check the name also stops the upload. The final [SFTP rename](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-6.5) relies on the server rejecting an occupied name. A lost connection can leave a `.rusterm-*.part` file on the server.
-
-Directories open for browsing. Directory trees and symbolic links are excluded from drag and drop.
 
 ## Upload from Windows Explorer
 
