@@ -13,8 +13,9 @@ pub(crate) mod language;
 mod navigation;
 mod panes;
 mod paste;
-pub(crate) mod shortcuts;
-use shortcuts::{Binding, binding};
+pub(crate) mod settings;
+mod shortcuts;
+use shortcuts::{Binding, Hint, binding};
 mod snippets;
 mod startup;
 mod status;
@@ -162,6 +163,7 @@ pub struct Workspace {
     snippets: Option<snippets::Library>,
     broadcast: Option<broadcast::Composer>,
     text_editor: Option<files::editor::Editor>,
+    settings: Option<settings::Review>,
     shortcuts: Option<shortcuts::Editor>,
     startup: startup::Startup,
     form: connect::Form,
@@ -221,7 +223,11 @@ impl Workspace {
             manager,
             store,
             windows,
-            window_notice: None,
+            window_notice: profiles
+                .settings
+                .as_ref()
+                .is_some_and(|s| s.is_err())
+                .then(tr::bad_settings),
             file_layout: FileLayout::default(),
             retry: None,
             paste: None,
@@ -236,6 +242,7 @@ impl Workspace {
             broadcast: None,
             text_editor: None,
             shortcuts: None,
+            settings: None,
             startup: Default::default(),
             runtime,
             form: connect::Form::new(&profiles, window, cx),
@@ -701,6 +708,14 @@ impl Workspace {
             }
             return;
         }
+        if self.settings.is_some() {
+            if event.keystroke.key == "escape" {
+                self.exit_settings(w, cx);
+            }
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         if self.shortcuts.is_some() {
             self.shortcut_key(event, w, cx);
             return;
@@ -809,6 +824,8 @@ impl Render for Workspace {
             self.snippet_page(library, cx).into_any_element()
         } else if let Some(panel) = &self.forwarding {
             self.tunnel_page(panel, cx).into_any_element()
+        } else if let Some(review) = &self.settings {
+            self.settings_page(review, cx).into_any_element()
         } else if let Some(editor) = &self.shortcuts {
             self.shortcut_page(editor, cx).into_any_element()
         } else if self.editor.is_some() {

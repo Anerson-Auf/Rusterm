@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
 mod database;
-pub use database::{layout, snippets};
+pub use database::{layout, settings, snippets};
 pub use database::passwords::{ForgetPassword, PasswordSave, SavedLogin};
 pub mod server_file;
 pub use database::{ProfileWriter, SavedServer, Server, ServerChange, ServerOptions};
@@ -158,6 +158,8 @@ pub struct Profiles {
     #[serde(skip)]
     pub startup: Option<Result<layout::Layout>>,
     #[serde(skip)]
+    pub settings: Option<Result<settings::Settings>>,
+    #[serde(skip)]
     pub saved: std::sync::Arc<[SavedServer]>,
     #[serde(skip)]
     vault: Option<std::sync::Arc<dyn crate::credentials::CredentialStore>>,
@@ -175,6 +177,7 @@ impl Profiles {
         Self {
             writer: None,
             startup: None,
+            settings: None,
             saved: self.saved.clone(),
             vault: self.vault.clone(),
             passwords: self.passwords.clone(),

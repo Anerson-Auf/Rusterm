@@ -166,7 +166,7 @@ impl Appearance {
         Ok(settings)
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         self.palette.validate()?;
         self.typography.validate()
     }

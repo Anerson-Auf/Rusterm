@@ -75,7 +75,6 @@ fn main() -> anyhow::Result<()> {
         println!("Rusterm {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let language = workspace::language::Picker::load();
     #[cfg(windows)]
     let _instance = {
         use std::os::windows::io::{FromRawHandle, OwnedHandle};
@@ -84,6 +83,7 @@ fn main() -> anyhow::Result<()> {
             System::Threading::CreateMutexW,
         };
         if arg.as_deref() == Some(std::ffi::OsStr::new("--apply-update")) {
+            workspace::language::Picker::legacy().resolve().activate();
             return Ok(updates::windows::run_update_helper()?);
         }
         let name: Vec<_> = "Local\\Rusterm.Desktop.A24C9673\0".encode_utf16().collect();
@@ -106,8 +106,8 @@ fn main() -> anyhow::Result<()> {
     let original = (layout.split(), layout.collapsed());
     let file_layout = layout.clone();
     let profiles = rusterm_session::Profiles::load();
-    let appearance = rusterm_session::appearance::Appearance::load()
-        .unwrap_or_else(|_| workspace::appearance::default_palette().into());
+    let settings = workspace::settings::load(&profiles);
+    let language = workspace::language::Picker::new(settings.language);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(3)
         .enable_all()
@@ -115,12 +115,7 @@ fn main() -> anyhow::Result<()> {
     let handle = runtime.handle().clone();
     application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
-        workspace::shortcuts::init(
-            cx,
-            dirs::config_local_dir().map(|dir| dir.join("Rusterm/shortcuts.json")),
-        );
-        gpui_kit::component::set_locale(rusterm_i18n::Language::current().code());
-        workspace::appearance::apply(appearance, cx);
+        workspace::settings::init(settings, cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

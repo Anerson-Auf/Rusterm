@@ -51,6 +51,7 @@ fn migration_preserves_pins_and_bad_layout_does_not_hide_profiles() -> Result<()
         writer.db.execute_batch(
             "ALTER TABLE workspaces RENAME TO old_workspace;
              ALTER TABLE snippets RENAME TO newer_snippets;
+             ALTER TABLE settings RENAME TO newer_settings;
              PRAGMA user_version=4",
         )?;
     }
