@@ -178,6 +178,11 @@ labels! {
     copy_action: "Copy", "Копировать";
     paste_action: "Paste", "Вставить";
     select_all: "Select all", "Выделить всё";
+    split_panes: "Show two terminals (Ctrl+Shift+E)", "Два терминала (Ctrl+Shift+E)";
+    join_panes: "Show one terminal (Ctrl+Shift+E)", "Один терминал (Ctrl+Shift+E)";
+    need_terminal: "Open another terminal to split the view", "Для разделения открой ещё один терминал";
+    show_beside: "Show beside current tab", "Показать рядом с текущей вкладкой";
+    focus_pane: "Focus terminal (F6)", "Перейти в терминал (F6)";
     port_forwarding: "Port forwarding", "Проброс портов";
     tunnels: "Tunnels", "Туннели";
     tunnel_local: "Local", "Локальный";

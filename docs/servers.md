@@ -6,6 +6,8 @@ Enter a path such as `Production/Databases` to create nested folders. To move a 
 
 ## Find and connect
 
+Use Ctrl+K anywhere to find a saved server, including by folder and tag. The palette shows up to five favorites before you type and up to 32 matches as you type. Enter loads the saved connection and clears the password field. Use the full library to see every match.
+
 Choose Servers on the left or press `Ctrl+F` in the connection form. In a narrow window you can also use the search icon. Search matches names, logins, hosts, ports, folders and tags. For example, `prod sql` can match a folder and a tag on the same server. Use the arrow keys to select a result.
 
 - Click a server to load its details and clear the previous password.
