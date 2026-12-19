@@ -219,6 +219,17 @@ impl Workspace {
                             }),
                         ))
                     })
+                    .when(tab.shell_ready() && tab.profile.is_some(), |r| {
+                        let id = tab.session.id;
+                        r.child(
+                            icon("separate-transfer", IconName::FolderOpen, tr::sftp_dedicated())
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    if this.current().is_some_and(|t| t.session.id == id) {
+                                        this.separate_sftp(w, cx);
+                                    }
+                                })),
+                        )
+                    })
                     .child(
                         icon(
                             "toggle-transfers",
