@@ -105,13 +105,11 @@ impl Workspace {
                         .child(div().flex_1().min_w_0().truncate().child(tab.label()))
                         .child(format!("UTF-8   {} × {}", grid.cols, grid.rows));
                 } else {
-                    footer = footer.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(tr::new_tab_shortcut()),
-                    );
+                    footer = footer.child(div().flex_1().min_w_0().truncate().child(format!(
+                        "{}   {}",
+                        Binding::New.hint(cx),
+                        tr::new_server()
+                    )));
                 }
                 if self.installed {
                     footer = footer.child(

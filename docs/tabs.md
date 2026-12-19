@@ -22,6 +22,14 @@ Press Ctrl+Shift+E again to keep just the focused terminal in view. Opening a th
 | Ctrl+Tab | Switch to the next tab in the new order |
 | Ctrl+Shift+Tab | Switch to the previous tab |
 
+## Change shortcuts
+
+Open Keyboard shortcuts with Ctrl+Shift+K or find it in the command palette. Click a shortcut, press the replacement combination and choose Save. Esc cancels key capture. Press it again to discard the draft. Restore defaults also waits for Save. Ctrl+K always opens the title bar search, even if you reassign Ctrl+Shift+P.
+
+The nine workspace actions use Ctrl+Shift with a letter, a digit, Enter, Page Up or Page Down. Copy, paste and text editing shortcuts are reserved. To swap two shortcuts, assign one to an unused key first. Ctrl+Tab and Ctrl+Shift+Tab keep their usual navigation behavior.
+
+Rusterm saves the bindings in `%LOCALAPPDATA%\Rusterm\shortcuts.json`. Changes take effect after the write succeeds. A missing, incomplete or invalid map loads the defaults.
+
 ## Find a command, tab or server
 
 Use Ctrl+K or the title bar to find a tab or server first. Quick search shows up to five favorites at first and up to 32 matching saved servers as you type. Ctrl+Shift+P puts commands first and includes every matching server. Type a command name, part of an open tab label, a host or a server tag. Search covers saved folders even when the sidebar shows only favorites. Use the arrow keys to select a result and Enter to open it. Esc returns focus to the previous input.

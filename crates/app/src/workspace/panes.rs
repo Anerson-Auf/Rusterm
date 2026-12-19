@@ -19,6 +19,7 @@ impl Workspace {
             return false;
         };
         if self.editor.is_some()
+            || self.shortcuts.is_some()
             || self.paste.is_some()
             || active.files.layout == files::Layout::Files
             || !(active.state.ready() || active.state.closed())

@@ -11,6 +11,8 @@ pub(crate) mod language;
 mod navigation;
 mod panes;
 mod paste;
+pub(crate) mod shortcuts;
+use shortcuts::{Binding, binding};
 mod store;
 mod tabs;
 mod terminal;
@@ -110,6 +112,7 @@ pub struct Workspace {
     language: language::Picker,
     editor: Option<appearance::Editor>,
     commands: Option<commands::Palette>,
+    shortcuts: Option<shortcuts::Editor>,
     form: connect::Form,
     profiles: Profiles,
     storage_error: Option<String>,
@@ -149,6 +152,7 @@ impl Workspace {
             language,
             editor: None,
             commands: None,
+            shortcuts: None,
             runtime,
             form: connect::Form::new(&profiles, window, cx),
             profiles,
@@ -533,8 +537,12 @@ impl Workspace {
                     .ghost()
                     .small()
                     .icon(IconName::Plus)
-                    .accessibility_label(tr::new_connection())
-                    .tooltip(tr::new_connection())
+                    .accessibility_label(tr::new_server())
+                    .tooltip(format!(
+                        "{} ({})",
+                        tr::new_server(),
+                        Binding::New.hint(cx)
+                    ))
                     .on_click(cx.listener(|this, _, w, cx| this.switch(None, w, cx))),
             )
             .when_some(
@@ -548,17 +556,19 @@ impl Workspace {
         if self.editor.is_some() {
             return;
         }
+        if self.shortcuts.is_some() {
+            self.shortcut_key(event, w, cx);
+            return;
+        }
         let k = &event.keystroke;
         if self.commands.is_some() {
             self.command_keys(event, w, cx);
             return;
         }
-        if k.modifiers.control
-            && !k.modifiers.alt
-            && !k.modifiers.platform
-            && ((k.modifiers.shift && k.key == "p") || (!k.modifiers.shift && k.key == "k"))
-            && self.commands_allowed()
-        {
+        let action = binding(k, cx);
+        if action == Some(Binding::Settings) && self.commands_allowed() {
+            self.open_shortcuts(w, cx);
+        } else if action == Some(Binding::Commands) && self.commands_allowed() {
             self.open_commands(!k.modifiers.shift, w, cx);
         } else if self.language.open && k.key == "escape" {
             self.language.open = false;
@@ -570,19 +580,15 @@ impl Workspace {
             cx.stop_propagation();
             w.prevent_default();
             return;
-        } else if k.modifiers.control && k.modifiers.shift && k.key == "t" {
+        } else if action == Some(Binding::New) {
             self.switch(None, w, cx);
-        } else if k.modifiers.control
-            && k.modifiers.shift
-            && k.key == "w"
+        } else if action == Some(Binding::Close)
             && let Some(id) = self.active
         {
             self.close(id, w, cx);
         } else if k.key == "escape" && self.cancel_split() {
             cx.notify();
-        } else if k.key == "enter"
-            && k.modifiers.control
-            && k.modifiers.shift
+        } else if action == Some(Binding::Zoom)
             && self.paste.is_none()
             && self.find.is_none()
             && self.toggle_zoom(cx)
@@ -608,7 +614,7 @@ impl Workspace {
             && let Some(partner) = self.beside()
         {
             self.switch(Some(partner), w, cx);
-        } else if self.tab_shortcut(k, cx) {
+        } else if self.tab_shortcut(action, cx) {
             cx.stop_propagation();
             w.prevent_default();
             return;
@@ -643,7 +649,9 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.filter_commands(cx);
-        let content = if self.editor.is_some() {
+        let content = if let Some(editor) = &self.shortcuts {
+            self.shortcut_page(editor, cx).into_any_element()
+        } else if self.editor.is_some() {
             self.appearance_page(cx).into_any_element()
         } else if let Some(paste) = &self.paste {
             div()
@@ -698,13 +706,16 @@ impl Render for Workspace {
                     .min_h_0()
                     .items_stretch()
                     .gap_0()
-                    .when(self.editor.is_none() && self.paste.is_none(), |r| {
-                        r.child(self.rail(cx))
-                    })
+                    .when(
+                        self.editor.is_none() && self.paste.is_none() && self.shortcuts.is_none(),
+                        |r| r.child(self.rail(cx)),
+                    )
                     .child(
                         column()
                             .flex_1()
-                            .when(self.editor.is_none(), |d| d.child(self.header(window, cx)))
+                            .when(self.editor.is_none() && self.shortcuts.is_none(), |d| {
+                                d.child(self.header(window, cx))
+                            })
                             .when(self.editor.is_none() && self.language.open, |d| {
                                 d.child(self.language_options(cx))
                             })

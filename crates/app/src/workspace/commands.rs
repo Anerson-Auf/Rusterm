@@ -10,6 +10,7 @@ enum Action {
     Local,
     Equipment,
     Appearance,
+    Shortcuts,
     Language,
     Find,
     Pin,
@@ -29,6 +30,7 @@ impl Action {
             Self::Equipment => tr::equipment(),
             Self::Appearance => tr::appearance(),
             Self::Language => tr::switch_language(),
+            Self::Shortcuts => tr::shortcuts(),
             Self::Find => tr::open_find(),
             Self::Pin => tr::toggle_pin(),
             Self::Zoom => tr::toggle_zoom(),
@@ -40,21 +42,22 @@ impl Action {
         }
     }
 
-    fn detail(self) -> (&'static str, IconName, &'static str) {
+    fn detail(self) -> (&'static str, IconName, Option<Binding>) {
         use IconName::*;
         match self {
-            Self::Ssh => ("SSH", Plus, "Ctrl+Shift+T"),
-            Self::Library => ("hosts", HardDrive, ""),
-            Self::Recent(_) => ("", HardDrive, ""),
-            Self::Local => ("PowerShell PTY", SquareTerminal, ""),
-            Self::Equipment => ("devices", FolderClosed, ""),
-            Self::Appearance => ("font theme color", Palette, ""),
-            Self::Language => ("english русский", Globe, ""),
-            Self::Find => ("search", Search, ""),
-            Self::Pin => ("pin", SquareTerminal, "Ctrl+Shift+D"),
-            Self::Zoom => ("zoom", Maximize, "Ctrl+Shift+Enter"),
-            Self::Layout(_) => ("sftp", PanelRight, ""),
-            Self::Tab(_) | Self::Server(..) => ("", SquareTerminal, ""),
+            Self::Ssh => ("SSH", Plus, Some(Binding::New)),
+            Self::Library => ("hosts", HardDrive, None),
+            Self::Recent(_) => ("", HardDrive, None),
+            Self::Shortcuts => ("hotkeys клавиши", Settings2, Some(Binding::Settings)),
+            Self::Local => ("PowerShell PTY", SquareTerminal, None),
+            Self::Equipment => ("devices", FolderClosed, None),
+            Self::Appearance => ("font theme color", Palette, None),
+            Self::Language => ("english русский", Globe, None),
+            Self::Find => ("search", Search, Some(Binding::Find)),
+            Self::Pin => ("pin", SquareTerminal, Some(Binding::Pin)),
+            Self::Zoom => ("zoom", Maximize, Some(Binding::Zoom)),
+            Self::Layout(_) => ("sftp", PanelRight, None),
+            Self::Tab(_) | Self::Server(..) => ("", SquareTerminal, None),
         }
     }
 }
@@ -74,6 +77,7 @@ pub(super) struct Palette {
 impl Workspace {
     pub(super) fn commands_allowed(&self) -> bool {
         self.editor.is_none()
+            && self.shortcuts.is_none()
             && self.paste.is_none()
             && !self.shutting_down
             && !self.choosing_pane()
@@ -159,6 +163,7 @@ impl Workspace {
                 Action::Local,
                 Action::Equipment,
                 Action::Appearance,
+                Action::Shortcuts,
                 Action::Language,
             ] {
                 add(action);
@@ -238,6 +243,7 @@ impl Workspace {
             Action::Ssh => self.switch(None, w, cx),
             Action::Local => self.start(Target::Local, w, cx),
             Action::Appearance => self.open_colors(w, cx),
+            Action::Shortcuts => self.open_shortcuts(w, cx),
             Action::Equipment => self.show_equipment(w, cx),
             Action::Library => self.open_library(w, cx),
             Action::Recent(index) => {
@@ -292,10 +298,7 @@ impl Workspace {
         let key = &event.keystroke;
         match key.key.as_str() {
             "escape" => self.choose_command(None, w, cx),
-            "k" if key.modifiers.control && !key.modifiers.shift => {
-                self.choose_command(None, w, cx)
-            }
-            "p" if key.modifiers.control && key.modifiers.shift => self.choose_command(None, w, cx),
+            _ if binding(key, cx) == Some(Binding::Commands) => self.choose_command(None, w, cx),
             "enter" => {
                 let Some(action) = menu.rows.get(menu.cursor).copied() else {
                     return;
@@ -367,7 +370,7 @@ impl Workspace {
                 (
                     action.label().into(),
                     action.label().to_string(),
-                    shortcut.to_string(),
+                    shortcut.map(|action| action.hint(cx)).unwrap_or_default(),
                     icon,
                 )
             }
