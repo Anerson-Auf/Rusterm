@@ -14,6 +14,7 @@ pub enum DisconnectReason {
 pub enum Failure {
     Connect,
     Jump,
+    Proxy,
     Timeout,
     HostKeyChanged,
     Authentication,
@@ -64,6 +65,7 @@ impl SessionError {
     pub fn from_error(error: anyhow::Error, local: bool) -> Self {
         let mut host_keys = None;
         let kind = match error.downcast_ref::<SshError>() {
+            Some(SshError::ProxyFailed) => Failure::Proxy,
             Some(SshError::JumpClosed | SshError::JumpFailed(_)) => Failure::Jump,
             Some(SshError::HostKeyChanged { expected, actual }) => {
                 host_keys = Some(HostKeyChange {
@@ -157,6 +159,7 @@ impl SessionState {
             Self::Disconnected(DisconnectReason::TmuxFailed) => Some(tr::tmux_failed()),
             Self::Failed(error) => Some(match error.kind {
                 Failure::Connect => tr::connect_error(),
+                Failure::Proxy => tr::proxy_failed(),
                 Failure::Jump => tr::jump_failed(),
                 Failure::Timeout => tr::timeout(),
                 Failure::HostKeyChanged => tr::host_key_changed(),

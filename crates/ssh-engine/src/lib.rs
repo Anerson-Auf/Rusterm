@@ -8,6 +8,8 @@ mod errors;
 pub mod forwarding;
 mod handler;
 pub mod output;
+mod proxy;
+pub use proxy::Proxy;
 mod session;
 mod shell;
 
