@@ -124,6 +124,10 @@ impl Journal {
         Self { root, stop }
     }
 
+    pub(super) fn disconnected(&self) -> bool {
+        self.stop.is_cancelled()
+    }
+
     pub(super) async fn begin(
         &self,
         upload: bool,

@@ -198,6 +198,10 @@ struct FolderProgress<'a, M> {
 }
 
 impl<M: Monitor + Send> Monitor for FolderProgress<'_, M> {
+    fn journal(&self) -> Option<&recovery::Journal> {
+        self.progress.journal()
+    }
+
     fn report(&mut self, done: u64, _: u64) {
         self.progress
             .report(self.offset.saturating_add(done), self.total)
@@ -269,32 +273,66 @@ impl Files {
         }
         progress.report(0, plan.bytes);
         let mut offset = 0;
-        for (index, item) in &plan.files {
-            active(cancel)?;
-            let relative = &plan.folders[*index].relative;
-            let here = local.join(relative);
-            let there = remote_folder(&remote, relative);
-            let report = FolderProgress {
-                progress: &mut progress,
-                offset,
-                total: plan.bytes,
-            };
-            if upload {
-                let source = UploadSource::from_scan(
-                    here.join(&item.name),
-                    item.size,
-                    item.stamp.context(tr::item_changed())?,
-                );
-                self.upload(&there, &source, cancel, Conflict::Stop, report)
-                    .await?;
-            } else {
-                self.checked_folder(&there).await?;
-                self.check_item(&join(&there, &item.name)?, item).await?;
-                self.download(&there, &item.name, &here, cancel, Conflict::Stop, report)
-                    .await?;
+        let journal = progress.journal().cloned();
+        let waiting = if journal.is_some() && plan.files.len() > 1 {
+            let items = plan
+                .files
+                .iter()
+                .skip(1)
+                .filter_map(|(index, item)| {
+                    let relative = &plan.folders[*index].relative;
+                    Some(recovery::QueuedFile {
+                        upload,
+                        local: local.join(relative).join(&item.name),
+                        remote: join(&remote_folder(&remote, relative), &item.name).ok()?,
+                        source: Some((item.size, item.stamp?)),
+                    })
+                })
+                .collect();
+            Some(recovery::Waiting::new(items))
+        } else {
+            None
+        };
+        let run = async {
+            for (index, item) in &plan.files {
+                active(cancel)?;
+                let relative = &plan.folders[*index].relative;
+                let here = local.join(relative);
+                let there = remote_folder(&remote, relative);
+                if let (Some(waiting), Some(journal)) = (&waiting, progress.journal()) {
+                    waiting.advance(journal, join(&there, &item.name)?).await?;
+                }
+                let report = FolderProgress {
+                    progress: &mut progress,
+                    offset,
+                    total: plan.bytes,
+                };
+                if upload {
+                    let source = UploadSource::from_scan(
+                        here.join(&item.name),
+                        item.size,
+                        item.stamp.context(tr::item_changed())?,
+                    );
+                    self.upload(&there, &source, cancel, Conflict::Stop, report)
+                        .await?;
+                } else {
+                    self.checked_folder(&there).await?;
+                    self.check_item(&join(&there, &item.name)?, item).await?;
+                    self.download(&there, &item.name, &here, cancel, Conflict::Stop, report)
+                        .await?;
+                }
+                offset += item.size;
             }
-            offset += item.size;
+            Ok::<_, anyhow::Error>(())
+        };
+        let result = run.await;
+        if cancel.is_cancelled()
+            && journal.as_ref().is_some_and(|j| !j.disconnected())
+            && let Some(waiting) = waiting
+        {
+            waiting.discard().await?;
         }
+        result?;
         Ok(CopyOutcome::Folder {
             name: chosen.to_owned(),
             files: plan.files.len(),
