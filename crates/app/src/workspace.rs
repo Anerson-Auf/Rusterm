@@ -92,6 +92,7 @@ struct Tab {
     tunnels: tunnels::List,
     files: files::Browser,
     file_only: bool,
+    saved_folders: rusterm_session::layout::Folders,
     restore_files: Option<(files::Layout, f32)>,
 }
 
@@ -127,6 +128,7 @@ impl Tab {
             tunnels: Default::default(),
             files: files::Browser::new(window, cx),
             file_only: false,
+            saved_folders: Default::default(),
             restore_files: None,
         }
     }

@@ -21,7 +21,8 @@ enum Action {
     Settings,
     Diagnostics,
     SaveLayout,
-    ExportWorkspace,
+    ExportWorkspace(bool),
+    ReviewFolder { local: bool },
     ImportWorkspace,
     ClearLayout,
     NewWindow,
@@ -61,7 +62,10 @@ impl Action {
             Self::Settings => tr::portable_settings(),
             Self::Diagnostics => tr::diagnostics(),
             Self::SaveLayout => tr::save_layout(),
-            Self::ExportWorkspace => tr::workspace_export(),
+            Self::ExportWorkspace(false) => tr::workspace_export(),
+            Self::ExportWorkspace(true) => tr::workspace_export_paths(),
+            Self::ReviewFolder { local: true } => tr::workspace_local(),
+            Self::ReviewFolder { local: false } => tr::workspace_remote(),
             Self::ImportWorkspace => tr::workspace_import(),
             Self::ClearLayout => tr::clear_layout(),
             Self::Find => tr::open_find(),
@@ -85,7 +89,13 @@ impl Action {
             Self::Sftp => ("SFTP dedicated transfer файлы передача", FolderOpen, None),
             Self::TerminalFolder => ("SFTP cwd OSC7 папка терминала", FolderOpen, None),
             Self::Follow(_) => ("SFTP follow cwd следить", SquareTerminal, None),
-            Self::ExportWorkspace => ("workspace windows сохранить окна", PanelRight, None),
+            Self::ExportWorkspace(_) => ("workspace windows сохранить окна", PanelRight, None),
+            Self::ReviewFolder { local: true } => {
+                ("workspace local folder папка", FolderOpen, None)
+            }
+            Self::ReviewFolder { local: false } => {
+                ("workspace remote folder папка", FolderOpen, None)
+            }
             Self::ImportWorkspace => ("workspace windows открыть окна", FolderOpen, None),
             Self::SaveLayout => ("startup save layout сохранить раскладку", PanelRight, None),
             Self::ClearLayout => ("startup forget layout забыть раскладку", PanelRight, None),
@@ -263,7 +273,8 @@ impl Workspace {
                 add(Action::NewWindow);
                 add(Action::ImportWorkspace);
                 if !self.tabs.is_empty() || !self.windows.alone() {
-                    add(Action::ExportWorkspace);
+                    add(Action::ExportWorkspace(false));
+                    add(Action::ExportWorkspace(true));
                 }
                 if self.movable() {
                     add(Action::Detach);
@@ -279,6 +290,17 @@ impl Workspace {
             }
             if let Some(tab) = self.current() {
                 add(Action::Pin);
+                if tab.state.ready()
+                    && tab.files.layout != files::Layout::Terminal
+                    && !tab.files.busy()
+                {
+                    if tab.saved_folders.local.is_some() {
+                        add(Action::ReviewFolder { local: true });
+                    }
+                    if tab.saved_folders.remote.is_some() {
+                        add(Action::ReviewFolder { local: false });
+                    }
+                }
                 if !tab.file_only
                     && tab.files.layout != files::Layout::Files
                     && (tab.state.ready() || tab.state.closed())
@@ -399,7 +421,8 @@ impl Workspace {
             Action::Settings => self.open_settings(w, cx),
             Action::Diagnostics => self.open_diagnostics(w, cx),
             Action::SaveLayout => self.request_layout(true, cx),
-            Action::ExportWorkspace => self.export_workspace(w, cx),
+            Action::ExportWorkspace(paths) => self.export_workspace(paths, w, cx),
+            Action::ReviewFolder { local } => self.review_folder(local, w, cx),
             Action::ImportWorkspace => self.import_workspace(w, cx),
             Action::ClearLayout => self.request_layout(false, cx),
             Action::Equipment => self.show_equipment(w, cx),

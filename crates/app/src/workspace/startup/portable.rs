@@ -1,7 +1,7 @@
 use super::*;
 use layout::{SavedWindow, WorkspaceFile};
 
-fn capture(workspace: &Workspace, w: &Window) -> Option<SavedWindow> {
+fn capture(workspace: &Workspace, w: &Window, paths: bool) -> Option<SavedWindow> {
     let b = w.bounds();
     Some(SavedWindow {
         bounds: [
@@ -11,6 +11,19 @@ fn capture(workspace: &Workspace, w: &Window) -> Option<SavedWindow> {
             b.size.height.into(),
         ],
         layout: workspace.capture_layout()?,
+        folders: if paths {
+            workspace
+                .tabs
+                .iter()
+                .enumerate()
+                .filter_map(|(index, tab)| {
+                    let paths = tab.files.workspace_folders(&tab.saved_folders);
+                    (tab.profile.is_some() && paths.valid()).then_some((index, paths))
+                })
+                .collect()
+        } else {
+            Default::default()
+        },
         tunnels: workspace
             .tabs
             .iter()
@@ -23,19 +36,20 @@ fn capture(workspace: &Workspace, w: &Window) -> Option<SavedWindow> {
 impl Workspace {
     pub(in crate::workspace) fn workspace_snapshot(
         &self,
+        paths: bool,
         w: &Window,
         cx: &mut App,
     ) -> Option<WorkspaceFile> {
         let mut windows = Vec::new();
         if !self.tabs.is_empty() {
-            windows.push(capture(self, w)?);
+            windows.push(capture(self, w, paths)?);
         }
         for peer in self.windows.others() {
             let entry = peer.update(cx, |other, w, _| {
                 if other.tabs.is_empty() {
                     Some(None)
                 } else {
-                    capture(other, w).map(Some)
+                    capture(other, w, paths).map(Some)
                 }
             })??;
             if let Some(window) = entry {
@@ -47,10 +61,11 @@ impl Workspace {
 
     pub(in crate::workspace) fn export_workspace(
         &mut self,
+        paths: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(file) = self.workspace_snapshot(w, cx) else {
+        let Some(file) = self.workspace_snapshot(paths, w, cx) else {
             self.window_notice = Some(tr::bad_layout());
             return;
         };

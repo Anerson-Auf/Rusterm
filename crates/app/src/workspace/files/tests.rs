@@ -636,8 +636,28 @@ fn path_suggestions_preserve_the_listing_until_enter(cx: &mut TestAppContext) {
             });
             tab.files.local.path = Some(r"D:\logs".into());
             tab.files.local.entries = std::sync::Arc::new(entries());
+            tab.saved_folders.remote = Some("/etc/service".into());
+            assert!(
+                v.workspace_snapshot(false, w, cx).unwrap().windows[0]
+                    .folders
+                    .is_empty()
+            );
+            #[cfg(windows)]
+            assert_eq!(
+                v.workspace_snapshot(true, w, cx).unwrap().windows[0].folders[&0]
+                    .remote
+                    .as_deref(),
+                Some("/var/log")
+            );
         });
         w.render_frame(cx);
+        w.press("ctrl-shift-p", cx);
+        w.input("workspace remote folder", cx);
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("location-input").value(), Some("/etc/service"));
+        assert!(view.read(cx).current().unwrap().session.files.is_empty());
+        w.press("escape", cx);
         w.click("remote-path", cx);
         w.input("/var/log/а", cx);
     })
