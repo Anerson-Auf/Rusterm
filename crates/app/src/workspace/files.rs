@@ -496,7 +496,6 @@ impl Workspace {
                                 let i = tab.files.row_index(Side::Remote, i)?;
                                 list.entries.get(i).map(|entry| {
                                     Self::file_row(tab, Side::Remote, entry, i, busy, cx)
-                                        .test_support()
                                 })
                             })
                             .collect()
