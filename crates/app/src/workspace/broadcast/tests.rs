@@ -3,6 +3,68 @@ use super::{Profile, Profiles, Step, Target};
 use gpui_kit::{AppContext, TestAppContext, px, size, test::TestWindowExt};
 
 #[gpui_kit::test]
+fn language_change_keeps_the_selected_route_and_translates_its_label(cx: &mut TestAppContext) {
+    use rusterm_i18n::{Language, Preference};
+    use rusterm_session::{Hop, Session, SessionState};
+
+    let _language = crate::workspace::tests::lock_language();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let (view, handle) = first(cx, Profiles::default(), &rt);
+    cx.update_window(handle, |_, w, cx| {
+        Language::English.activate();
+        view.update(cx, |v, cx| {
+            let profile = Profile {
+                host: "db.example".into(),
+                user: "ops".into(),
+                port: 22,
+                key: None,
+            };
+            let mut tab = super::Tab::new(
+                1,
+                Some(profile),
+                Session::dormant(),
+                SessionState::Ready,
+                w,
+                cx,
+            );
+            tab.options.via.push(Hop {
+                host: "entry.example".into(),
+                user: "admin".into(),
+                port: 2222,
+            });
+            v.tabs.push(tab);
+            v.open_broadcast(w, cx);
+        });
+        w.render_frame(cx);
+        let row = ("broadcast-tab", 1usize);
+        let before = w.find(row).label().unwrap().to_owned();
+        w.click(row, cx);
+        Language::Russian.activate();
+        view.update(cx, |v, cx| {
+            v.refresh_text(Preference::Fixed(Language::Russian), w, cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let after = w.find(row).label().unwrap().to_owned();
+        assert_eq!(
+            before,
+            "#1   ops@[db.example]:22   Jump hosts admin@[entry.example]:2222"
+        );
+        assert_eq!(
+            after,
+            "#1   ops@[db.example]:22   Промежуточные серверы admin@[entry.example]:2222"
+        );
+        let v = view.read(cx);
+        let recipient = &v.broadcast.as_ref().unwrap().tabs[0];
+        assert!(recipient.selected);
+        assert_eq!(recipient.id, v.tabs[0].session.id);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn only_reviewed_ssh_sessions_receive_the_line_once(cx: &mut TestAppContext) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

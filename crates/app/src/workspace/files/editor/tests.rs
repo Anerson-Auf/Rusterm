@@ -190,6 +190,36 @@ fn concurrent_same_size_write_keeps_the_draft_and_allows_save_as(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn language_change_preserves_the_filename_and_unsaved_text(cx: &mut TestAppContext) {
+    let _language = crate::workspace::tests::lock_language();
+    let (_rt, _disk, view, handle) = open(cx, true, false);
+    let original = tr::Language::current();
+    let next = match original {
+        tr::Language::English => tr::Language::Russian,
+        tr::Language::Russian => tr::Language::English,
+    };
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("text-copy", cx);
+        w.render_frame(cx);
+        w.input("новый", cx);
+        next.activate();
+        view.update(cx, |v, cx| {
+            v.refresh_text(tr::Preference::Fixed(next), w, cx)
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find("text-name").placeholder(), Some(tr::file_name()));
+        w.input(".txt", cx);
+        let editor = view.read(cx).text_editor.as_ref().unwrap();
+        assert_eq!(editor.filename.read(cx).value().as_ref(), "новый.txt");
+        assert_eq!(editor.field.read(cx).value().as_ref(), "second\nтретья");
+        assert!(editor.modified(cx));
+        view.read(cx).current().unwrap().session.disconnect();
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn saving_a_snapshot_does_not_replace_late_edits(cx: &mut TestAppContext) {
     let (rt, disk, view, handle) = open(cx, true, false);
     cx.update_window(handle, |_, w, cx| {

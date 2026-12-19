@@ -23,6 +23,82 @@ fn legacy_language_is_bounded_and_separate_from_profiles() -> anyhow::Result<()>
 }
 
 #[gpui_kit::test]
+fn language_changes_refresh_search_in_another_window(cx: &mut TestAppContext) {
+    let _language = crate::workspace::tests::lock_language();
+    let dir = tempfile::tempdir().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let (source, handle) =
+        crate::workspace::tests::ssh::first(cx, Profiles::open(dir.path()).unwrap(), &rt);
+    let choose = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click("language", cx);
+            w.render_frame(cx);
+            w.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    choose(cx, "lang-en");
+    cx.update_window(handle, |_, w, cx| {
+        source.update(cx, |v, cx| v.new_window(false, w, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let peer = cx.update(|cx| source.read(cx).windows.others().pop().unwrap());
+    cx.update_window(peer.window, |_, w, cx| {
+        w.render_frame(cx);
+        w.press("ctrl-k", cx);
+        w.render_frame(cx);
+        w.input("Оформление", cx);
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert!(w.find("command-query").visible());
+    })
+    .unwrap();
+
+    choose(cx, "lang-ru");
+    cx.update_window(peer.window, |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(w.find("command-query").value(), Some("Оформление"));
+        assert_eq!(
+            w.find("command-query").placeholder(),
+            Some("Найти команду, вкладку или сервер")
+        );
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert!(w.find("save-colors").visible());
+        w.press("escape", cx);
+        w.press("ctrl-k", cx);
+        w.render_frame(cx);
+        w.input("snippets", cx);
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(peer.window, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("snippet-query", cx);
+        w.input("журнал", cx);
+    })
+    .unwrap();
+    choose(cx, "lang-en");
+    cx.update_window(peer.window, |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(
+            w.find("snippet-query").placeholder(),
+            Some("Find a name, group or command")
+        );
+        w.input("ы", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("snippet-query").value(), Some("журналы"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn language_switch_preserves_input_and_refreshes_open_views(cx: &mut TestAppContext) {
     use crate::workspace::appearance;
     let _language = crate::workspace::tests::lock_language();

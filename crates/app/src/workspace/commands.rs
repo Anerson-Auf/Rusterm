@@ -170,6 +170,15 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(super) fn refresh_command_language(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(menu) = &self.commands {
+            menu.query.update(cx, |input, cx| {
+                input.set_placeholder(tr::command_hint(), w, cx)
+            });
+            self.refresh_commands(cx);
+        }
+    }
+
     pub(super) fn refresh_commands(&mut self, cx: &App) {
         let selected = self
             .commands

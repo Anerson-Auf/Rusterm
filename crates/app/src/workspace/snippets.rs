@@ -41,6 +41,12 @@ pub(super) struct Library {
 }
 
 impl Library {
+    pub(super) fn refresh_language(&self, w: &mut Window, cx: &mut Context<Workspace>) {
+        self.query.update(cx, |input, cx| {
+            input.set_placeholder(tr::snippet_search(), w, cx)
+        });
+    }
+
     fn filter(&mut self, selection: Option<i64>, cx: &App) {
         self.rows.clear();
         let text = self.query.read(cx).value();
