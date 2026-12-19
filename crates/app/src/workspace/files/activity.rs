@@ -45,6 +45,11 @@ impl Activity {
                 };
                 (name, route, item.upload)
             }
+            FileAction::Relay(relay) => (
+                relay.item.name.clone(),
+                format!("{remote}  →  {} {}", relay.peer.label(), relay.directory),
+                true,
+            ),
             FileAction::Upload(source) => (
                 source
                     .path()

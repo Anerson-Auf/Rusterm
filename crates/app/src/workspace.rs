@@ -573,6 +573,7 @@ impl Workspace {
                             }));
                             return true;
                         }
+                        Event::DirectoryChanged(path) => tab.relay_arrived(path),
                         Event::FilePage(page) => tab.files.page(page),
                         Event::Files(list) => {
                             reload_local |= tab.finish_file(list);
@@ -818,7 +819,10 @@ impl Workspace {
             cx.notify();
         } else if k.key == "escape" && self.paste.is_some() {
             self.finish_paste(false, w, cx);
-        } else if k.key == "escape" && (self.finish_drop(false, w, cx) || self.cancel_change(w, cx))
+        } else if k.key == "escape"
+            && (self.finish_relay(false, w, cx)
+                || self.finish_drop(false, w, cx)
+                || self.cancel_change(w, cx))
         {
             cx.stop_propagation();
             w.prevent_default();

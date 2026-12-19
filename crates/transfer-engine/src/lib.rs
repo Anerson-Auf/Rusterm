@@ -26,6 +26,7 @@ impl Default for TransferManager {
 pub struct Permit<'a> {
     _global: SemaphorePermit<'a>,
     _server: OwnedSemaphorePermit,
+    _peer: Option<OwnedSemaphorePermit>,
 }
 
 impl TransferManager {
@@ -40,6 +41,19 @@ impl TransferManager {
         server
     }
 
+    async fn take_host(
+        server: Arc<Semaphore>,
+        notify: &mut Option<impl FnOnce()>,
+    ) -> Option<OwnedSemaphorePermit> {
+        if let Ok(permit) = server.clone().try_acquire_owned() {
+            return Some(permit);
+        }
+        if let Some(f) = notify.take() {
+            f();
+        }
+        server.acquire_owned().await.ok()
+    }
+
     /// Take the host slot first so a queue for one host cannot hold all global slots.
     pub async fn acquire(
         &self,
@@ -47,17 +61,30 @@ impl TransferManager {
         cancel: &CancellationToken,
         waiting: impl FnOnce(),
     ) -> Option<Permit<'_>> {
-        let server = self.server(host_key);
+        self.acquire_for(host_key, None, cancel, waiting).await
+    }
+
+    /// Relays in opposite directions must reserve host slots in the same order.
+    /// Two sessions on one host share a single reservation.
+    pub async fn acquire_for(
+        &self,
+        host_key: &str,
+        peer: Option<&str>,
+        cancel: &CancellationToken,
+        waiting: impl FnOnce(),
+    ) -> Option<Permit<'_>> {
+        let (first, second) = match peer {
+            Some(other) if other < host_key => (other, Some(host_key)),
+            Some(other) if other > host_key => (host_key, Some(other)),
+            _ => (host_key, None),
+        };
+        let first = self.server(first);
         let mut notify = Some(waiting);
         let acquire = async {
-            let host = match server.clone().try_acquire_owned() {
-                Ok(host) => host,
-                Err(_) => {
-                    if let Some(f) = notify.take() {
-                        f();
-                    }
-                    server.acquire_owned().await.ok()?
-                }
+            let host = Self::take_host(first, &mut notify).await?;
+            let peer = match second {
+                Some(key) => Some(Self::take_host(self.server(key), &mut notify).await?),
+                None => None,
             };
             let global = match self.capacity.try_acquire() {
                 Ok(slot) => slot,
@@ -71,6 +98,7 @@ impl TransferManager {
             Some(Permit {
                 _global: global,
                 _server: host,
+                _peer: peer,
             })
         };
         tokio::select! {

@@ -79,6 +79,16 @@ New folders show a read-only preview as the server sends names. Scroll while the
 
 Interactive browsing stops if entry records and filenames exceed 64 MiB in one listing. Invalid names and symbolic links count toward this limit and stay out of the list.
 
+## Copy a file between servers
+
+Open the destination folder in another SFTP tab in the same window. Right-click a regular file on the source server and choose Copy to another server. Select a destination with the mouse or arrow keys. Check both accounts, paths and the name conflict setting, then choose Copy. Escape cancels the review. Select the destination again if you reconnect or change folders.
+
+Rusterm streams the file through the client with a 64 KiB copy buffer. Both SSH connections must stay open. Pause or stop the transfer in the source tab. The destination server must allow another SFTP channel. The copy counts against the limits of both hosts and uses one global transfer slot.
+
+The destination starts as a private `.part` file. Rusterm checks the source size and available modification time, the final size and the destination name before requesting a standard SFTP rename. It does not preserve the source mode or replace existing files. After a disconnect, check the destination before retrying. An unfinished temporary file may remain, or the rename may have completed before its reply arrived. Relays are not resumed automatically.
+
+The test `cargo test -p rusterm-session --test loopback compare_relay_with_local_staging -- --ignored --nocapture` compares the stream with a local download followed by upload. On Windows x64, six alternating pairs on two in-memory SSH servers took a median 91.1 ms streamed and 116.9 ms staged for 4 MiB plus 17 bytes. Both paths checked the resulting bytes. These local test-profile timings exclude network latency outside the machine.
+
 ## Cached folders
 
 Returning to a recently opened remote folder shows the last listing while Rusterm checks the server. Scroll through the preview while it refreshes. Copy, drag and folder actions wait for a fresh listing. A failed refresh returns you to the previous folder without changing Back or Forward.

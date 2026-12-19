@@ -23,6 +23,7 @@ mod directory;
 pub mod editor;
 pub mod local;
 pub mod recovery;
+mod relay;
 mod tree;
 pub use change::{Change, local_name};
 pub use directory::DirectoryReader;

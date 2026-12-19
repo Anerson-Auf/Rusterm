@@ -2,6 +2,38 @@ use super::*;
 use std::cell::Cell;
 
 #[tokio::test]
+async fn relay_shares_the_global_slot_and_reserves_both_hosts_once() {
+    let transfers = TransferManager::default();
+    let live = CancellationToken::new();
+    let first = transfers
+        .acquire_for("B", Some("A"), &live, || panic!())
+        .await
+        .unwrap();
+    let second = transfers
+        .acquire_for("A", Some("B"), &live, || panic!())
+        .await
+        .unwrap();
+    assert_eq!(transfers.capacity.available_permits(), 2);
+    for key in ["A", "B"] {
+        let cancel = CancellationToken::new();
+        assert!(
+            transfers
+                .acquire(key, &cancel, || cancel.cancel())
+                .await
+                .is_none()
+        );
+    }
+    drop(first);
+    let same = transfers
+        .acquire_for("A", Some("A"), &live, || panic!())
+        .await
+        .unwrap();
+    let on_b = transfers.acquire("B", &live, || panic!()).await.unwrap();
+    drop((second, same, on_b));
+    assert_eq!(transfers.capacity.available_permits(), 4);
+}
+
+#[tokio::test]
 async fn host_backlog_does_not_consume_the_remaining_global_slots() {
     let transfers = TransferManager::default();
     let live = CancellationToken::new();

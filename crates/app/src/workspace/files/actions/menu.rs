@@ -7,6 +7,7 @@ enum Action {
     Open,
     Transfer,
     DownloadTo,
+    Relay,
     Edit,
     CopyPath,
     Change(Mode),
@@ -77,6 +78,7 @@ impl Item {
                 }
             }
             Action::DownloadTo => view.choose_transfer(Some(name.clone()), cx),
+            Action::Relay => view.review_relay(self.entry.clone(), w, cx),
             Action::Edit => view.open_text(self.folder.clone(), self.entry.clone(), w, cx),
             Action::CopyPath => {
                 let path = match self.side {
@@ -124,7 +126,7 @@ impl Workspace {
             entry: entry.clone(),
         });
         let owner = cx.weak_entity();
-        row.context_menu(move |mut menu, _, _| {
+        row.context_menu(move |mut menu, _, cx| {
             let item = |label, action| {
                 let target = target.clone();
                 let owner = owner.clone();
@@ -148,6 +150,13 @@ impl Workspace {
                 menu = menu
                     .item(item(tr::download_to(), Action::DownloadTo).icon(IconName::ArrowDown))
                     .item(item(tr::text_edit(), Action::Edit));
+                if owner.upgrade().is_some_and(|view| {
+                    view.read(cx).tabs.iter().any(|tab| {
+                        tab.session.id != target.id && tab.profile.is_some() && tab.state.ready()
+                    })
+                }) {
+                    menu = menu.item(item(tr::relay_file(), Action::Relay));
+                }
             }
             menu.item(item(tr::copy_path(), Action::CopyPath).icon(IconName::Copy))
                 .separator()

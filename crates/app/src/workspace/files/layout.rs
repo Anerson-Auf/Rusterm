@@ -49,6 +49,7 @@ impl Workspace {
         tab.files.layout = layout;
         tab.files.draft = None;
         tab.files.drop_review = None;
+        tab.files.relay = None;
         if tab.files.checking_drop.take().is_some() {
             tab.files.status = None;
         }
@@ -146,6 +147,8 @@ impl Workspace {
         let width = if paired { space / 2. } else { space };
         if let Some(review) = &files.drop_review {
             panes = panes.child(self.drop_panel(tab, review, cx));
+        } else if let Some(review) = &files.relay {
+            panes = panes.child(self.relay_panel(tab, review, cx));
         } else if let Some(draft) = &files.draft {
             panes = panes.child(self.change_panel(files, draft, cx));
         } else {
@@ -157,7 +160,7 @@ impl Workspace {
             panes = panes.child(self.file_panel(tab, width, cx));
         }
         group = group.child(panes);
-        if files.has_transfers() {
+        if files.has_transfers() && files.relay.is_none() {
             group =
                 group.child(self.activity(tab, !paired, w.viewport_size().height < px(570.), cx));
         }

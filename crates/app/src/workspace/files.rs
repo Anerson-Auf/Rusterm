@@ -11,6 +11,7 @@ mod layout;
 mod local;
 mod location;
 mod recovery;
+mod relay;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -48,6 +49,7 @@ pub(super) struct Browser {
     choosing_conflict: bool,
     checking_drop: Option<Task<()>>,
     drop_review: Option<transfer::DropReview>,
+    relay: Option<relay::Review>,
     activity: activity::Activity,
     recovery: recovery::Recovery,
     selected_bytes: [u64; 2],
@@ -124,6 +126,7 @@ impl Browser {
             choosing_conflict: false,
             checking_drop: None,
             drop_review: None,
+            relay: None,
             activity: Default::default(),
             recovery: Default::default(),
             selected_bytes: [0; 2],
@@ -166,6 +169,7 @@ impl Browser {
     pub(super) fn editing(&self) -> bool {
         self.drop_review.is_some()
             || self.draft.is_some()
+            || self.relay.is_some()
             || self.location.is_some()
             || self.remote_filter.is_some()
             || self.local_filter.is_some()
@@ -181,6 +185,7 @@ impl Browser {
             || self.local.loading
             || self.filtering()
             || self.draft.is_some()
+            || self.relay.is_some()
     }
 
     fn displayed(&self) -> Option<&Listing> {
@@ -209,6 +214,7 @@ impl Browser {
                 }
             }
             FileAction::Refresh
+            | FileAction::Relay(_)
             | FileAction::Download(..)
             | FileAction::CopyFolder(FolderCopy {
                 direction: Direction::Download,
@@ -394,6 +400,7 @@ impl Tab {
         self.files.transfer = matches!(
             action,
             FileAction::Resume(_)
+                | FileAction::Relay(_)
                 | FileAction::Upload(_)
                 | FileAction::Download(..)
                 | FileAction::CopyFolder(_)
