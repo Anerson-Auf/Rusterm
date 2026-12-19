@@ -1,0 +1,71 @@
+use super::*;
+
+const SAMPLE: &str = "cpu  10 5 5 80 10 0 0 0 6 1
+MemTotal:        2048 kB
+MemFree:          100 kB
+MemAvailable:     512 kB
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 90000 1 0 0 0 0 0 0 90000 1 0 0 0 0 0 0
+  eth0: 1000 2 0 0 0 0 0 0 3000 2 0 0 0 0 0 0
+Filesystem     1024-blocks  Used Available Capacity Mounted on
+/dev/mapper/volume name 1000 400 500 45% /
+";
+
+#[test]
+fn first_sample_has_capacity_but_no_rates() {
+    let a = Snapshot::parse(SAMPLE).unwrap();
+    let stats = a.stats(None);
+    assert_eq!(stats.cpu, None);
+    assert_eq!(stats.network, None);
+    assert_eq!(
+        stats.memory,
+        Usage {
+            used: 1536 * 1024,
+            total: 2048 * 1024
+        }
+    );
+    assert_eq!(stats.memory.percent(), 75);
+    assert_eq!(stats.root.percent(), 40);
+    assert_eq!(a.total, 110);
+    assert_eq!(a.idle, 90);
+    assert_eq!(a.interfaces.len(), 1);
+}
+
+#[test]
+fn rates_use_elapsed_time_and_ignore_resets() {
+    let a = Snapshot::parse(SAMPLE).unwrap();
+    let mut b = Snapshot::parse(
+        &SAMPLE
+            .replace("10 5 5 80", "15 5 5 95")
+            .replace("eth0: 1000", "eth0: 1600")
+            .replace(" 3000 2", " 3400 2")
+            .replace("90000", "99000"),
+    )
+    .unwrap();
+    b.time = a.time + Duration::from_secs(2);
+    let stats = b.stats(Some(&a));
+    assert_eq!(stats.cpu, Some(25));
+    assert_eq!(stats.network, Some((300, 200)));
+    b.total = 5;
+    b.interfaces.get_mut("eth0").unwrap().0 = 1;
+    let stats = b.stats(Some(&a));
+    assert_eq!(stats.cpu, None);
+    assert_eq!(stats.network, None);
+}
+
+#[test]
+fn refuse_partial_or_overflowing_samples() {
+    for s in [
+        SAMPLE.replace("MemAvailable:", "MemFree:"),
+        SAMPLE.replace("2048 kB", "0 kB"),
+        SAMPLE.replace("2048 kB", "18446744073709551615 kB"),
+        SAMPLE.replace(" 512 kB", " 4096 kB"),
+        SAMPLE.replace("Inter-|", "broken"),
+        SAMPLE.replace("45% /", "45% /mnt"),
+        SAMPLE.replace("1000 400 500", "1000 1100 500"),
+        SAMPLE.replace("cpu  10", "cpu  18446744073709551615"),
+    ] {
+        assert!(Snapshot::parse(&s).is_none());
+    }
+}

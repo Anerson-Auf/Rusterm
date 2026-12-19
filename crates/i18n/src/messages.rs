@@ -278,6 +278,16 @@ labels! {
     diag_no_sample: "No samples", "Нет замеров";
     diag_grid: "Grid", "Размер сетки";
     diag_idle: "Idle", "Нет передач";
+    monitor_linux: "Monitor Linux server", "Мониторинг Linux";
+    monitor_stop: "Stop monitoring", "Остановить мониторинг";
+    monitor_note: "Read /proc and df on this server every 3 seconds over SSH.", "Читать /proc и df на этом сервере раз в 3 секунды через SSH.";
+    monitor_unavailable: "No Linux metrics. Check that the server permits SSH exec and provides /proc and df.", "Нет метрик Linux. Проверь доступ к SSH exec, /proc и df.";
+    monitor_pending: "Waiting for a sample…", "Ожидание замера…";
+    monitor_ram: "Memory", "Память";
+    monitor_disk: "Root disk", "Диск /";
+    monitor_rx: "Received", "Приём";
+    monitor_tx: "Sent", "Отправка";
+    monitor_high: "High usage", "Высокая нагрузка";
     portable_settings: "Import or export settings", "Перенос настроек";
     settings_busy: "Another window is saving settings. Try again.", "В другом окне сохраняются настройки. Повтори попытку.";
     settings_info: "Only the language, appearance and shortcuts are included.", "В файл входят только язык, оформление и сочетания клавиш.";

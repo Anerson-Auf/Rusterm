@@ -45,6 +45,7 @@ fn diagnostics_mount_visible_tabs_and_never_forward_navigation(cx: &mut TestAppC
         w.render_frame(cx);
         assert!(w.find(("diagnostic-tab", 99usize)).visible());
         assert!(w.find_all(("diagnostic-tab", 0usize)).is_empty());
+        assert!(w.find_all("linux-monitor").is_empty());
         assert_eq!(
             w.find("diagnostic-pending").label(),
             Some(format!("{} {}", tr::diag_pending(), tr::bytes(7)).as_str())
@@ -130,7 +131,90 @@ fn loopback_metrics_do_not_disclose_shell_text_or_host(cx: &mut TestAppContext) 
             .unwrap()
             .to_string();
         assert!(!label.contains("private") && !label.contains("127.0.0.1"));
+        assert!(
+            view.read(cx)
+                .diagnostics
+                .as_ref()
+                .unwrap()
+                .monitor
+                .is_none()
+        );
+        w.click("linux-monitor", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| {
+        v.diagnostics
+            .as_ref()
+            .and_then(|d| d.monitor.as_ref())
+            .is_some_and(|m| matches!(m.reading(), rusterm_session::monitor::Reading::Live(_)))
+    });
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |_, cx| cx.notify());
+        w.render_frame(cx);
+        let ram = w.find("monitor-ram").label().unwrap().to_string();
+        let disk = w.find("monitor-disk").label().unwrap().to_string();
+        assert!(
+            ram.contains("93%") && ram.contains(tr::monitor_high()),
+            "{ram}"
+        );
+        assert!(disk.contains("50%") && !disk.contains("private"), "{disk}");
+        assert_eq!(view.read(cx).current().unwrap().metrics.output, 13);
+        w.click("linux-monitor", cx);
+        assert!(
+            view.read(cx)
+                .diagnostics
+                .as_ref()
+                .unwrap()
+                .monitor
+                .is_none()
+        );
+        w.render_frame(cx);
+        w.click("linux-monitor", cx);
+        assert!(
+            view.read(cx)
+                .diagnostics
+                .as_ref()
+                .unwrap()
+                .monitor
+                .is_some()
+        );
+    })
+    .unwrap();
+    cx.simulate_window_visibility_change(handle, gpui_kit::WindowVisibility::Hidden);
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(
+            view.read(cx)
+                .diagnostics
+                .as_ref()
+                .unwrap()
+                .monitor
+                .is_none()
+        )
+    });
+    cx.simulate_window_visibility_change(handle, gpui_kit::WindowVisibility::Visible);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(
+            view.read(cx)
+                .diagnostics
+                .as_ref()
+                .unwrap()
+                .monitor
+                .is_none()
+        );
+        w.click("linux-monitor", cx);
+        assert!(
+            view.read(cx)
+                .diagnostics
+                .as_ref()
+                .unwrap()
+                .monitor
+                .is_some()
+        );
         w.press("escape", cx);
+        assert!(view.read(cx).diagnostics.is_none());
         view.read(cx).current().unwrap().session.disconnect();
     })
     .unwrap();
