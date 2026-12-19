@@ -34,41 +34,43 @@ fn rejected_channel_leaves_no_download_or_terminal_input(cx: &mut TestAppContext
     wait(cx, &rt, &view, |v| {
         v.current().is_some_and(|t| t.shell_ready())
     });
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("local.bin");
-    cx.update_window(handle, |_, w, cx| {
-        w.render_frame(cx);
-        w.press("ctrl-shift-p", cx);
-        w.input("zmodem", cx);
-        w.press("enter", cx);
-        w.render_frame(cx);
-        w.click("modem-download", cx);
-        w.render_frame(cx);
-        w.click("modem-path", cx);
-        w.input("/tmp/log.bin", cx);
-        w.click("modem-file", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.simulate_new_path_selection(|_| Some(path.clone()));
-    cx.run_until_parked();
-    cx.update_window(handle, |_, w, cx| {
-        w.render_frame(cx);
-        w.click("modem-send", cx);
-    })
-    .unwrap();
-    wait(cx, &rt, &view, |v| {
-        v.modem
-            .as_ref()
-            .is_some_and(|d| d.state == Some(super::Status::Failed))
-    });
-    assert!(!path.exists());
-    cx.update_window(handle, |_, w, cx| {
-        w.render_frame(cx);
-        w.click("modem-back", cx);
-        let t = view.read(cx).current().unwrap();
-        assert_eq!(t.session.input_stats().batches, 0);
-        assert!(t.shell_ready());
-    })
-    .unwrap();
+    for protocol in ["zmodem", "trzsz"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local.bin");
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.press("ctrl-shift-p", cx);
+            w.input(protocol, cx);
+            w.press("enter", cx);
+            w.render_frame(cx);
+            w.click("modem-download", cx);
+            w.render_frame(cx);
+            w.click("modem-path", cx);
+            w.input("/tmp/log.bin", cx);
+            w.click("modem-file", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.simulate_new_path_selection(|_| Some(path.clone()));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click("modem-send", cx);
+        })
+        .unwrap();
+        wait(cx, &rt, &view, |v| {
+            v.modem
+                .as_ref()
+                .is_some_and(|d| d.state == Some(super::Status::Failed))
+        });
+        assert!(!path.exists());
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click("modem-back", cx);
+            let t = view.read(cx).current().unwrap();
+            assert_eq!(t.session.input_stats().batches, 0);
+            assert!(t.shell_ready());
+        })
+        .unwrap();
+    }
 }

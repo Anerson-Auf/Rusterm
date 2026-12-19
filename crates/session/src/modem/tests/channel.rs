@@ -1,4 +1,4 @@
-use super::super::{Direction, Progress, Request, Status, zmodem};
+use super::super::{Direction, Progress, Protocol, Request, Status, zmodem};
 use crate::{Event, Profile, SessionManager, SessionState, Target};
 use anyhow::Result;
 use russh::{
@@ -164,7 +164,7 @@ async fn exercise() -> Result<()> {
         (Direction::Download, "abc.bin", Status::Failed),
         (Direction::Upload, "abc.bin", Status::Finished),
     ] {
-        let request = Request::new(mode, path.clone(), remote).unwrap();
+        let request = Request::new(Protocol::Zmodem, mode, path.clone(), remote).unwrap();
         let mut job = tab.transfer_file(request).unwrap();
         let state = *job
             .status

@@ -13,6 +13,7 @@ enum Action {
     Serial,
     Local,
     Equipment,
+    Trzsz,
     Modem,
     Tunnels,
     Steps,
@@ -57,6 +58,7 @@ impl Action {
             Self::Serial => tr::serial_title(),
             Self::Local => tr::local(),
             Self::Equipment => tr::equipment(),
+            Self::Trzsz => tr::trzsz_title(),
             Self::Modem => tr::modem_title(),
             Self::Tunnels => tr::port_forwarding(),
             Self::Steps => tr::steps_open(),
@@ -113,6 +115,7 @@ impl Action {
             Self::Serial => ("COM UART USB serial", SquareTerminal, None),
             Self::Local => ("PowerShell PTY", SquareTerminal, None),
             Self::Equipment => ("devices", FolderClosed, None),
+            Self::Trzsz => ("trz tsz Trzsz transfer", HardDrive, None),
             Self::Modem => ("rz sz ZMODEM transfer", HardDrive, None),
             Self::Tunnels => ("ssh tunnels socks5 туннели", Globe, None),
             Self::Steps => ("steps json commands сценарий команды", SquareTerminal, None),
@@ -337,6 +340,7 @@ impl Workspace {
                         add(Action::TerminalFolder);
                         add(Action::Follow(tab.files.following()));
                     }
+                    add(Action::Trzsz);
                     add(Action::Modem);
                     add(Action::Tunnels);
                     if tab.session.gateway().is_some() {
@@ -459,7 +463,8 @@ impl Workspace {
                 }
             }
             Action::Language => self.language.open = true,
-            Action::Modem => self.open_modem(w, cx),
+            Action::Trzsz => self.open_modem(rusterm_session::modem::Protocol::Trzsz, w, cx),
+            Action::Modem => self.open_modem(rusterm_session::modem::Protocol::Zmodem, w, cx),
             Action::Tunnels => self.open_tunnels(w, cx),
             Action::Steps => self.load_steps(cx),
             Action::Snippets => self.open_snippets(w, cx),
