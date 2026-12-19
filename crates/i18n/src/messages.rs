@@ -419,6 +419,8 @@ labels! {
     transfers: "Transfers", "Передачи";
     history: "History", "История";
     transfer_error: "Transfer failed", "Ошибка передачи";
+    all_transfers: "Transfers in this window", "Передачи в этом окне";
+    all_transfers_hint: "Select a file to open its queue. Idle tabs show their last result or interrupted transfers.", "Выбери файл, чтобы открыть его очередь. Для свободных вкладок показан последний результат или прерванные передачи.";
     toggle_transfers: "Toggle transfer details", "Свернуть или раскрыть передачи";
     remove_queued: "Remove from queue", "Убрать из очереди";
     transfer: "Transfer", "Передача";

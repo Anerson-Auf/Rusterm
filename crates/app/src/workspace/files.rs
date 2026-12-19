@@ -14,6 +14,7 @@ mod recovery;
 #[cfg(test)]
 mod tests;
 mod transfer;
+pub(super) use activity::Overview;
 pub(super) use layout::Layout;
 use std::{collections::BTreeSet, sync::Arc};
 use transfer::{Queue, Side};

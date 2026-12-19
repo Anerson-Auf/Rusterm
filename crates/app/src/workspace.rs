@@ -178,6 +178,7 @@ pub struct Workspace {
     text_editor: Option<files::editor::Editor>,
     settings: Option<settings::Review>,
     diagnostics: Option<diagnostics::Panel>,
+    overview: Option<files::Overview>,
     shortcuts: Option<shortcuts::Editor>,
     startup: startup::Startup,
     form: connect::Form,
@@ -267,6 +268,7 @@ impl Workspace {
             shortcuts: None,
             settings: None,
             diagnostics: None,
+            overview: None,
             startup: Default::default(),
             runtime,
             form: connect::Form::new(&profiles, window, cx),
@@ -503,6 +505,8 @@ impl Workspace {
                         return false;
                     };
                     let redraw = this.active == Some(id)
+                        || (this.overview.is_some()
+                            && !matches!(event, Event::Output(_) | Event::FilePage(_)))
                         || this.pair.is_some_and(|p| p.contains(&id))
                         || matches!(
                             event,
@@ -781,6 +785,10 @@ impl Workspace {
             }
             return;
         }
+        if self.overview.is_some() {
+            self.overview_key(event, w, cx);
+            return;
+        }
         if self.diagnostics.is_some() {
             self.diagnostic_key(event, w, cx);
             return;
@@ -903,6 +911,8 @@ impl Render for Workspace {
             self.host_key_page(review, cx).into_any_element()
         } else if let Some(panel) = &self.forwarding {
             self.tunnel_page(panel, cx).into_any_element()
+        } else if let Some(panel) = &self.overview {
+            self.overview_page(panel, cx).into_any_element()
         } else if let Some(panel) = &self.diagnostics {
             self.diagnostic_page(panel, cx).into_any_element()
         } else if let Some(review) = &self.settings {

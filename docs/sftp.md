@@ -48,6 +48,10 @@ Each pane shows the number and combined size of selected files. The Transfers pa
 
 Pause stops at a block boundary and frees a slot for another tab. The open file and its temporary copy stay with the SSH session. Resume waits for a slot, checks the source size and modification time and continues from the same offset. A changed or missing timestamp stops the copy. A replacement with the same size and timestamp can go undetected. Stop also works while paused. For a lost connection, see the recovery steps below.
 
+## Transfers across tabs
+
+Choose Transfers on the left to see active and queued files across connected tabs in this window. Each row shows the SSH account and endpoint. Idle tabs show their latest result or a count of interrupted transfers. Select a row to open its queue and manage it there. Use the arrow keys, Home, End and Enter, or press Escape to return. When only one tab has transfers, the button opens its queue directly.
+
 ## Continue an interrupted transfer
 
 1. Reconnect with the same account, host key, address, port and jump route. Open Transfers and select Interrupted. A new connection never restarts a copy on its own.
