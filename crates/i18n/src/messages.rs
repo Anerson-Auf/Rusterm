@@ -137,12 +137,12 @@ labels! {
     duplicate_server: "Save a copy", "Сохранить копию";
     remove_server: "Remove", "Удалить";
     remove_server_prompt: "Remove this server from the saved list?", "Удалить сервер из сохранённых?";
-    server_import: "Import OpenSSH or JSON", "Импорт OpenSSH или JSON";
+    server_import: "Import OpenSSH, Rusterm or Electerm", "Импорт из OpenSSH, Rusterm или Electerm";
     server_export: "Export all saved servers as JSON", "Экспорт всех сохранённых серверов в JSON";
     server_file_large: "The limit is 5,000 servers and 8 MiB per file.", "Один файл может содержать до 5 000 серверов и весить до 8 МиБ.";
     server_extension: "Choose a .json file.", "Выбери файл с расширением .json.";
     server_user_missing: "Enter a username in the SSH form for hosts without User, then import again.", "Для адресов без User укажи логин в форме SSH и повтори импорт.";
-    server_file_invalid: "Choose an OpenSSH config or a Rusterm server list in UTF-8.", "Выбери конфиг OpenSSH или список серверов Rusterm в UTF-8.";
+    server_file_invalid: "Choose a UTF-8 OpenSSH config, Rusterm server list or Electerm bookmarks.", "Выбери конфиг OpenSSH, список Rusterm или закладки Electerm в UTF-8.";
     server_import_changed: "The saved list changed. Reopen the file to review duplicates.", "Список изменился. Открой файл ещё раз, чтобы сверить повторы.";
     server_file_exists: "This file already exists. Choose a new name.", "Такой файл уже есть. Выбери другое имя.";
     server_preview: "Review servers", "Проверка серверов";
@@ -449,6 +449,7 @@ messages! {
     read_profiles(error: impl Display): "Could not open the profile database. {error}", "Не удалось открыть базу подключений. {error}";
     server_config_line(line: usize): "Invalid or unsupported OpenSSH directive on line {line}.", "В строке {line} ошибочная или неподдерживаемая директива OpenSSH.";
     server_import_count(count: usize): "Import ({count})", "Импорт ({count})";
+    server_unsupported(count: usize): "Skipped invalid or unsupported bookmarks ({count})", "Пропущено ошибочных или неподдерживаемых закладок ({count})";
     server_skipped(count: usize): "Skipped duplicates ({count})", "Пропущено повторов ({count})";
     server_imported(count: usize): "Added servers ({count})", "Добавлено серверов ({count})";
     server_exported(count: usize): "Exported servers ({count})", "Выгружено серверов ({count})";
