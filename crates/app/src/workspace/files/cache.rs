@@ -53,6 +53,8 @@ mod tests {
         Listing {
             path: format!("/{id}"),
             entries: vec![Entry {
+                hidden: false,
+                stamp: None,
                 name: String::with_capacity(capacity),
                 size: 0,
                 directory: false,

@@ -14,7 +14,7 @@ fn batches_preserve_control_events_and_both_limits() {
         Event::Output(Bytes::from(vec![0; BATCH_BYTES + 3])),
         Event::Output(Bytes::from_static(b"done")),
         Event::State(SessionState::Disconnected(DisconnectReason::TransportLost)),
-        Event::Progress(1, 1),
+        Event::Progress(rusterm_session::Progress::Waiting),
     ]
     .into_iter();
     let packets = output_batch(Bytes::from_static(b"test"), || input.next(), &mut pending);
@@ -33,7 +33,10 @@ fn batches_preserve_control_events_and_both_limits() {
             DisconnectReason::TransportLost
         )))
     ));
-    assert!(matches!(input.next(), Some(Event::Progress(1, 1))));
+    assert!(matches!(
+        input.next(),
+        Some(Event::Progress(rusterm_session::Progress::Waiting))
+    ));
 }
 
 fn check_frame(worker: &Worker, focused: bool, rows: &mut Vec<Vec<Run>>) {

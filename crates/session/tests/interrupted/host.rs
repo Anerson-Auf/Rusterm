@@ -18,6 +18,7 @@ use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 pub(super) struct Upload {
     pub partial: Notify,
     pub occupied: AtomicBool,
+    pub changed: AtomicBool,
     pub cleaned: AtomicBool,
     pub published: OnceLock<Vec<u8>>,
 }
@@ -136,6 +137,8 @@ impl server::Handler for Host {
                 resume: self.resume.take(),
                 upload: self.upload.clone(),
                 staged: Vec::new(),
+                reading: false,
+                index: 0,
             },
         )
         .await;
@@ -147,10 +150,21 @@ struct Payload {
     resume: Option<Arc<Notify>>,
     upload: Arc<Upload>,
     staged: Vec<u8>,
+    reading: bool,
+    index: usize,
 }
 
 pub(super) fn bytes(offset: usize, len: usize) -> Vec<u8> {
     (offset..offset + len).map(|i| (i % 251) as u8).collect()
+}
+
+fn payload_attrs(changed: bool) -> FileAttributes {
+    let mut attrs = FileAttributes::empty();
+    attrs.set_regular(true);
+    attrs.size = Some(SIZE as u64);
+    attrs.atime = Some(42);
+    attrs.mtime = Some(42 + u32::from(changed));
+    attrs
 }
 
 impl russh_sftp::server::Handler for Payload {
@@ -161,7 +175,18 @@ impl russh_sftp::server::Handler for Payload {
     }
 
     async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
+        if path == "/" {
+            let mut attrs = FileAttributes::empty();
+            attrs.set_dir(true);
+            return Ok(Attrs { id, attrs });
+        }
         assert_eq!(path.to_str().unwrap(), "/payload.bin");
+        if self.reading {
+            return Ok(Attrs {
+                id,
+                attrs: payload_attrs(self.upload.changed.load(Ordering::Acquire)),
+            });
+        }
         if self.upload.occupied.load(Ordering::Acquire) {
             return Ok(Attrs {
                 id,
@@ -195,6 +220,7 @@ impl russh_sftp::server::Handler for Payload {
             assert!(flags.contains(OpenFlags::CREATE | OpenFlags::EXCLUDE));
             assert!(name.starts_with("/.rusterm-") && name.ends_with(".part"));
         } else {
+            self.reading = true;
             assert_eq!(name, "/payload.bin");
         }
         Ok(Handle {
@@ -240,9 +266,10 @@ impl russh_sftp::server::Handler for Payload {
     }
 
     async fn fstat(&mut self, id: u32, _: SftpHandle) -> Result<Attrs, StatusCode> {
-        let mut attrs = FileAttributes::empty();
-        attrs.size = Some(SIZE as u64);
-        Ok(Attrs { id, attrs })
+        Ok(Attrs {
+            id,
+            attrs: payload_attrs(false),
+        })
     }
 
     async fn read(
@@ -271,22 +298,37 @@ impl russh_sftp::server::Handler for Payload {
         Ok(ok(id))
     }
 
-    async fn realpath(&mut self, id: u32, _: SftpString) -> Result<Name, StatusCode> {
+    async fn realpath(&mut self, id: u32, path: SftpString) -> Result<Name, StatusCode> {
         Ok(Name {
             id,
-            files: vec![File::dummy("/")],
+            files: vec![File::dummy(path)],
         })
     }
 
-    async fn opendir(&mut self, id: u32, _: SftpString) -> Result<Handle, StatusCode> {
+    async fn opendir(&mut self, id: u32, path: SftpString) -> Result<Handle, StatusCode> {
+        self.index = 0;
         Ok(Handle {
             id,
-            handle: "dir".into(),
+            handle: path.into_bytes().into(),
         })
     }
 
-    async fn readdir(&mut self, _: u32, _: SftpHandle) -> Result<Name, StatusCode> {
-        Err(StatusCode::Eof)
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
+        const COUNT: usize = 100_000;
+        if handle.as_bytes() != b"/large" || self.index >= COUNT {
+            return Err(StatusCode::Eof);
+        }
+        if self.index > 0
+            && let Some(resume) = self.resume.take()
+        {
+            resume.notified().await;
+        }
+        let end = (self.index + 256).min(COUNT);
+        let files = (self.index..end)
+            .map(|i| File::dummy(format!("dir-{:06}", COUNT - i)))
+            .collect();
+        self.index = end;
+        Ok(Name { id, files })
     }
 }
 

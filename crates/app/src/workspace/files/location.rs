@@ -5,6 +5,7 @@ use std::path::Path;
 pub(super) struct Location {
     side: Side,
     input: Entity<InputState>,
+    trail: Arc<crumbs::Trail>,
     completion: completion::Completion,
     error: Option<&'static str>,
 }
@@ -23,27 +24,17 @@ impl Location {
     }
 }
 
-fn validate_path(side: Side, path: &str) -> Result<(), &'static str> {
+pub(super) fn validate_path(side: Side, path: &str) -> Result<(), &'static str> {
     if path.chars().any(char::is_control) {
         return Err(tr::path_controls());
     }
     match side {
         Side::Remote if !path.starts_with('/') => Err(tr::remote_root()),
-        Side::Local if !local_path(Path::new(path)) => Err(tr::local_root()),
+        Side::Local if !rusterm_sftp_engine::local::absolute(Path::new(path)) => {
+            Err(tr::local_root())
+        }
         _ => Ok(()),
     }
-}
-
-#[cfg(windows)]
-fn local_path(path: &Path) -> bool {
-    use std::path::{Component, Prefix};
-    path.is_absolute()
-        && matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
-}
-
-#[cfg(not(windows))]
-fn local_path(path: &Path) -> bool {
-    path.is_absolute()
 }
 
 impl Workspace {
@@ -61,14 +52,14 @@ impl Workspace {
         let display = if path.is_empty() {
             tr::path().into()
         } else {
-            path.clone()
+            SharedString::from(crumbs::leaf(side, &path).to_owned())
         };
         div()
             .id(id)
             .role(Role::Button)
-            .aria_label(format!("{label} {display}"))
+            .aria_label(format!("{label} {path}"))
             .flex_1()
-            .min_w_0()
+            .min_w(px(48.))
             .px_1()
             .py_1()
             .child(div().truncate().text_ellipsis_start().child(display))
@@ -88,11 +79,11 @@ impl Workspace {
                             f.focus(w, cx);
                             f.select_all(w, cx);
                         });
-                        tab.files.create = false;
                         tab.files.location = Some(Location {
                             side,
                             completion: completion::Completion::watch(&input, cx),
                             input,
+                            trail: Arc::new(crumbs::Trail::new(side, path.clone())),
                             error: None,
                         });
                         cx.notify();
@@ -129,7 +120,13 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn location_row(&self, browser: &Browser, side: Side, cx: &Context<Self>) -> Div {
+    pub(super) fn location_row(
+        &self,
+        browser: &Browser,
+        side: Side,
+        width: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         if let Some(editor) = browser.location.as_ref().filter(|e| e.side == side) {
             return self.path_editor(editor, cx);
         }
@@ -198,7 +195,14 @@ impl Workspace {
                     .disabled(busy || !parent)
                     .on_click(cx.listener(move |this, _, _, cx| this.load_folder(side, true, cx))),
             )
-            .child(self.path_button(side, path, busy, cx))
+            .child(
+                row()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0()
+                    .children(Self::breadcrumbs(side, &path, width, busy, cx))
+                    .child(self.path_button(side, path, busy, cx)),
+            )
             .child(
                 icon(copy_path, IconName::Copy, tr::copy_path())
                     .disabled(copy.is_empty())
@@ -251,6 +255,13 @@ impl Workspace {
         column()
             .relative()
             .gap_1()
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "escape" {
+                    this.finish_location(false, w, cx);
+                    cx.stop_propagation();
+                    w.prevent_default();
+                }
+            }))
             .child(
                 row()
                     .gap_1()
@@ -277,6 +288,9 @@ impl Workspace {
             )
             .when(editor.completion.visible(), |d| {
                 d.child(editor.completion.popup(cx))
+            })
+            .when(!editor.completion.visible(), |d| {
+                d.child(self.ancestor_list(editor.side, &editor.trail, cx))
             })
             .when_some(editor.error, |d, error| {
                 d.child(div().text_size(px(12.)).child(error))

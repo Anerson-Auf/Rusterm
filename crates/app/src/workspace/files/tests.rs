@@ -23,7 +23,7 @@ fn local_listing_reads_file_lengths_and_orders_directories_first() -> anyhow::Re
     Ok(())
 }
 
-fn init(cx: &mut TestAppContext) {
+pub(super) fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::workspace::appearance::apply(crate::workspace::appearance::default_palette(), cx);
@@ -55,6 +55,8 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
         let entries = |start| {
             (start..=100_000)
                 .map(|i| Entry {
+                    hidden: false,
+                    stamp: None,
                     name: format!("file-{i:06}"),
                     directory: false,
                     size: 123,
@@ -73,7 +75,7 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
             });
             tab.files.layout = Layout::Files;
             tab.files.local.path = Some("D:\\Releases".into());
-            tab.files.local.entries = entries(1);
+            tab.files.local.entries = std::sync::Arc::new(entries(1));
             tab.files.loaded(Listing {
                 path: "/var/log".into(),
                 entries: entries(1),
@@ -176,6 +178,101 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn streamed_page_is_read_only_and_cancel_keeps_the_last_confirmed_folder(cx: &mut TestAppContext) {
+    use super::{FileAction, Navigation};
+    init(cx);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut view = None;
+    let handle = cx.open_window(size(px(940.), px(610.)), |w, cx| {
+        let workspace = cx.new(|cx| {
+            Workspace::with_profiles(
+                runtime.handle().clone(),
+                Ok(Profiles::default()),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        view = Some(workspace.clone());
+        Root::new(workspace, w, cx)
+    });
+    let view = view.unwrap();
+    let page = |from: usize| Listing {
+        path: "/logs".into(),
+        entries: (from..from + 1000)
+            .map(|i| Entry {
+                hidden: false,
+                stamp: None,
+                name: format!("file-{i:06}"),
+                directory: false,
+                size: 32,
+            })
+            .collect(),
+        skipped: 0,
+    };
+    cx.update_window(handle.into(), |_, w, cx| {
+        let id = view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = SessionState::Ready;
+            tab.profile = Some(Profile {
+                host: "host".into(),
+                port: 22,
+                user: "ops".into(),
+                key: None,
+            });
+            tab.files.layout = Layout::Files;
+            tab.files.loaded(Listing {
+                path: "/home".into(),
+                entries: vec![],
+                skipped: 0,
+            });
+            tab.request("/logs".into(), FileAction::List);
+            tab.files.page(page(0));
+            tab.session.id.0
+        });
+        let name = |i| SharedString::from(format!("{id}-remote-file-{i:06}"));
+        w.render_frame(cx);
+        assert!(w.find(name(0)).visible());
+        assert!(w.find_all(name(900)).is_empty());
+        w.click(name(0), cx);
+        view.update(cx, |v, cx| {
+            let files = &mut v.current_mut().unwrap().files;
+            files.page(page(1000));
+            assert_eq!(files.displayed().unwrap().entries.len(), 2000);
+            assert!(files.selected_remote.is_empty());
+            assert_eq!(files.path(), "/home");
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.scroll(
+            "remote-pane",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-1500. * super::history::ROW_HEIGHT))),
+            cx,
+        );
+        assert!(w.find(name(1501)).visible());
+        w.click("stop-reading-folder", cx);
+        view.update(cx, |v, cx| {
+            let files = &mut v.current_mut().unwrap().files;
+            assert!(files.pending.as_ref().unwrap().is_cancelled());
+            files.page(page(2000));
+            assert_eq!(files.displayed().unwrap().entries.len(), 2000);
+            files.loaded(page(0));
+            assert_eq!(files.displayed().unwrap().path, "/home");
+            assert!(files.history.target(Navigation::Back).is_none());
+            assert!(!files.busy());
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.find_all(name(1501)).is_empty());
+        assert!(w.find_all("stop-reading-folder").is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn remote_writes_invalidate_previews_even_if_refresh_fails(cx: &mut TestAppContext) {
     use super::{Browser, FileAction};
     init(cx);
@@ -192,8 +289,8 @@ fn remote_writes_invalidate_previews_even_if_refresh_fails(cx: &mut TestAppConte
                 skipped: 0,
             };
             for action in [
-                FileAction::Upload("new.txt".into()),
-                FileAction::CreateDirectory("new".into()),
+                FileAction::Upload(super::UploadSource::chosen("new.txt".into())),
+                FileAction::Change(super::Change::NewFolder("new".into())),
             ] {
                 first.loaded(Listing {
                     path: "/from".into(),
@@ -226,6 +323,7 @@ fn remote_writes_invalidate_previews_even_if_refresh_fails(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppContext) {
+    let _language = crate::workspace::tests::lock_language();
     init(cx);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -260,6 +358,8 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                 let entries = |kind: &str| {
                     (0..100_000)
                         .map(|i| Entry {
+                            hidden: false,
+                            stamp: None,
                             name: format!("{kind}-{i}"),
                             directory: i == 1,
                             size: 456,
@@ -272,7 +372,7 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                     skipped: 0,
                 });
                 tab.files.local.path = Some("D:\\Releases".into());
-                tab.files.local.entries = entries("local");
+                tab.files.local.entries = std::sync::Arc::new(entries("local"));
                 tab.session.id.0
             });
             w.render_frame(cx);
@@ -280,6 +380,20 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             w.click("together", cx);
             w.render_frame(cx);
             assert!(view.read(cx).current().unwrap().screen.size().cols < wide);
+            assert_eq!(
+                view.read(cx).current().unwrap().files.conflict,
+                super::Conflict::Stop
+            );
+            w.click("conflict-options", cx);
+            w.render_frame(cx);
+            assert!(w.find("conflict-both").bounds().right() <= px(width));
+            w.click("conflict-both", cx);
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx).current().unwrap().files.conflict,
+                super::Conflict::KeepBoth
+            );
+            assert!(w.find_all("conflict-both").is_empty());
             if width > 900. {
                 let before = w.find("local-pane").bounds();
                 let origin = w.find("files-divider").bounds().center();
@@ -298,6 +412,14 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             assert_eq!(view.read(cx).current().unwrap().screen.size().cols, wide);
             w.click("files", cx);
             w.render_frame(cx);
+            w.click("conflict-options", cx);
+            w.render_frame(cx);
+            w.click("conflict-skip", cx);
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx).current().unwrap().files.conflict,
+                super::Conflict::Skip
+            );
             let local = SharedString::from(format!("{id}-local-local-0"));
             let remote = SharedString::from(format!("{id}-remote-server-0"));
             if upload {
@@ -332,14 +454,54 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             );
             assert_eq!(files.refresh_local, !upload);
             assert_eq!(files.remaining(), usize::from(upload));
-            view.update(cx, |this, cx| {
-                this.current_mut().unwrap().files.progress = Some((228, 456));
-                cx.notify();
-            });
-            w.render_frame(cx);
+            for progress in [
+                super::Progress::Waiting,
+                super::Progress::Running {
+                    done: 16_384,
+                    total: 524_288,
+                    bytes_per_second: Some(1024),
+                },
+            ] {
+                view.update(cx, |this, cx| {
+                    this.current_mut().unwrap().files.progress = Some(progress);
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                assert!(w.find("stop").bounds().right() <= px(width));
+                if progress == super::Progress::Waiting {
+                    assert!(w.find_all("transfer-speed").is_empty());
+                } else {
+                    assert!(w.find("transfer-speed").visible());
+                    assert!(w.find("transfer-speed").bounds().right() <= px(width));
+                    let pause = view
+                        .read(cx)
+                        .current()
+                        .unwrap()
+                        .files
+                        .pause
+                        .clone()
+                        .unwrap();
+                    w.click("pause-transfer", cx);
+                    assert!(pause.requested());
+                    view.update(cx, |this, cx| {
+                        this.current_mut().unwrap().files.progress =
+                            Some(super::Progress::Paused {
+                                done: 16_384,
+                                total: 524_288,
+                            });
+                        cx.notify();
+                    });
+                    w.render_frame(cx);
+                    assert!(w.find_all("transfer-speed").is_empty());
+                    assert!(w.find("stop").bounds().right() <= px(width));
+                    w.click("pause-transfer", cx);
+                    assert!(!pause.requested());
+                }
+            }
             w.click("toggle-transfers", cx);
             w.render_frame(cx);
             assert!(view.read(cx).file_layout.collapsed());
+            assert!(w.find("pause-transfer").bounds().right() <= w.find("stop").bounds().left());
             w.click("stop", cx);
             assert!(
                 view.read(cx)
@@ -370,6 +532,37 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                 let files = &view.read(cx).current().unwrap().files;
                 assert!(!view.read(cx).file_layout.collapsed() && files.activity.history);
                 assert_eq!(files.path(), "/srv/agent");
+                view.update(cx, |this, cx| {
+                    let activity = &mut this.current_mut().unwrap().files.activity;
+                    for i in 0..110 {
+                        let file = super::FileAction::Download(format!("file-{i}"), "out".into());
+                        activity.begin("/var", &file);
+                        activity.skipped();
+                    }
+                    activity.history = true;
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                let key = |n: usize| SharedString::from(format!("transfer-{id}-{n}"));
+                assert!(w.find(key(111)).visible());
+                assert!(w.find_all(key(12)).is_empty());
+                w.scroll(
+                    key(111),
+                    gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-4000.))),
+                    cx,
+                );
+                w.render_frame(cx);
+                assert!(w.find_all(key(111)).is_empty());
+                assert!(w.find(key(12)).visible());
+                assert!(w.find_all(key(11)).is_empty());
+            } else {
+                view.update(cx, |this, _| {
+                    let files = &mut this.current_mut().unwrap().files;
+                    files.cancelled();
+                    assert!(matches!(files.status, Some(super::Notice::Stopped)));
+                    assert!(!files.busy());
+                    assert!(files.progress.is_none());
+                });
             }
         })
         .unwrap();
@@ -413,6 +606,8 @@ fn path_suggestions_preserve_the_listing_until_enter(cx: &mut TestAppContext) {
                 ["апрель", "архив логов", "файл"]
                     .into_iter()
                     .map(|name| Entry {
+                        hidden: false,
+                        stamp: None,
                         name: name.into(),
                         directory: name != "файл",
                         size: 0,
@@ -425,7 +620,7 @@ fn path_suggestions_preserve_the_listing_until_enter(cx: &mut TestAppContext) {
                 skipped: 0,
             });
             tab.files.local.path = Some(r"D:\logs".into());
-            tab.files.local.entries = entries();
+            tab.files.local.entries = std::sync::Arc::new(entries());
         });
         w.render_frame(cx);
         w.click("remote-path", cx);

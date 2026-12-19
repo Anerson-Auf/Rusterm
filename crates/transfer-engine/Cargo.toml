@@ -1,0 +1,9 @@
+[package]
+name = "rusterm-transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio.workspace = true
+tokio-util = "0.7"
