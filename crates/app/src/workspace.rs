@@ -837,6 +837,13 @@ impl Workspace {
             self.command_keys(event, w, cx);
             return;
         }
+        if self.active.is_none()
+            && !self.equipment.visible
+            && !self.language.open
+            && self.tmux_key(event, w, cx)
+        {
+            return;
+        }
         if self.current().is_some_and(|tab| tab.challenge.is_some())
             && k.key != "escape"
             && !(k.modifiers.control && k.key == "tab")

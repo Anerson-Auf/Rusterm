@@ -1,6 +1,8 @@
 use super::*;
 use rusterm_session::ServerOptions;
 
+mod tmux;
+
 pub(super) struct Editor {
     profile: Profile,
     via: Vec<rusterm_session::Hop>,
@@ -13,6 +15,7 @@ pub(super) struct Editor {
     options_page: bool,
     keepalive: Entity<InputState>,
     tmux: Entity<InputState>,
+    picker: Option<tmux::Picker>,
     custom_font: bool,
     font: Option<appearance::FontControls>,
 }
@@ -122,6 +125,9 @@ impl Editor {
                             .on_click(cx.listener(|this, _, w, cx| this.cancel_edit(w, cx))),
                     ),
             );
+        if let Some(picker) = &self.picker {
+            return panel.child(picker.render(cx));
+        }
         if self.confirm {
             panel = panel
                 .child(div().child(tr::remove_server_prompt()))
@@ -305,7 +311,16 @@ impl Editor {
                                     .aria_label(tr::tmux_session())
                                     .disabled(busy)
                                     .cleanable(true)
-                                    .w(px(180.)),
+                                    .w(px(156.)),
+                            )
+                            .child(
+                                Button::new("browse-tmux")
+                                    .small()
+                                    .label(tr::tmux_list())
+                                    .disabled(busy)
+                                    .on_click(
+                                        cx.listener(|this, _, w, cx| this.browse_tmux(w, cx)),
+                                    ),
                             ),
                     )
                     .child(muted(cx).child(tr::tmux_hint())),
@@ -441,6 +456,7 @@ impl Workspace {
             via: self.form.via.path.clone(),
             options_page: false,
             keepalive,
+            picker: None,
             tmux: cx.new(|cx| {
                 InputState::new(w, cx).default_value(
                     options
@@ -472,6 +488,10 @@ impl Workspace {
         }
         self.form.error = None;
         if let Some(editor) = list.editor.as_mut()
+            && editor.picker.take().is_some()
+        {
+            editor.tmux.update(cx, |field, cx| field.focus(w, cx));
+        } else if let Some(editor) = list.editor.as_mut()
             && editor.confirm
         {
             editor.confirm = false;
