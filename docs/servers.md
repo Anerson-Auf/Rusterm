@@ -20,6 +20,18 @@ Click the entry, change its connection details and choose Edit server. Save upda
 
 Rusterm saves the path to a key file or the selected agent fingerprint. The [profile database](profile-storage.md) contains no passwords, passphrases or private key material.
 
+## Open a connection from the command line
+
+```powershell
+Rusterm.exe --server "Production DB"
+Rusterm.exe --ssh ops@db.example.org:2222
+Rusterm.exe "ssh://ops@[2001:db8::1]:2222/"
+```
+
+A saved name must match one entry exactly. An address can omit the username or port. Rusterm prompts for a missing username and uses port 22 by default. Bracket IPv6 addresses. Links cannot contain passwords, commands, query strings, key paths or fragments. Pass the link directly to the executable. Rusterm leaves the system URL handler unchanged.
+
+On first launch, check the connection form and choose Connect. If Rusterm is already running on Windows, the same executable in the same logon session can send a request to its open window. Choose Fill form to replace the current connection draft or dismiss the request to keep it. A request never starts an SSH session on arrival.
+
 ## Interactive sign-in
 
 If the server uses keyboard-interactive as its first login method, select Prompts in the SSH form. For a password or key followed by a verification code, choose your usual password or key instead. Rusterm shows the extra step when the server accepts the first factor and requests keyboard-interactive.

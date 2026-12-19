@@ -3,6 +3,8 @@ mod jump;
 mod library;
 pub(super) use jump::Route as JumpRoute;
 mod passwords;
+mod requests;
+pub(super) use requests::Pending;
 mod sftp;
 use passwords::LoginAction;
 #[cfg(windows)]
