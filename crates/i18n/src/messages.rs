@@ -574,6 +574,18 @@ labels! {
     drop_count: "Drop up to 1,000 files at a time.", "Перетащи не более 1 000 файлов за раз.";
     drop_names: "Two dropped files have the same name.", "Среди выбранных файлов есть одинаковые имена.";
     changing_item: "Applying changes", "Сохранение изменений";
+    properties: "Properties", "Свойства";
+    mode_read_only: "Special mode bits or incomplete attributes. Permissions are read-only.", "Есть специальные биты или неполные данные. Права доступны только для просмотра.";
+    mode_unconfirmed: "Could not verify the new permissions. Reopen Properties to check.", "Не удалось проверить новые права. Открой свойства ещё раз.";
+    mode_owner: "Owner", "Владелец";
+    mode_group: "Group", "Группа";
+    mode_others: "Others", "Остальные";
+    mode_read: "Read", "Чтение";
+    mode_write: "Write", "Запись";
+    mode_exec: "Execute or traverse", "Выполнение или вход";
+    mode_apply: "Apply permissions", "Применить права";
+    checking_properties: "Checking permissions…", "Проверка прав…";
+    mode_saved: "Permissions verified", "Права проверены";
     folder_changed: "This folder changed or is a link. Open it again.", "Папка изменилась или оказалась ссылкой. Открой её заново.";
     item_changed: "The item changed. Refresh the folder and try again.", "Объект изменился. Обнови папку и повтори действие.";
     folder_inside_itself: "A folder cannot be moved into itself.", "Нельзя переместить папку в неё же.";

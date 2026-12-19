@@ -90,11 +90,11 @@ impl russh_sftp::server::Handler for Disk {
             files: vec![File::dummy(if name == "." { "/".into() } else { name })],
         })
     }
-    async fn opendir(&mut self, id: u32, _: SftpString) -> Result<Handle, StatusCode> {
+    async fn opendir(&mut self, id: u32, name: SftpString) -> Result<Handle, StatusCode> {
         self.1 = false;
         Ok(Handle {
             id,
-            handle: "/".into(),
+            handle: name.to_str().unwrap().into(),
         })
     }
     async fn readdir(&mut self, id: u32, _: SftpHandle) -> Result<Name, StatusCode> {
@@ -184,7 +184,8 @@ impl russh_sftp::server::Handler for Disk {
         attr: FileAttributes,
     ) -> Result<Status, StatusCode> {
         let mut s = self.0.lock().unwrap();
-        s.files.get_mut(path(&h)).unwrap().1 = 0o100000 | attr.permissions.unwrap();
+        let mode = &mut s.files.get_mut(path(&h)).unwrap().1;
+        *mode = (*mode & 0o170000) | attr.permissions.unwrap();
         Ok(ok(id))
     }
     async fn remove(&mut self, id: u32, name: SftpString) -> Result<Status, StatusCode> {

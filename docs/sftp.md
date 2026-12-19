@@ -30,6 +30,12 @@ Check the pane, folder and name before confirming. Delete is permanent and only 
 
 Rusterm checks the source type, file size and available timestamps again before a change. It rejects links and local reparse points. Changes to a file with the same size and timestamp, or a replacement between the check and the operation, may go undetected. Refresh after a disconnect before retrying.
 
+## Remote properties
+
+Choose Properties from the context menu or File actions. Check the path, size, numeric owner and group, then toggle read, write and execute permissions. For folders, execute means traversal. Review the old and new octal modes before choosing Apply permissions. Only the selected item changes.
+
+Rusterm compares the preview with the opened SFTP handle, writes the mode through that handle and reads it back. Links, special mode bits and missing ownership or modification data block writes. Some servers only allow inspecting a directory by name. If the server refuses handle operations, Rusterm leaves the permissions alone. After a lost connection, reopen Properties to check the current mode.
+
 ## Copy a folder
 
 Open File actions next to a folder, choose Copy folder and check the destination shown from the other pane. Confirm to start. Rusterm scans the tree first, including hidden files and empty folders. It skips symbolic links, Windows reparse points and special files. After the copy, the result shows the target name and counts of copied files and skipped entries.

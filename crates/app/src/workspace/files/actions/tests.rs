@@ -139,7 +139,7 @@ fn actions_stay_with_the_confirmed_folder_and_delete_requires_an_explicit_click(
         w.press("escape", cx);
     })
     .unwrap();
-    for (index, confirm) in [(1usize, "confirm-folder-copy"), (7, "confirm-delete")] {
+    for (index, confirm) in [(1usize, "confirm-folder-copy"), (8, "confirm-delete")] {
         open_menu(cx, "remote-log", false);
         cx.update_window(handle.into(), |_, w, cx| {
             w.render_frame(cx);

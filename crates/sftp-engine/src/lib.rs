@@ -22,6 +22,8 @@ pub use conflict::{Conflict, CopyOutcome};
 mod directory;
 pub mod editor;
 pub mod local;
+mod properties;
+pub use properties::Properties;
 pub mod recovery;
 mod tree;
 pub use change::{Change, local_name};

@@ -149,8 +149,11 @@ impl Workspace {
                     .item(item(tr::download_to(), Action::DownloadTo).icon(IconName::ArrowDown))
                     .item(item(tr::text_edit(), Action::Edit));
             }
-            menu.item(item(tr::copy_path(), Action::CopyPath).icon(IconName::Copy))
-                .separator()
+            menu = menu.item(item(tr::copy_path(), Action::CopyPath).icon(IconName::Copy));
+            if side == Side::Remote {
+                menu = menu.item(item(tr::properties(), Action::Change(Mode::Properties)));
+            }
+            menu.separator()
                 .item(item(tr::rename_item(), Action::Change(Mode::Rename)))
                 .item(item(tr::move_item(), Action::Change(Mode::Move)))
                 .separator()

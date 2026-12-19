@@ -224,7 +224,8 @@ impl Browser {
                 direction: Direction::Download,
                 ..
             }) => {}
-            FileAction::Text { .. }
+            FileAction::Properties { .. }
+            | FileAction::Text { .. }
             | FileAction::Resume(_)
             | FileAction::ReviewTransfer { .. }
             | FileAction::Change(_)
