@@ -76,7 +76,8 @@ impl Workspace {
         .detach();
     }
 
-    pub(super) fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn footer(&self, w: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let wide = w.viewport_size().width >= px(820.);
         let mut footer = row()
             .flex_shrink_0()
             .h(px(28.))
@@ -86,37 +87,30 @@ impl Workspace {
             .bg(rgb(colors(cx).palette.panel))
             .text_size(px(12.))
             .text_color(rgb(colors(cx).muted))
-            .child(format!("Rusterm  v{}", env!("CARGO_PKG_VERSION")));
+            .when(
+                self.active.is_none() || !matches!(self.update, Update::Idle),
+                |footer| footer.child(format!("Rusterm  v{}", env!("CARGO_PKG_VERSION"))),
+            );
         match &self.update {
             Update::Idle => {
-                if let Some(tab) = self.current() {
-                    let n = self.tabs.iter().filter(|t| t.state.ready()).count();
-                    let grid = tab.screen.size();
-                    footer = footer
-                        .child(
-                            Icon::new(if tab.state.ready() {
-                                IconName::CircleCheck
-                            } else {
-                                IconName::CircleAlert
-                            })
-                            .small(),
-                        )
-                        .child(tr::online_count(n, self.tabs.len()))
-                        .child(div().flex_1().min_w_0().truncate().child(tab.label()))
-                        .child(format!("UTF-8   {} × {}", grid.cols, grid.rows));
+                footer = if let Some(tab) = self.current() {
+                    footer.child(self.session_status(tab, wide, cx))
                 } else {
-                    footer = footer.child(div().flex_1().min_w_0().truncate().child(format!(
+                    footer.child(div().flex_1().min_w_0().truncate().child(format!(
                         "{}   {}",
                         Binding::New.hint(cx),
                         tr::new_server()
-                    )));
-                }
+                    )))
+                };
                 if self.installed && self.windows.alone() {
                     footer = footer.child(
                         Button::new("updates")
                             .ghost()
                             .xsmall()
-                            .label(tr::check_updates())
+                            .accessibility_label(tr::check_updates())
+                            .tooltip(tr::check_updates())
+                            .when(wide, |button| button.label(tr::check_updates()))
+                            .when(!wide, |button| button.icon(IconName::RefreshCw))
                             .on_click(cx.listener(|this, _, _, cx| this.check_update(true, cx))),
                     );
                 }

@@ -479,6 +479,7 @@ messages! {
     server_exported(count: usize): "Exported servers ({count})", "Выгружено серверов ({count})";
     server_file_error(error: impl Display): "Server list error. {error}", "Ошибка списка серверов. {error}";
     save_profile(error: impl Display): "Could not save the profile. {error}", "Не удалось сохранить профиль. {error}";
+    rtt(time: &str): "RTT {time} ms", "RTT {time} мс";
     shortcut_used(action: &str): "Already in use by {action}", "Уже назначено для действия «{action}»";
     shortcut_save(error: impl Display): "Could not save shortcuts. {error}", "Не удалось сохранить сочетания. {error}";
     save_palette(error: impl Display): "Could not save the palette. {error}", "Не удалось сохранить палитру. {error}";

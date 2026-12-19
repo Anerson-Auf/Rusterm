@@ -105,6 +105,16 @@ impl SshSession {
         &self.host_fingerprint
     }
 
+    /// Measure one round trip on the authenticated SSH transport.
+    pub async fn ping(&self) -> Option<Duration> {
+        if !self.is_connected() {
+            return None;
+        }
+        let start = std::time::Instant::now();
+        self.handle.send_ping().await.ok()?;
+        self.is_connected().then(|| start.elapsed())
+    }
+
     pub async fn wait_disconnected(&self) -> Result<(), SshError> {
         let mut receiver = self.subscribe();
 
