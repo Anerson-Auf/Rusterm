@@ -1,5 +1,8 @@
 use super::*;
-use rusterm_session::server_file::{self, Preview};
+use rusterm_session::{
+    Hop,
+    server_file::{self, Preview},
+};
 
 pub(super) enum Notice {
     Working,
@@ -59,12 +62,22 @@ impl Review {
     fn item(&self, index: usize, cx: &Context<Workspace>) -> impl IntoElement + use<> {
         let server = &self.data.entries[index];
         let checked = self.selected[index];
-        let detail = format!(
-            "{}, {}, {}",
-            server.profile.label(),
-            server.profile.port,
-            server.folder
-        );
+        let via = &server.options.via;
+        let detail = if via.is_empty() {
+            format!(
+                "{}, {}, {}",
+                server.profile.label(),
+                server.profile.port,
+                server.folder
+            )
+        } else {
+            let path = via
+                .iter()
+                .map(Hop::label)
+                .chain([Hop::from(&server.profile).label()])
+                .collect::<Vec<_>>();
+            format!("{}, {}", path.join(" → "), server.folder)
+        };
         row()
             .id(("import-server", index))
             .h(px(48.))
@@ -91,8 +104,30 @@ impl Review {
             .child(
                 column()
                     .flex_1()
-                    .child(div().truncate().child(server.name.clone()))
-                    .child(muted(cx).truncate().child(detail)),
+                    .min_w_0()
+                    .child(
+                        row()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(server.name.clone()),
+                            )
+                            .when(!via.is_empty(), |d| {
+                                d.child(muted(cx).child(format!(
+                                    "{} ({})",
+                                    tr::jump_via(),
+                                    via.len()
+                                )))
+                            }),
+                    )
+                    .child(
+                        muted(cx)
+                            .id(("import-route", index))
+                            .overflow_x_scroll()
+                            .child(div().whitespace_nowrap().child(detail)),
+                    ),
             )
             .on_click(cx.listener(move |this, _, w, cx| {
                 if let Some(review) = &mut this.form.library.review {
