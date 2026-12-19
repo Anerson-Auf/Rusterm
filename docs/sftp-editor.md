@@ -14,6 +14,12 @@ Back or Escape returns to the same buffer. Comparing keeps the original version 
 
 Select one file in the local panel, open a remote file with Edit text and choose Compare local file. Rusterm reads both files again. The first column refers to the server and the second to the selected local file. Both use the same UTF-8 and size checks. Line endings and a leading UTF-8 BOM are normalized for comparison. Back restores your draft without copying text into it or saving either file.
 
+## External editor
+
+Choose External editor to open a temporary `draft.txt` in the system text editor. This writes the current draft to disk in plain text. The editor may keep its own backups. Avoid this option for sensitive files.
+
+Rusterm watches the copy for changes. Save and close it in the external editor, then choose Import into draft or Discard copy. Import applies the text checks above and keeps the original server version for conflict detection. Compare or save when ready. Changes on disk never trigger an upload. Rusterm removes the temporary copy when the operation ends. A crash or an open file handle may leave it behind.
+
 ## Saving
 
 Rusterm compares the original content and metadata before writing. It creates an exclusive temporary file in the same directory with mode 0600, checks its owner and group, writes the new data and reads it back. For replacement, the owner and group must match the original, the owner write bit must be set and special permission bits must be clear. Rusterm restores the ordinary mode bits before replacement.

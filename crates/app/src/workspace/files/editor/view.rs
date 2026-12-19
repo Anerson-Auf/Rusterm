@@ -33,14 +33,18 @@ impl Workspace {
                         Button::new("text-close")
                             .ghost()
                             .small()
-                            .disabled(panel.busy)
+                            .disabled(panel.busy || mode == Mode::External)
                             .label(tr::close())
                             .on_click(cx.listener(|this, _, w, cx| this.close_text(false, w, cx))),
                     ),
             );
         if panel.busy {
-            page = page.child(muted(cx).child(tr::text_wait()));
-        } else if !online {
+            page = page.child(muted(cx).child(if mode == Mode::External {
+                tr::external_wait()
+            } else {
+                tr::text_wait()
+            }));
+        } else if !online && mode != Mode::External {
             page = page.child(
                 div()
                     .text_color(rgb(theme.error))
@@ -65,6 +69,30 @@ impl Workspace {
                 }
                 return page;
             }
+            Mode::External => row()
+                .flex_wrap()
+                .child(muted(cx).flex_1().min_w_0().child(
+                    if panel.external.as_ref().is_some_and(|p| p.changed) {
+                        tr::external_changed()
+                    } else {
+                        tr::external_hint()
+                    },
+                ))
+                .child(
+                    Button::new("external-cancel")
+                        .small()
+                        .disabled(panel.busy)
+                        .label(tr::external_cancel())
+                        .on_click(cx.listener(|this, _, w, cx| this.finish_external(false, w, cx))),
+                )
+                .child(
+                    Button::new("external-read")
+                        .primary()
+                        .small()
+                        .disabled(panel.busy)
+                        .label(tr::external_use())
+                        .on_click(cx.listener(|this, _, w, cx| this.finish_external(true, w, cx))),
+                ),
             Mode::Editing => row()
                 .flex_wrap()
                 .child(
@@ -86,6 +114,14 @@ impl Workspace {
                                 .on_click(cx.listener(|this, _, w, cx| this.compare_local(w, cx))),
                         )
                     },
+                )
+                .child(
+                    Button::new("text-external")
+                        .small()
+                        .disabled(panel.busy)
+                        .label(tr::external_edit())
+                        .tooltip(tr::external_hint())
+                        .on_click(cx.listener(|this, _, w, cx| this.edit_externally(w, cx))),
                 )
                 .child(
                     Button::new("text-reload")

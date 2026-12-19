@@ -100,6 +100,64 @@ fn open(
 }
 
 #[gpui_kit::test]
+fn external_edits_wait_for_import_and_server_conflict_checks(cx: &mut TestAppContext) {
+    let (rt, disk, view, handle) = open(cx, true, false);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("text-external", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    let path = cx.update(|cx| {
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        panel
+            .external
+            .as_ref()
+            .unwrap()
+            .dir
+            .path()
+            .join("draft.txt")
+    });
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "second\nтретья");
+    std::fs::write(&path, b"binary\0").unwrap();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.press("escape", cx);
+        w.click("external-read", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    std::fs::write(&path, b"changed\r\n").unwrap();
+    cx.update_window(handle, |_, w, cx| {
+        let p = view.read(cx).text_editor.as_ref().unwrap();
+        assert!(p.error.is_some());
+        assert_eq!(p.field.read(cx).value().as_ref(), "second\nтретья");
+        w.render_frame(cx);
+        w.click("external-read", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    assert!(!path.exists());
+    disk.0.lock().unwrap().race = Some(b"other\r\n".to_vec());
+    cx.update_window(handle, |_, w, cx| {
+        let p = view.read(cx).text_editor.as_ref().unwrap();
+        assert_eq!(p.field.read(cx).value().as_ref(), "changed\n");
+        assert_eq!(disk.0.lock().unwrap().replaced, 0);
+        w.render_frame(cx);
+        w.click("text-save", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    cx.update(|cx| {
+        let p = view.read(cx).text_editor.as_ref().unwrap();
+        assert_eq!(p.error.as_deref(), Some(tr::text_conflict()));
+        assert_eq!(p.field.read(cx).value().as_ref(), "changed\n");
+        assert_eq!(disk.0.lock().unwrap().replaced, 0);
+        view.read(cx).current().unwrap().session.disconnect();
+    });
+}
+
+#[gpui_kit::test]
 fn local_comparison_keeps_both_files_and_the_open_draft(cx: &mut TestAppContext) {
     let (rt, disk, view, handle) = open(cx, true, false);
     let dir = tempfile::tempdir().unwrap();
