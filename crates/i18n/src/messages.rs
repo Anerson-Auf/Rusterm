@@ -224,7 +224,9 @@ labels! {
     jump_start: "Connect through this tab", "Подключиться через эту вкладку";
     jump_direct: "Use a direct connection", "Подключаться напрямую";
     jump_via: "Jump hosts", "Промежуточные серверы";
-    jump_missing: "Open the jump hosts in this window in the order shown.", "Открой промежуточные серверы в этом окне в указанном порядке.";
+    jump_open: "Open route", "Открыть маршрут";
+    jump_edited: "Restore the jump host address and account or cancel the route.", "Верни адрес и пользователя промежуточного сервера или отмени маршрут.";
+    jump_missing: "You can also open the jump hosts in order in this window.", "Можно открыть промежуточные серверы по порядку в этом окне.";
     jump_invalid: "Use up to four distinct jump hosts. The destination must be different.", "Укажи до четырёх разных промежуточных серверов. Адрес назначения не должен совпадать с ними.";
     jump_failed: "Could not connect through the jump host. Check the SSH tab and its forwarding permissions.", "Не удалось подключиться через промежуточный сервер. Проверь вкладку SSH и разрешение на проброс портов.";
     split_panes: "Show two terminals (Ctrl+Shift+E)", "Два терминала (Ctrl+Shift+E)";
@@ -604,6 +606,7 @@ labels! {
 
 messages! {
     online_count(ready:usize,total:usize): "Connected {ready} of {total}", "Подключено {ready} из {total}";
+    jump_step(current: usize, total: usize): "Jump host {current} of {total}", "Промежуточный сервер {current} из {total}";
     read_profiles(error: impl Display): "Could not open the profile database. {error}", "Не удалось открыть базу подключений. {error}";
     broadcast_count(n: usize): "Broadcast, selected {n}", "Рассылка, выбрано {n}";
     broadcast_queued(n: usize): "Queued for {n} tabs. Check the output in each terminal.", "Команда в очереди у {n} вкладок. Проверь вывод в каждом терминале.";

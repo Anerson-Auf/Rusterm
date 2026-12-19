@@ -358,6 +358,7 @@ impl Workspace {
             tab.files.close_location();
         }
         self.commands = None;
+        self.form.cancel_route();
         self.retry = None;
         self.forwarding = None;
         self.paste = None;
