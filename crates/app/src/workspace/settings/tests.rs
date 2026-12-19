@@ -7,6 +7,7 @@ use gpui_kit::{TestAppContext, base::Root, test::TestWindowExt};
 
 #[gpui_kit::test]
 fn import_previews_and_commits_all_settings_once(cx: &mut TestAppContext) {
+    let _language = crate::workspace::tests::lock_language();
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("portable.json");
     let copy = temp.path().join("saved.json");

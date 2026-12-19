@@ -88,6 +88,25 @@ impl Index {
         self.search = profiles.saved.iter().map(searchable).collect();
     }
 
+    pub fn quick_matches(&self, profiles: &Profiles, query: &str) -> Vec<usize> {
+        let mut hits = Vec::new();
+        for (i, (fields, saved)) in self.search.iter().zip(profiles.saved.iter()).enumerate() {
+            if query.is_empty() && !saved.server.favorite {
+                continue;
+            }
+            if let Some(score) = rank(fields, query) {
+                hits.push((score, !saved.server.favorite, i));
+            }
+        }
+        let limit = if query.is_empty() { 5 } else { 32 };
+        if hits.len() > limit {
+            hits.select_nth_unstable(limit);
+            hits.truncate(limit);
+        }
+        hits.sort_unstable();
+        hits.into_iter().map(|(_, _, i)| i).collect()
+    }
+
     pub(super) fn matching(&self, query: &str) -> Vec<usize> {
         if query.is_empty() {
             return (0..self.search.len()).collect();
