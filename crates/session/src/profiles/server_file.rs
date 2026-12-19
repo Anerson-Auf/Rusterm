@@ -10,6 +10,7 @@ use std::{
 };
 
 mod config;
+mod electerm;
 #[cfg(test)]
 mod tests;
 
@@ -109,6 +110,7 @@ pub fn export(path: &Path, saved: &[SavedServer]) -> Result<()> {
 pub struct Preview {
     pub entries: Vec<Server>,
     pub skipped: usize,
+    pub unsupported: usize,
 }
 
 fn identity(s: &Server) -> (String, String, String, u16, String, Vec<crate::Hop>) {
@@ -133,22 +135,19 @@ pub(in crate::profiles) fn new_only(saved: &[SavedServer], incoming: Vec<Server>
 pub fn preview(path: &Path, saved: &[SavedServer], default_user: &str) -> Result<Preview> {
     let file = File::open(path)?;
     ensure!(file.metadata()?.is_file(), tr::server_file_invalid());
-    let mut bytes = vec![];
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
     file.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= MAX_BYTES, tr::server_file_large());
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| anyhow::anyhow!(tr::server_file_invalid()))?
         .trim_start_matches('\u{feff}');
-    let mut entries = if text.trim_start().starts_with('{') {
-        let file: Archive =
-            serde_json::from_str(text).map_err(|_| anyhow::anyhow!(tr::server_file_invalid()))?;
-        ensure!(file.format == 1, tr::server_file_invalid());
-        file.servers.into_iter().map(Server::from).collect()
+    let (mut entries, unsupported) = if text.trim_start().starts_with(['{', '[']) {
+        electerm::json(text.trim_start(), default_user.trim())?
     } else {
-        config::parse(text, default_user.trim())?
+        (config::parse(text, default_user.trim())?, 0)
     };
     let count = entries.len();
-    ensure!(count > 0, tr::server_file_invalid());
+    ensure!(count + unsupported > 0, tr::server_file_invalid());
     ensure!(count <= LIMIT, tr::server_file_large());
     for item in &mut entries {
         item.normalize()?;
@@ -156,6 +155,7 @@ pub fn preview(path: &Path, saved: &[SavedServer], default_user: &str) -> Result
     let entries = new_only(saved, entries);
     Ok(Preview {
         skipped: count - entries.len(),
+        unsupported,
         entries,
     })
 }

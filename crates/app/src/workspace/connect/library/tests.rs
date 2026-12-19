@@ -27,6 +27,54 @@ fn sample(n: usize) -> SavedServer {
 }
 
 #[gpui_kit::test]
+fn electerm_bookmarks_require_review_and_do_not_start_sessions(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bookmarks.json");
+    std::fs::write(
+        &path,
+        r#"[
+        {"type":"ssh","host":"database","username":"deploy"},
+        {"type":"ssh","host":"database","username":"deploy"},
+        {"type":"rdp","host":"desktop"}
+    ]"#,
+    )
+    .unwrap();
+    let (_runtime, view, handle) = workspace(cx, Profiles::open(dir.path()).unwrap());
+    for first in [true, false] {
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click("import-servers", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            if first {
+                assert!(view.read(cx).profiles.saved.is_empty());
+                assert!(w.find(("import-server", 0usize)).visible());
+                assert!(w.find_all(("import-server", 1usize)).is_empty());
+                w.click("confirm-import", cx);
+            } else {
+                let app = view.read(cx);
+                assert!(app.form.library.review.is_none());
+                assert_eq!(app.profiles.saved.len(), 1);
+                assert_eq!(app.profiles.saved[0].server.folder, "Electerm");
+                assert!(app.tabs.is_empty());
+                assert!(app.profiles.recent.is_empty());
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    cx.update_window(handle, |_, w, _| w.remove_window())
+        .unwrap();
+    drop(view);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
 fn import_review_and_export_stay_local_until_confirmed(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config");

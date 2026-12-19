@@ -63,7 +63,11 @@ Changes apply on the next connection. Reopen uses the latest settings for the sa
 
 ## Import and export
 
-Use the down arrow beside Servers to open a UTF-8 OpenSSH config or a JSON file exported by Rusterm. Review the addresses first. Use the arrow keys to move and Space to toggle a row. Import saves the selected rows together without connecting. Esc cancels the import.
+Use the down arrow beside Servers to open a UTF-8 OpenSSH config or a JSON file exported by Rusterm or Electerm. Review the addresses first. Use the arrow keys to move and Space to toggle a row. Import saves the selected rows together without connecting. Esc cancels the import.
+
+For Electerm, choose the exported bookmarks array, a single SSH bookmark or a full export with `bookmarks` and `bookmarkGroups`. Rusterm follows nested group membership and puts ungrouped entries in the Electerm folder. Check the name, folder, address, port and username before saving. The default port is 22. Fill in the SSH username first to supply a missing login.
+
+The review counts duplicates separately from invalid or unsupported bookmarks. Rusterm skips other protocols, disabled SSH, proxies and jump routes. It ignores passwords, keys, host fingerprints, tunnels and startup commands. Keep the original file private. It can contain credentials.
 
 The OpenSSH reader accepts literal `Host` aliases, `Host *` defaults, `HostName`, `User`, `Port` and a subset of [`ProxyJump`](https://man.openbsd.org/ssh_config.5#ProxyJump). The first value for each field wins. An alias without `HostName` becomes the address. The default port is 22. For a missing `User`, enter a username in the SSH form before opening the file.
 

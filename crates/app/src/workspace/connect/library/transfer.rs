@@ -10,7 +10,7 @@ pub(super) enum Notice {
     Importing(usize),
     Imported(usize),
     Exported(usize),
-    Skipped(usize),
+    Skipped(usize, usize),
 }
 
 impl Notice {
@@ -20,7 +20,11 @@ impl Notice {
             Self::Error(error) => tr::server_file_error(error),
             Self::Imported(n) => tr::server_imported(*n),
             Self::Exported(n) => tr::server_exported(*n),
-            Self::Skipped(n) => tr::server_skipped(*n),
+            Self::Skipped(0, n) => tr::server_unsupported(*n),
+            Self::Skipped(n, 0) => tr::server_skipped(*n),
+            Self::Skipped(n, m) => {
+                format!("{}, {}", tr::server_skipped(*n), tr::server_unsupported(*m))
+            }
         }
     }
 }
@@ -175,6 +179,9 @@ impl Review {
                     ),
             )
             .child(muted(cx).child(tr::server_import_note()))
+            .when(self.data.unsupported > 0, |d| {
+                d.child(muted(cx).child(tr::server_unsupported(self.data.unsupported)))
+            })
             .child(
                 uniform_list(
                     "import-list",
@@ -246,7 +253,7 @@ impl Workspace {
                     None => None,
                     Some(Err(error)) => Some(Notice::Error(error.to_string())),
                     Some(Ok(data)) if data.entries.is_empty() => {
-                        Some(Notice::Skipped(data.skipped))
+                        Some(Notice::Skipped(data.skipped, data.unsupported))
                     }
                     Some(Ok(data)) => {
                         let review = Review::new(data, cx);
