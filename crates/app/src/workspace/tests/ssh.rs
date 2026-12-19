@@ -50,6 +50,22 @@ impl server::Handler for Echo {
             Ok(server::Auth::reject())
         }
     }
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        _: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _: &str,
+        _: u32,
+        reply: server::ChannelOpenHandle,
+        _: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if host == "127.0.0.1" && port == 1234 {
+            reply.accept().await;
+        }
+        Ok(())
+    }
+
     async fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,

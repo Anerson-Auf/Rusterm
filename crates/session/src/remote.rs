@@ -130,6 +130,7 @@ pub(super) async fn run(
     tx: Sender<Event>,
     stop: CancellationToken,
     timing: watch::Sender<Option<Duration>>,
+    link: forwarding::Link,
 ) -> Result<DisconnectReason> {
     let interval = login.keepalive;
     let started = Instant::now();
@@ -145,6 +146,8 @@ pub(super) async fn run(
         result=session.open_shell(size.cols,size.rows)=>result?,
     };
     tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64,"ssh_ready");
+    let session = Arc::new(session);
+    link.attach(&session);
     if tx.send(Event::State(SessionState::Ready)).await.is_err() {
         return Ok(DisconnectReason::User);
     }

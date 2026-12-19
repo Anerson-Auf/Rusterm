@@ -14,6 +14,7 @@ Under Assets, run the file ending in `-windows-x64-setup.exe`. It installs Ruste
 - [Organize servers](docs/servers.md) in folders, add tags and color labels, and search across saved connections.
 - Switch between SSH sessions and local PowerShell tabs. Reconnect in the same tab and keep the previous output.
 - [Browse local and remote folders](docs/sftp.md) side by side. Drag files between panes and step back through each pane's history.
+- [Forward TCP ports](docs/forwarding.md) in either direction or open a local SOCKS5 listener from an SSH tab.
 - [Choose a color preset](docs/appearance.md) or set your own colors for the workspace and terminal.
 - [Check a list of devices](docs/equipment.md) from Excel or a text file. Rusterm runs commands on one device at a time and retries unreachable hosts.
 

@@ -9,6 +9,7 @@ enum Action {
     Recent(usize),
     Local,
     Equipment,
+    Tunnels,
     Appearance,
     Shortcuts,
     SaveLayout,
@@ -36,6 +37,7 @@ impl Action {
             Self::Recent(_) => tr::recent(),
             Self::Local => tr::local(),
             Self::Equipment => tr::equipment(),
+            Self::Tunnels => tr::port_forwarding(),
             Self::Appearance => tr::appearance(),
             Self::Language => tr::switch_language(),
             Self::Shortcuts => tr::shortcuts(),
@@ -66,6 +68,7 @@ impl Action {
             Self::Shortcuts => ("hotkeys клавиши", Settings2, Some(Binding::Settings)),
             Self::Local => ("PowerShell PTY", SquareTerminal, None),
             Self::Equipment => ("devices", FolderClosed, None),
+            Self::Tunnels => ("ssh tunnels socks5 туннели", Globe, None),
             Self::Appearance => ("font theme color", Palette, None),
             Self::Language => ("english русский", Globe, None),
             Self::Find => ("search", Search, Some(Binding::Find)),
@@ -92,6 +95,7 @@ pub(super) struct Palette {
 impl Workspace {
     pub(super) fn commands_allowed(&self) -> bool {
         self.editor.is_none()
+            && self.forwarding.is_none()
             && self.shortcuts.is_none()
             && self.paste.is_none()
             && !self.shutting_down
@@ -208,6 +212,7 @@ impl Workspace {
                     }
                 }
                 if tab.profile.is_some() && tab.state.ready() {
+                    add(Action::Tunnels);
                     for layout in [
                         files::Layout::Terminal,
                         files::Layout::Together,
@@ -305,6 +310,7 @@ impl Workspace {
                 }
             }
             Action::Language => self.language.open = true,
+            Action::Tunnels => self.open_tunnels(w, cx),
             Action::Find => self.open_find(w, cx),
             Action::Pin => {
                 if let Some(id) = self.active {

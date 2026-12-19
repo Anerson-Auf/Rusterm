@@ -183,6 +183,28 @@ labels! {
     need_terminal: "Open another terminal to split the view", "Для разделения открой ещё один терминал";
     show_beside: "Show beside current tab", "Показать рядом с текущей вкладкой";
     focus_pane: "Focus terminal (F6)", "Перейти в терминал (F6)";
+    port_forwarding: "Port forwarding", "Проброс портов";
+    tunnels: "Tunnels", "Туннели";
+    tunnel_local: "Local", "Локальный";
+    tunnel_remote: "Remote", "Обратный";
+    tunnel_listen_here: "Listen on this computer", "Порт на компьютере";
+    tunnel_listen_there: "Listen on the server", "Порт на сервере";
+    tunnel_host: "Host reached by the server", "Хост со стороны сервера";
+    tunnel_target: "Destination port", "Порт назначения";
+    tunnel_auto: "Automatic", "Авто";
+    tunnel_local_note: "Other programs on this computer can use this port to reach the destination through SSH.", "Программы на этом компьютере смогут подключаться к указанному адресу через SSH.";
+    tunnel_remote_note: "The SSH server can reach this local service. Only share it with a trusted server. Its administrator controls the bind address.", "SSH-сервер получит доступ к локальной службе. Открывай его только доверенному серверу. Администратор сервера может изменить адрес прослушивания.";
+    tunnel_socks_note: "Any local program can make TCP connections through this SSH server without a second password.", "Любая программа на компьютере сможет устанавливать TCP-соединения через SSH-сервер без дополнительного пароля.";
+    tunnel_invalid: "Check the destination host and the port numbers.", "Проверь адрес назначения и номера портов.";
+    tunnel_bind: "The port is unavailable. Try a different one.", "Порт занят или недоступен. Выбери другой.";
+    tunnel_denied: "The server refused the listening port.", "Сервер отклонил запрос на открытие порта.";
+    tunnel_uncertain: "The server did not confirm closure. Disconnect SSH before reusing this port.", "Сервер не подтвердил закрытие. Заверши сеанс SSH перед повторным использованием порта.";
+    tunnel_limit: "Eight tunnels per tab. Remove one to add another.", "В одной вкладке до восьми туннелей. Удали один, чтобы добавить следующий.";
+    tunnel_review: "Review", "Проверить";
+    tunnel_start: "Open tunnel", "Открыть туннель";
+    tunnel_stopped: "Stopped", "Остановлен";
+    tunnel_stopping: "Stopping…", "Остановка…";
+    tunnel_starting: "Opening…", "Открытие…";
     open_find: "Find in terminal", "Поиск в терминале";
     find_hint: "Find text, match case", "Найти текст с учётом регистра";
     find_next: "Next match (Enter)", "Следующее совпадение (Enter)";
@@ -478,6 +500,7 @@ labels! {
 messages! {
     online_count(ready:usize,total:usize): "Connected {ready} of {total}", "Подключено {ready} из {total}";
     read_profiles(error: impl Display): "Could not open the profile database. {error}", "Не удалось открыть базу подключений. {error}";
+    tunnel_counts(active: usize, failed: u64): "Active {active}, failed {failed}", "Активных {active}, ошибок {failed}";
     server_config_line(line: usize): "Invalid or unsupported OpenSSH directive on line {line}.", "В строке {line} ошибочная или неподдерживаемая директива OpenSSH.";
     server_import_count(count: usize): "Import ({count})", "Импорт ({count})";
     server_skipped(count: usize): "Skipped duplicates ({count})", "Пропущено повторов ({count})";

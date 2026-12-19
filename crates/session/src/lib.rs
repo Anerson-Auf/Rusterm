@@ -2,6 +2,7 @@ pub mod appearance;
 pub mod credentials;
 pub mod equipment;
 mod events;
+pub mod forwarding;
 pub use events::SessionEvents;
 mod input;
 mod local;
@@ -146,6 +147,8 @@ impl SessionManager {
         let (folders, queries) = bounded(1);
         let (tx, finish, events) = SessionEvents::channel();
         let (timing, latency) = watch::channel(None);
+        let forwarding = forwarding::Link::default();
+        let link = forwarding.clone();
         let cancel = stop.clone();
         let overflow = Arc::new(AtomicBool::new(false));
         let saturated = overflow.clone();
@@ -166,6 +169,7 @@ impl SessionManager {
                         tx.clone(),
                         cancel.clone(),
                         timing,
+                        link,
                     )
                     .await
                 }
@@ -181,6 +185,7 @@ impl SessionManager {
                         tx.clone(),
                         cancel.clone(),
                         timing,
+                        link,
                     )
                     .await
                 }
@@ -226,6 +231,7 @@ impl SessionManager {
                 stop,
                 overflow,
                 latency,
+                forwarding,
             },
             events,
         )
@@ -240,6 +246,7 @@ pub struct Session {
     stop: CancellationToken,
     overflow: Arc<AtomicBool>,
     latency: watch::Receiver<Option<std::time::Duration>>,
+    forwarding: forwarding::Link,
 }
 
 impl Session {
@@ -255,6 +262,7 @@ impl Session {
             stop,
             overflow: Arc::new(AtomicBool::new(false)),
             latency: watch::channel(None).1,
+            forwarding: forwarding::Link::default(),
         }
     }
 
