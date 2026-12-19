@@ -80,7 +80,7 @@ fn import_review_and_export_stay_local_until_confirmed(cx: &mut TestAppContext) 
     let config = dir.path().join("config");
     let json = dir.path().join("servers.json");
     let data: String = (0..5000)
-        .map(|i| format!("Host db-{i:04}\n User ops\n"))
+        .map(|i| format!("Host db-{i:04}\n User ops\n IdentityFile ~/.ssh/db\n"))
         .collect();
     std::fs::write(&config, data).unwrap();
     let (_runtime, view, handle) = workspace(cx, Profiles::open(dir.path()).unwrap());
@@ -98,6 +98,12 @@ fn import_review_and_export_stay_local_until_confirmed(cx: &mut TestAppContext) 
             assert!(view.read(cx).profiles.saved.is_empty());
             assert!(w.find(("import-server", 0usize)).visible());
             assert!(w.find_all(("import-server", 4900usize)).is_empty());
+            assert!(
+                w.find(("import-server", 0usize))
+                    .label()
+                    .unwrap()
+                    .contains("IdentityFile")
+            );
             if !accept {
                 w.press("escape", cx);
                 assert!(view.read(cx).form.library.review.is_none());

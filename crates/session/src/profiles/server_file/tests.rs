@@ -60,6 +60,49 @@ fn size_limits_and_line_numbers_apply_before_import() -> Result<()> {
 }
 
 #[test]
+fn identity_review_is_per_alias_and_never_opens_or_saves_a_key() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("config");
+    fs::write(
+        &path,
+        r#"
+Host db
+  IdentityFile "~/.ssh/a # b"
+  IdentitiesOnly yes
+Host api
+  CertificateFile C:\keys\api-cert.pub
+Host *
+  IdentityFile %d/.ssh/default
+  IdentitiesOnly no
+"#,
+    )?;
+    let preview = preview(&path, &[], "ops")?;
+    assert_eq!(
+        preview.skipped_identity(0).as_deref(),
+        Some(
+            r#"CertificateFile "C:\keys\api-cert.pub", IdentityFile "%d/.ssh/default", IdentitiesOnly no"#
+        )
+    );
+    assert_eq!(
+        preview.skipped_identity(1).as_deref(),
+        Some(r#"IdentityFile "~/.ssh/a # b", IdentityFile "%d/.ssh/default", IdentitiesOnly yes"#)
+    );
+    assert!(preview.skipped_identity(2).is_none());
+    let crate::ServerChange::Import(rows) = preview.select(&[true, true]) else {
+        panic!()
+    };
+    assert!(rows.iter().all(|row| row.profile.key.is_none()));
+    for directive in [
+        "IdentitiesOnly maybe",
+        "IdentityFile a b",
+        "CertificateFile a\u{202e}b",
+    ] {
+        assert!(config::parse(&format!("Host app\n{directive}"), "ops").is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn unsupported_routing_and_commands_stop_the_import() {
     for line in [
         "Host db-*",

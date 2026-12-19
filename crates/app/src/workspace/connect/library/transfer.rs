@@ -67,7 +67,7 @@ impl Review {
         let server = &self.data.entries[index];
         let checked = self.selected[index];
         let via = &server.options.via;
-        let detail = if via.is_empty() {
+        let mut detail = if via.is_empty() {
             format!(
                 "{}, {}, {}",
                 server.profile.label(),
@@ -82,6 +82,9 @@ impl Review {
                 .collect::<Vec<_>>();
             format!("{}, {}", path.join(" → "), server.folder)
         };
+        if let Some(hints) = self.data.skipped_identity(index) {
+            detail.push_str(&format!(", {} {hints}", tr::server_identity_skipped()));
+        }
         row()
             .id(("import-server", index))
             .h(px(48.))

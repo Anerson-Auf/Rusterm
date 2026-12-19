@@ -108,6 +108,7 @@ pub fn export(path: &Path, saved: &[SavedServer]) -> Result<()> {
 }
 
 pub struct Preview {
+    identities: std::collections::BTreeMap<String, config::Hints>,
     pub entries: Vec<Server>,
     pub skipped: usize,
     pub unsupported: usize,
@@ -141,10 +142,14 @@ pub fn preview(path: &Path, saved: &[SavedServer], default_user: &str) -> Result
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| anyhow::anyhow!(tr::server_file_invalid()))?
         .trim_start_matches('\u{feff}');
+    let mut identities = std::collections::BTreeMap::new();
     let (mut entries, unsupported) = if text.trim_start().starts_with(['{', '[']) {
         electerm::json(text.trim_start(), default_user.trim())?
     } else {
-        (config::parse(text, default_user.trim())?, 0)
+        (
+            config::review(text, default_user.trim(), &mut identities)?,
+            0,
+        )
     };
     let count = entries.len();
     ensure!(count + unsupported > 0, tr::server_file_invalid());
@@ -154,6 +159,7 @@ pub fn preview(path: &Path, saved: &[SavedServer], default_user: &str) -> Result
     }
     let entries = new_only(saved, entries);
     Ok(Preview {
+        identities,
         skipped: count - entries.len(),
         unsupported,
         entries,
@@ -161,6 +167,12 @@ pub fn preview(path: &Path, saved: &[SavedServer], default_user: &str) -> Result
 }
 
 impl Preview {
+    pub fn skipped_identity(&self, index: usize) -> Option<String> {
+        self.identities
+            .get(&self.entries.get(index)?.name)
+            .map(config::Hints::detail)
+    }
+
     pub fn select(self, selected: &[bool]) -> ServerChange {
         let rows = self
             .entries

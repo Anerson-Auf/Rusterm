@@ -6,7 +6,32 @@ use std::collections::BTreeMap;
 mod jump;
 
 #[derive(Default)]
+pub(super) struct Hints {
+    // Shared defaults may apply to thousands of aliases. Keep paths as inert text.
+    files: BTreeMap<usize, (&'static str, std::sync::Arc<str>)>,
+    only: Option<bool>,
+}
+
+impl Hints {
+    pub(super) fn detail(&self) -> String {
+        let mut fields = self
+            .files
+            .values()
+            .map(|(key, value)| format!(r#"{key} "{value}""#))
+            .collect::<Vec<_>>();
+        if let Some(only) = self.only {
+            fields.push(format!(
+                "IdentitiesOnly {}",
+                if only { "yes" } else { "no" }
+            ));
+        }
+        fields.join(", ")
+    }
+}
+
+#[derive(Default)]
 struct Login {
+    hints: Hints,
     host: Option<String>,
     user: Option<String>,
     port: Option<u16>,
@@ -14,7 +39,12 @@ struct Login {
 }
 
 impl Login {
-    fn inherit(&mut self, defaults: &Self) {
+    fn inherit(&mut self, defaults: &Self) -> Result<()> {
+        self.hints.only = self.hints.only.or(defaults.hints.only);
+        self.hints
+            .files
+            .extend(defaults.hints.files.iter().map(|(i, f)| (*i, f.clone())));
+        ensure!(self.hints.files.len() <= 32, tr::server_file_large());
         if self.host.is_none() {
             self.host.clone_from(&defaults.host);
         }
@@ -25,10 +55,28 @@ impl Login {
         if self.route.is_none() {
             self.route.clone_from(&defaults.route);
         }
+        Ok(())
     }
 
     fn set(&mut self, key: &str, value: &str, line: usize) -> Result<()> {
         match key {
+            "identityfile" | "certificatefile" => {
+                let name = if key == "identityfile" {
+                    "IdentityFile"
+                } else {
+                    "CertificateFile"
+                };
+                self.hints.files.insert(line, (name, value.into()));
+                ensure!(self.hints.files.len() <= 32, tr::server_file_large());
+            }
+            "identitiesonly" => {
+                let only = match value.to_ascii_lowercase().as_str() {
+                    "yes" => true,
+                    "no" => false,
+                    _ => anyhow::bail!(tr::server_config_line(line)),
+                };
+                self.hints.only.get_or_insert(only);
+            }
             "hostname" => {
                 self.host.get_or_insert_with(|| value.to_owned());
             }
@@ -84,18 +132,27 @@ fn finish_block(
 ) -> Result<()> {
     let values = std::mem::take(block);
     if current.is_empty() {
-        defaults.inherit(&values);
+        defaults.inherit(&values)?;
     }
     for name in current.drain(..) {
         let entry = hosts.entry(name).or_default();
-        entry.inherit(defaults);
-        entry.inherit(&values);
+        entry.inherit(defaults)?;
+        entry.inherit(&values)?;
         ensure!(hosts.len() <= LIMIT, tr::server_file_large());
     }
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn parse(text: &str, default_user: &str) -> Result<Vec<Server>> {
+    review(text, default_user, &mut BTreeMap::new())
+}
+
+pub(super) fn review(
+    text: &str,
+    default_user: &str,
+    hints: &mut BTreeMap<String, Hints>,
+) -> Result<Vec<Server>> {
     let mut hosts = BTreeMap::<String, Login>::new();
     ensure!(default_user.len() <= 1024, tr::invalid_server());
     let mut defaults = Login::default();
@@ -131,7 +188,16 @@ pub(super) fn parse(text: &str, default_user: &str) -> Result<Vec<Server>> {
                     current.push(name);
                 }
             }
-            "identityfile" | "identitiesonly" => continue,
+            "identityfile" | "identitiesonly" | "certificatefile" => {
+                ensure!(
+                    args.len() == 1
+                        && args[0].len() <= 1024
+                        && !args[0].chars().any(|c| c.is_control()
+                            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')),
+                    tr::server_config_line(line)
+                );
+                block.set(&key, &args[0], line)?;
+            }
             "hostname" | "port" | "user" | "proxyjump" => {
                 ensure!(
                     args.len() == 1
@@ -146,7 +212,7 @@ pub(super) fn parse(text: &str, default_user: &str) -> Result<Vec<Server>> {
     }
     finish_block(&mut hosts, &mut defaults, &mut current, &mut block)?;
     for login in hosts.values_mut() {
-        login.inherit(&defaults);
+        login.inherit(&defaults)?;
     }
     let routes = jump::Routes::new(&hosts, &defaults, default_user);
     let mut entries = Vec::with_capacity(hosts.len());
@@ -170,6 +236,11 @@ pub(super) fn parse(text: &str, default_user: &str) -> Result<Vec<Server>> {
         let mut server = Server::from(entry);
         server.options.via = routes.resolve(login, &server.profile)?;
         entries.push(server);
+    }
+    for (name, login) in hosts {
+        if login.hints.only.is_some() || !login.hints.files.is_empty() {
+            hints.insert(name, login.hints);
+        }
     }
     Ok(entries)
 }
