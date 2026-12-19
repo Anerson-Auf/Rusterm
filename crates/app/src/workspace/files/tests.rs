@@ -323,6 +323,7 @@ fn remote_writes_invalidate_previews_even_if_refresh_fails(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppContext) {
+    let _language = crate::workspace::tests::lock_language();
     init(cx);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()

@@ -7,11 +7,13 @@ use std::time::Instant;
 fn workspace(
     cx: &mut TestAppContext,
 ) -> (tokio::runtime::Runtime, Entity<Workspace>, AnyWindowHandle) {
-    with_profiles(cx, Profiles::default())
+    workspace_size(cx, 1140., 744., Profiles::default())
 }
 
-fn with_profiles(
+fn workspace_size(
     cx: &mut TestAppContext,
+    width: f32,
+    height: f32,
     profiles: Profiles,
 ) -> (tokio::runtime::Runtime, Entity<Workspace>, AnyWindowHandle) {
     cx.update(|cx| {
@@ -23,7 +25,7 @@ fn with_profiles(
         .build()
         .unwrap();
     let mut view = None;
-    let handle = cx.open_window(size(px(1140.), px(744.)), |w, cx| {
+    let handle = cx.open_window(size(px(width), px(height)), |w, cx| {
         let workspace = cx.new(|cx| {
             Workspace::with_profiles(
                 runtime.handle().clone(),
@@ -71,6 +73,8 @@ fn split_terminals_resize_and_only_the_focused_pane_receives_input(cx: &mut Test
         assert!(view.read(cx).pane_visible(0));
         assert!(view.read(cx).pane_visible(1));
         assert!(!view.read(cx).pane_visible(2));
+        assert!(!view.read(cx).can_pair(3));
+        assert!(w.try_find("split-terminal").is_none());
         let left = w.find(("terminal", 0usize)).bounds();
         let right = w.find(("terminal", 1usize)).bounds();
         assert!(left.right() <= right.left());
@@ -238,7 +242,8 @@ fn tab_strip_tracks_shortcuts_and_only_mounts_the_visible_range(cx: &mut TestApp
 fn shortcut_changes_wait_for_a_successful_save(cx: &mut TestAppContext) {
     use crate::workspace::Binding;
     let temp = tempfile::tempdir().unwrap();
-    let (_runtime, view, handle) = with_profiles(cx, Profiles::open(temp.path()).unwrap());
+    let (_runtime, view, handle) =
+        workspace_size(cx, 1140., 744., Profiles::open(temp.path()).unwrap());
     cx.simulate_window_resize(handle, size(px(580.), px(430.)));
     cx.update_window(handle, |_, w, cx| {
         view.update(cx, |v, cx| {
@@ -464,8 +469,7 @@ fn terminal_clicks_and_menu_share_the_keyboard_clipboard_rules(cx: &mut TestAppC
     .unwrap();
     let click = |cx: &mut TestAppContext, button, click_count, shift| {
         cx.update_window(handle, |_, w, cx| {
-            let position =
-                view.read(cx).current().unwrap().terminal.origin + point(px(28.), px(5.));
+            let position = view.read(cx).current().unwrap().origin + point(px(28.), px(5.));
             let modifiers = Modifiers {
                 shift,
                 ..Default::default()
@@ -654,7 +658,7 @@ fn fractional_dpi_keeps_selection_and_size_reports_on_the_same_grid(cx: &mut Tes
         cx.simulate_window_scale_factor_change(handle, scale);
         cx.update_window(handle, |_, w, cx| {
             w.render_frame(cx);
-            let origin = view.read(cx).current().unwrap().terminal.origin;
+            let origin = view.read(cx).current().unwrap().origin;
             let position = view.update(cx, |v, _| {
                 let tab = v.current_mut().unwrap();
                 let metrics = &tab.terminal.metrics;
@@ -887,4 +891,77 @@ fn command_palette_and_tab_order_preserve_active_sessions(cx: &mut TestAppContex
         assert_eq!(view.read(cx).tabs.len(), 3);
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn split_follows_tab_ids_and_focus_without_opening_a_new_session(cx: &mut TestAppContext) {
+    for (width, height) in [(1140., 744.), (580., 430.)] {
+        let (_runtime, view, handle) = workspace_size(cx, width, height, Profiles::default());
+        cx.update_window(handle, |_, w, cx| {
+            view.update(cx, |v, cx| {
+                for _ in 0..3 {
+                    v.start(Target::Local, w, cx);
+                    v.current_mut().unwrap().state = rusterm_session::SessionState::Ready;
+                }
+            });
+            w.render_frame(cx);
+            let wide = view.read(cx).current().unwrap().screen.size();
+            w.click("split-terminal", cx);
+            w.render_frame(cx);
+            let v = view.read(cx);
+            assert_eq!(v.pair, Some([2, 0]));
+            assert!(v.pane_visible(0));
+            assert!(!v.pane_visible(1));
+            assert!(w.try_find("split-right").is_none());
+            assert_eq!(v.tabs.len(), 3);
+            let before = v.current().unwrap().screen.size();
+            let origin = v.current().unwrap().origin;
+            let other = v.tabs[0].origin;
+            if width > 800. {
+                assert!(origin.x < other.x && before.cols < wide.cols);
+                let from = w.find("shell-divider").bounds().center();
+                w.drag(from, gpui_kit::point(from.x - px(70.), from.y), cx);
+                w.render_frame(cx);
+                assert!(view.read(cx).current().unwrap().screen.size().cols < before.cols);
+            } else {
+                assert!(origin.y < other.y && before.rows < wide.rows);
+            }
+            let pending = |cx: &gpui_kit::App| {
+                view.read(cx)
+                    .tabs
+                    .iter()
+                    .map(|t| t.session.input_stats().pending_bytes)
+                    .collect::<Vec<_>>()
+            };
+            w.press("enter", cx);
+            assert_eq!(pending(cx), [0, 0, 1]);
+            w.press("f6", cx);
+            w.render_frame(cx);
+            assert_eq!(view.read(cx).active, Some(0));
+            w.press("enter", cx);
+            assert_eq!(pending(cx), [1, 0, 1]);
+            w.click(("focus-pane", 2usize), cx);
+            w.render_frame(cx);
+            assert_eq!(view.read(cx).active, Some(2));
+            w.press("enter", cx);
+            assert_eq!(pending(cx), [1, 0, 2]);
+            w.press("ctrl-shift-e", cx);
+            w.render_frame(cx);
+            assert!(view.read(cx).pair.is_none());
+            assert_eq!(view.read(cx).current().unwrap().screen.size(), wide);
+            view.update(cx, |v, cx| {
+                v.pair_with(1, w, cx);
+                v.switch(Some(0), w, cx);
+                assert!(v.pair.is_none());
+                v.switch(Some(2), w, cx);
+                v.pair_with(1, w, cx);
+                v.pin_tab(1, cx);
+                assert_eq!(v.beside(), Some(1));
+                v.remove(2, w, cx);
+                assert!(v.pair.is_none());
+                assert_eq!(v.active, Some(1));
+            });
+        })
+        .unwrap();
+    }
 }
