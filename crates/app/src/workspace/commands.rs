@@ -11,6 +11,8 @@ enum Action {
     Equipment,
     Appearance,
     Shortcuts,
+    SaveLayout,
+    ClearLayout,
     Language,
     Find,
     Pin,
@@ -31,6 +33,8 @@ impl Action {
             Self::Appearance => tr::appearance(),
             Self::Language => tr::switch_language(),
             Self::Shortcuts => tr::shortcuts(),
+            Self::SaveLayout => tr::save_layout(),
+            Self::ClearLayout => tr::clear_layout(),
             Self::Find => tr::open_find(),
             Self::Pin => tr::toggle_pin(),
             Self::Zoom => tr::toggle_zoom(),
@@ -46,6 +50,8 @@ impl Action {
         use IconName::*;
         match self {
             Self::Ssh => ("SSH", Plus, Some(Binding::New)),
+            Self::SaveLayout => ("startup save layout сохранить раскладку", PanelRight, None),
+            Self::ClearLayout => ("startup forget layout забыть раскладку", PanelRight, None),
             Self::Library => ("hosts", HardDrive, None),
             Self::Recent(_) => ("", HardDrive, None),
             Self::Shortcuts => ("hotkeys клавиши", Settings2, Some(Binding::Settings)),
@@ -168,6 +174,14 @@ impl Workspace {
             ] {
                 add(action);
             }
+            if !self.startup.busy() && self.storage_error.is_none() {
+                if !self.tabs.is_empty() {
+                    add(Action::SaveLayout);
+                }
+                if self.startup.present {
+                    add(Action::ClearLayout);
+                }
+            }
             if let Some(tab) = self.current() {
                 add(Action::Pin);
                 if tab.files.layout != files::Layout::Files
@@ -244,6 +258,8 @@ impl Workspace {
             Action::Local => self.start(Target::Local, w, cx),
             Action::Appearance => self.open_colors(w, cx),
             Action::Shortcuts => self.open_shortcuts(w, cx),
+            Action::SaveLayout => self.request_layout(true, cx),
+            Action::ClearLayout => self.request_layout(false, cx),
             Action::Equipment => self.show_equipment(w, cx),
             Action::Library => self.open_library(w, cx),
             Action::Recent(index) => {

@@ -24,6 +24,7 @@ mod profiles;
 mod remote;
 
 use async_channel::{Receiver, Sender, bounded};
+pub use profiles::layout;
 pub use profiles::server_file;
 pub use profiles::{
     AgentProvider, ForgetPassword, LoginKey, PasswordSave, Profile, ProfileWriter, Profiles,
@@ -85,6 +86,13 @@ pub enum Event {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SessionId(pub u64);
 
+impl SessionId {
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 pub struct SessionManager {
     runtime: Handle,
     active: watch::Sender<usize>,
@@ -129,8 +137,7 @@ impl SessionManager {
         size: Size,
         keepalive: u16,
     ) -> (Session, SessionEvents) {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let id = SessionId(NEXT.fetch_add(1, Ordering::Relaxed));
+        let id = SessionId::next();
         let stop = self.shutdown.child_token();
         let (input, rx) = input::channel(stop.clone(), size);
         let queue = input.queue.clone();
@@ -230,6 +237,20 @@ pub struct Session {
 }
 
 impl Session {
+    /// A restored tab has an identity but no transport, receiver or shell.
+    pub fn dormant() -> Self {
+        let stop = CancellationToken::new();
+        stop.cancel();
+        Self {
+            id: SessionId::next(),
+            input: input::channel(stop.clone(), Size::default()).0,
+            files: bounded(1).0,
+            folders: bounded(1).0,
+            stop,
+            overflow: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
     pub fn folders(&self, path: String) -> impl Future<Output = Option<Vec<String>>> + use<> {
         let requests = self.folders.clone();
         async move {

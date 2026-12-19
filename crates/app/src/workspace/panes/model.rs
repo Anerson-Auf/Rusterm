@@ -132,6 +132,72 @@ impl Groups {
     }
 }
 
+impl Groups {
+    pub(in crate::workspace) fn snapshot(
+        &self,
+        tabs: &[super::Tab],
+    ) -> Option<Vec<rusterm_session::layout::Pane>> {
+        use rusterm_session::layout::Pane;
+        fn encode(tree: &Tree, tabs: &[super::Tab]) -> Option<Pane> {
+            Some(match tree {
+                Tree::Pane(id) => Pane::Tab(tabs.iter().position(|tab| tab.id == *id)?),
+                Tree::Split {
+                    direction,
+                    ratio,
+                    first,
+                    second,
+                    ..
+                } => Pane::Split {
+                    below: *direction == Direction::Below,
+                    ratio: *ratio,
+                    first: Box::new(encode(first, tabs)?),
+                    second: Box::new(encode(second, tabs)?),
+                },
+            })
+        }
+        self.roots.iter().map(|tree| encode(tree, tabs)).collect()
+    }
+
+    pub(in crate::workspace) fn restore(groups: Vec<rusterm_session::layout::Pane>) -> Self {
+        use rusterm_session::layout::Pane;
+        fn decode(pane: Pane, next: &mut usize) -> Tree {
+            match pane {
+                Pane::Tab(id) => Tree::Pane(id),
+                Pane::Split {
+                    below,
+                    ratio,
+                    first,
+                    second,
+                } => {
+                    let key = *next;
+                    *next += 1;
+                    Tree::Split {
+                        key,
+                        ratio,
+                        direction: if below {
+                            Direction::Below
+                        } else {
+                            Direction::Right
+                        },
+                        first: Box::new(decode(*first, next)),
+                        second: Box::new(decode(*second, next)),
+                    }
+                }
+            }
+        }
+        let mut next = 0;
+        let roots = groups
+            .into_iter()
+            .map(|group| decode(group, &mut next))
+            .collect();
+        Self {
+            roots,
+            next,
+            ..Default::default()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

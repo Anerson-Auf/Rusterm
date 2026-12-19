@@ -67,6 +67,7 @@ impl SessionError {
 
 #[derive(Debug)]
 pub enum SessionState {
+    Restored,
     Connecting,
     VerifyingHost,
     Authenticating,
@@ -82,10 +83,14 @@ impl SessionState {
         matches!(self, Self::Ready)
     }
     pub fn closed(&self) -> bool {
-        matches!(self, Self::Disconnected(_) | Self::Failed(_))
+        matches!(
+            self,
+            Self::Restored | Self::Disconnected(_) | Self::Failed(_)
+        )
     }
     pub fn label(&self) -> &'static str {
         match self {
+            Self::Restored => tr::inactive(),
             Self::Connecting => tr::connecting(),
             Self::VerifyingHost => tr::verifying_host(),
             Self::Authenticating => tr::authenticating(),

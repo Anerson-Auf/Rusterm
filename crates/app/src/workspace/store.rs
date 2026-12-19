@@ -9,6 +9,7 @@ enum Request {
         password: Option<rusterm_session::PasswordSave>,
     },
     Library(ServerChange),
+    Startup(Option<rusterm_session::layout::Layout>),
 }
 
 pub(super) struct Store(tokio::sync::mpsc::Sender<Request>);
@@ -16,6 +17,7 @@ pub(super) struct Store(tokio::sync::mpsc::Sender<Request>);
 enum Update {
     Session(SessionId, bool, anyhow::Result<Profiles>),
     Library(anyhow::Result<(Profiles, Option<i64>)>),
+    Startup(anyhow::Result<bool>),
 }
 
 impl Store {
@@ -44,6 +46,11 @@ impl Store {
                                 Update::Session(id, trust, result)
                             }
                             Request::Library(change) => Update::Library(writer.edit(change)),
+                            Request::Startup(layout) => Update::Startup(
+                                writer
+                                    .save_startup(layout.as_ref())
+                                    .map(|()| layout.is_some()),
+                            ),
                         };
                         if updates.send(update).await.is_err() {
                             break;
@@ -63,6 +70,10 @@ impl Store {
                     .update_in(cx, |this, w, cx| {
                         let (id, trust, result) = match update {
                             Update::Session(id, trust, result) => (id, trust, result),
+                            Update::Startup(result) => {
+                                this.finish_layout(result, cx);
+                                return;
+                            }
                             Update::Library(result) => {
                                 this.finish_server_edit(result, w, cx);
                                 return;
@@ -94,6 +105,10 @@ impl Store {
         })
         .detach();
         store
+    }
+
+    pub fn startup(&self, layout: Option<rusterm_session::layout::Layout>) -> bool {
+        self.0.try_send(Request::Startup(layout)).is_ok()
     }
 
     pub fn edit(&self, change: ServerChange) -> bool {

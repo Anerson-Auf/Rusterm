@@ -534,18 +534,25 @@ impl Workspace {
             }
             let profile = tab.profile.clone();
             let server_id = tab.server_id;
-            top = top.child(Button::new("retry").small().label(tr::reopen()).on_click(
-                cx.listener(move |this, _, w, cx| {
-                    if let Some(p) = &profile {
-                        this.load_profile(p, w, cx);
-                        this.restore_server(server_id, p);
-                        this.retry = Some(id);
+            top = top.child(
+                Button::new("retry")
+                    .small()
+                    .label(if matches!(tab.state, SessionState::Restored) {
+                        tr::open_tab()
                     } else {
-                        this.retry = Some(id);
-                        this.start(Target::Local, w, cx);
-                    }
-                }),
-            ));
+                        tr::reopen()
+                    })
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        if let Some(p) = &profile {
+                            this.load_profile(p, w, cx);
+                            this.restore_server(server_id, p);
+                            this.retry = Some(id);
+                        } else {
+                            this.retry = Some(id);
+                            this.start(Target::Local, w, cx);
+                        }
+                    })),
+            );
         }
         let mut body = row()
             .flex_1()

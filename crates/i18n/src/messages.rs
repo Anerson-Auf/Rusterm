@@ -66,7 +66,6 @@ labels! {
     find_server: "Find a server, tab or action", "Найти сервер, вкладку или действие";
     no_matches: "No matches", "Совпадений нет";
     action: "Action", "Действие";
-    open_tab: "Open tab", "Вкладка";
     previous_tab: "Previous tab (Ctrl+Shift+Tab)", "Предыдущая вкладка (Ctrl+Shift+Tab)";
     next_tab: "Next tab (Ctrl+Tab)", "Следующая вкладка (Ctrl+Tab)";
     pin_tab: "Pin tab", "Закрепить вкладку";
@@ -187,6 +186,17 @@ labels! {
     paste_content: "Clipboard preview", "Предпросмотр вставки";
     details: "Details", "Детали";
     session_error: "Session error", "Ошибка сеанса";
+    inactive: "Inactive", "Не запущено";
+    bad_layout: "Cannot restore this layout. A layout supports up to 100 tabs and 16 nested splits.", "Не удаётся открыть раскладку. Допускается до 100 вкладок и 16 уровней деления.";
+    save_layout: "Save current layout for startup", "Сохранить текущую раскладку для запуска";
+    clear_layout: "Forget startup layout", "Забыть стартовую раскладку";
+    startup_confirm: "Use the current tabs and panes at startup? This replaces the previous layout.", "Открывать текущие вкладки и панели при запуске? Это заменит прежнюю раскладку.";
+    startup_remove: "Forget the startup layout and keep these tabs open?", "Забыть стартовую раскладку и оставить текущие вкладки открытыми?";
+    layout_saved: "Layout saved. Restored tabs stay inactive until opened.", "Раскладка сохранена. Запуск каждой вкладки вручную.";
+    layout_forgotten: "Startup layout removed. Current tabs are unchanged.", "Стартовая раскладка удалена. Текущие вкладки сохранены.";
+    layout_restored: "Layout restored. Open each tab when ready.", "Раскладка восстановлена. Вкладки можно запустить по отдельности.";
+    layout_error: "Could not save the startup layout. The previous layout is unchanged.", "Не удалось сохранить раскладку. Прежняя раскладка осталась без изменений.";
+    open_tab: "Open session", "Открыть сеанс";
     reopen: "Reconnect", "Открыть снова";
     dismiss_error: "Dismiss error", "Скрыть ошибку";
     invalid_server: "Check the folder name and tags.", "Проверь название папки и теги.";

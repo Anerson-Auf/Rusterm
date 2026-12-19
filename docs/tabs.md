@@ -44,4 +44,12 @@ Click a terminal or its heading to focus it. Only the focused pane gets keyboard
 
 The button on a pane heading removes it from the group and keeps its tab open. Closing a tab removes its pane. Other terminals keep their sessions. Switching to Files hides the group until you return to Terminal or the split file view.
 
-The order lasts for the current window. Reordering leaves each session, terminal history and SFTP queue attached to its tab.
+Reordering leaves the session, terminal history and SFTP queue attached to each tab.
+
+## Save a startup layout
+
+Open the command palette and choose Save current layout for startup. Confirm to replace the saved layout. Rusterm remembers up to 100 tabs, the active tab, pins, 16 levels of splits, divider positions and the terminal or file view. Changes made later stay in this window until you save again. Each restored SSH tab uses its saved SFTP width until you drag the divider. New tabs use the last width you set.
+
+Restored tabs are inactive. Choose Open session to start a local shell or review an SSH connection in the login form. A saved server is used only if its ID, host, port and username still match. The SFTP view returns after a successful login and starts at the default folders.
+
+The layout in `profiles.sqlite3` holds connection addresses and usernames. It excludes credentials, key paths, terminal output, commands, directory paths and pending transfers. To stop restoring tabs, choose Forget startup layout in the palette and confirm. Open sessions stay in place.

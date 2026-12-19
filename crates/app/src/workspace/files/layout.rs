@@ -1,11 +1,6 @@
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::workspace) enum Layout {
-    Terminal,
-    Together,
-    Files,
-}
+pub(in crate::workspace) use rusterm_session::layout::View as Layout;
 
 #[derive(Clone)]
 pub(in crate::workspace) struct Divider;
@@ -23,15 +18,31 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if layout != Layout::Terminal {
-            self.pair = None;
-        }
+        let Some(id) = self.current().map(|tab| tab.session.id) else {
+            return;
+        };
+        self.apply_file_layout(id, layout, cx);
+        self.focus.focus(w, cx);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn apply_file_layout(
+        &mut self,
+        id: rusterm_session::SessionId,
+        layout: Layout,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self
-            .current_mut()
+            .tabs
+            .iter_mut()
+            .find(|t| t.session.id == id)
             .filter(|t| t.profile.is_some() && t.state.ready())
         else {
             return;
         };
+        if layout != Layout::Terminal && self.pair.is_some_and(|pair| pair.contains(&tab.id)) {
+            self.pair = None;
+        }
         tab.files.layout = layout;
         tab.files.draft = None;
         tab.files.drop_review = None;
@@ -48,8 +59,6 @@ impl Workspace {
                 self.read_local(id, None, Navigation::Open, cx);
             }
         }
-        self.focus.focus(w, cx);
-        cx.notify();
     }
 
     pub(in crate::workspace) fn file_modes(
@@ -111,7 +120,12 @@ impl Workspace {
         let space = if full {
             width
         } else if paired {
-            (width * self.file_layout.split()).clamp(526., width - 298.)
+            (width
+                * tab
+                    .files
+                    .restored_split
+                    .unwrap_or_else(|| self.file_layout.split()))
+            .clamp(526., width - 298.)
         } else {
             258.
         };
@@ -220,6 +234,9 @@ impl Workspace {
                     .clamp(526., width - 298.))
                     / width,
             );
+            if let Some(tab) = self.current_mut() {
+                tab.files.restored_split = None;
+            }
             cx.notify();
         }
     }
