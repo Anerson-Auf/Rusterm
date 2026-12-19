@@ -146,7 +146,7 @@ fn review_and_stop_a_tunnel_without_sending_terminal_input(cx: &mut TestAppConte
                 Mode::Socks5
             );
             view.update(cx, |v, cx| {
-                let file = v.workspace_snapshot(w, cx).unwrap();
+                let file = v.workspace_snapshot(false, w, cx).unwrap();
                 assert_eq!(file.windows[0].tunnels.len(), 1);
                 assert_eq!(file.windows[0].tunnels[0].rule.mode, Mode::Socks5);
             });

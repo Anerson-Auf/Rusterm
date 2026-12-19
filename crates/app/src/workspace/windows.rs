@@ -185,6 +185,11 @@ impl Workspace {
                 workspace.file_layout = file_layout;
                 if let Some(saved) = saved_window {
                     workspace.restore_layout(saved.layout, w, cx);
+                    for (index, folders) in saved.folders {
+                        if let Some(tab) = workspace.tabs.get_mut(index) {
+                            tab.saved_folders = folders;
+                        }
+                    }
                     for preset in saved.tunnels {
                         if let Some(tab) = workspace.tabs.get_mut(preset.tab) {
                             tab.tunnels.restore(preset.rule);

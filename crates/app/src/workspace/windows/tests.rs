@@ -169,6 +169,7 @@ fn opening_a_workspace_keeps_existing_sessions_and_restores_inactive_windows(
         .unwrap();
     let (source, handle) = first(cx, Profiles::default(), &rt);
     let make = |n: usize| SavedWindow {
+        folders: Default::default(),
         tunnels: vec![],
         bounds: [-20_000., 50., 830., 610.],
         layout: Layout {
@@ -203,7 +204,7 @@ fn opening_a_workspace_keeps_existing_sessions_and_restores_inactive_windows(
                         .all(|t| matches!(t.state, rusterm_session::SessionState::Restored))
                 );
             }
-            let file = v.workspace_snapshot(w, cx).unwrap();
+            let file = v.workspace_snapshot(false, w, cx).unwrap();
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("night.json");
             file.export(&path).unwrap();

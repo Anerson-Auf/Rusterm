@@ -37,7 +37,86 @@ pub(super) fn validate_path(side: Side, path: &str) -> Result<(), &'static str> 
     }
 }
 
+impl Browser {
+    pub(in crate::workspace) fn workspace_folders(
+        &self,
+        saved: &rusterm_session::layout::Folders,
+    ) -> rusterm_session::layout::Folders {
+        rusterm_session::layout::Folders {
+            local: self
+                .local
+                .path
+                .as_deref()
+                .and_then(Path::to_str)
+                .map(str::to_owned)
+                .or_else(|| saved.local.clone()),
+            remote: self
+                .list
+                .as_ref()
+                .map(|listing| listing.path.clone())
+                .or_else(|| saved.remote.clone()),
+        }
+    }
+}
+
 impl Workspace {
+    pub(in crate::workspace) fn review_folder(
+        &mut self,
+        local: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self
+            .current()
+            .filter(|t| t.state.ready() && t.files.layout != Layout::Terminal)
+        else {
+            return;
+        };
+        let (side, label, path) = if local {
+            (
+                Side::Local,
+                tr::open_local_path(),
+                tab.saved_folders.local.clone(),
+            )
+        } else {
+            (
+                Side::Remote,
+                tr::open_remote_path(),
+                tab.saved_folders.remote.clone(),
+            )
+        };
+        if let Some(path) = path {
+            self.edit_path(side, label, path.into(), w, cx);
+        }
+    }
+
+    fn edit_path(
+        &mut self,
+        side: Side,
+        label: &'static str,
+        path: SharedString,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.current_mut().filter(|t| !t.files.busy()) else {
+            return;
+        };
+        let input = field(w, cx, label);
+        input.update(cx, |f, cx| {
+            f.set_value(path.clone(), w, cx);
+            f.focus(w, cx);
+            f.select_all(w, cx);
+        });
+        tab.files.location = Some(Location {
+            side,
+            completion: completion::Completion::watch(&input, cx),
+            input,
+            trail: Arc::new(crumbs::Trail::new(side, path.clone())),
+            error: None,
+        });
+        cx.notify();
+    }
+
     fn path_button(
         &self,
         side: Side,
@@ -70,23 +149,7 @@ impl Workspace {
                     .hover(|s| s.underline())
                     .focus_visible(|s| s.underline())
                     .on_click(cx.listener(move |this, _, w, cx| {
-                        let Some(tab) = this.current_mut().filter(|t| !t.files.busy()) else {
-                            return;
-                        };
-                        let input = field(w, cx, label);
-                        input.update(cx, |f, cx| {
-                            f.set_value(path.clone(), w, cx);
-                            f.focus(w, cx);
-                            f.select_all(w, cx);
-                        });
-                        tab.files.location = Some(Location {
-                            side,
-                            completion: completion::Completion::watch(&input, cx),
-                            input,
-                            trail: Arc::new(crumbs::Trail::new(side, path.clone())),
-                            error: None,
-                        });
-                        cx.notify();
+                        this.edit_path(side, label, path.clone(), w, cx);
                     }))
             })
             .test_support()

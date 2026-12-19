@@ -326,6 +326,9 @@ labels! {
     settings_proposed: "From file", "Из файла";
     bad_settings: "Invalid or incomplete Rusterm settings file.", "Некорректный или неполный файл настроек Rusterm.";
     bad_layout: "Cannot restore this layout. A layout supports up to 100 tabs and 16 nested splits.", "Не удаётся открыть раскладку. Допускается до 100 вкладок и 16 уровней деления.";
+    workspace_export_paths: "Save workspace with SFTP folders", "Сохранить рабочее пространство с папками SFTP";
+    workspace_local: "Review saved local folder", "Проверить сохранённую локальную папку";
+    workspace_remote: "Review saved remote folder", "Проверить сохранённую папку сервера";
     workspace_export: "Save workspace as a file", "Сохранить рабочее пространство в файл";
     workspace_import: "Open workspace in new windows", "Открыть рабочее пространство в новых окнах";
     workspace_saved: "Workspace saved. Keep the file private.", "Рабочее пространство сохранено. Файл содержит адреса серверов.";

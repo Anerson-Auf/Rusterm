@@ -34,7 +34,41 @@ pub struct SavedTunnel {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(Clone, Default)]
+pub struct Folders {
+    pub local: Option<String>,
+    pub remote: Option<String>,
+}
+
+impl Folders {
+    pub fn valid(&self) -> bool {
+        let clean = |s: &str| {
+            s.len() <= 4096
+                && !s.chars().any(|c| {
+                    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                })
+        };
+        (self.local.is_some() || self.remote.is_some())
+            && self.local.as_deref().is_none_or(|s| {
+                let path = Path::new(s);
+                clean(s)
+                    && rusterm_sftp_engine::local::absolute(path)
+                    && !path
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+            })
+            && self
+                .remote
+                .as_deref()
+                .is_none_or(|s| clean(s) && s.starts_with('/') && !s.split('/').any(|p| p == ".."))
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SavedWindow {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub folders: std::collections::BTreeMap<usize, Folders>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tunnels: Vec<SavedTunnel>,
     pub bounds: [f32; 4],
@@ -61,6 +95,12 @@ impl WorkspaceFile {
                 tr::bad_layout()
             );
             window.layout.check()?;
+            for (index, pair) in &window.folders {
+                ensure!(
+                    matches!(window.layout.tabs.get(*index), Some(Tab::Ssh { .. })) && pair.valid(),
+                    tr::bad_layout()
+                );
+            }
             let mut counts = vec![0; window.layout.tabs.len()];
             for saved in &window.tunnels {
                 ensure!(
@@ -116,6 +156,7 @@ mod tests {
         };
         let mut file = WorkspaceFile {
             windows: vec![SavedWindow {
+                folders: Default::default(),
                 tunnels: vec![SavedTunnel {
                     tab: 0,
                     rule: rule.clone(),
@@ -145,8 +186,19 @@ mod tests {
         );
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("db.json");
+        let pair = Folders {
+            remote: Some("/srv/../etc".into()),
+            local: None,
+        };
+        file.windows[0].folders.insert(0, pair);
+        assert!(file.check().is_err());
+        file.windows[0].folders.get_mut(&0).unwrap().remote = Some("/srv/db".into());
         file.export(&path)?;
         let mut saved = WorkspaceFile::import(&path)?;
+        assert_eq!(
+            saved.windows[0].folders[&0].remote.as_deref(),
+            Some("/srv/db")
+        );
         assert_eq!(saved.windows[0].tunnels[0].rule, rule);
         saved.windows[0].tunnels[0].rule.mode = Mode::Remote { port: 8080 };
         assert!(saved.check().is_err());
@@ -160,6 +212,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("night.json");
         let window = || SavedWindow {
+            folders: Default::default(),
             tunnels: Vec::new(),
             bounds: [-1200., 0., 900., 650.],
             layout: Layout {

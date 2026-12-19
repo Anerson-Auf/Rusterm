@@ -68,6 +68,8 @@ Use Save workspace as a file in the command palette to save all nonempty windows
 
 Open workspace in new windows restores the saved tabs, pins, splits and SFTP views without touching current sessions. Windows that no longer fit a connected display use the default placement. Restored tabs stay disconnected. The file includes usernames, addresses and jump routes. It excludes passwords, keys, terminal output and pending jobs. Store it privately.
 
+The default export omits directory names. Choose Save workspace with SFTP folders to include local and remote paths. After reconnecting, show the file panels and run Review saved local folder or Review saved remote folder from the palette. Check the path in the address bar. Press Enter to open it or Escape to keep the current folder. Use a workspace with local paths on the same operating system.
+
 The workspace includes tunnel destinations. Each SSH tab saves up to eight distinct rules, with listening tunnels first and previously saved rules next. Automatic local ports stay automatic. After reconnecting, open Port forwarding and select Review for a saved rule. Check the listener and destination, then choose Start. Back lets you edit the rule. Opening a workspace and reconnecting both leave the ports closed. If a port is busy, the listener reports a bind error.
 
 ## Save a startup layout
