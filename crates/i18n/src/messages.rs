@@ -427,6 +427,16 @@ labels! {
     cursor_beam: "Bar", "Черта";
     cursor_underline: "Underline", "Подчёркивание";
     font_reset: "Reset font and cursor", "Сбросить шрифт и курсор";
+    record_title: "Record terminal output", "Записать вывод терминала";
+    record_warning: "Output may contain secrets. Unsaved text expires in 15 minutes.", "Вывод может содержать секреты. Несохранённая запись исчезнет через 15 минут.";
+    record_start: "Start recording", "Начать запись";
+    record_active: "Recording output", "Идёт запись вывода";
+    record_full: "Stopped at 4 MiB", "Достигнут предел 4 МиБ";
+    record_stop: "Stop", "Остановить";
+    record_stopped: "Recording stopped", "Запись остановлена";
+    record_save: "Save text", "Сохранить текст";
+    record_saving: "Saving transcript", "Сохранение записи";
+    record_error: "Choose a new .txt file", "Выберите новый файл .txt";
     mono_hint: "Choose a monospaced font for aligned columns.", "Для ровных столбцов выбери моноширинный шрифт.";
     appearance: "Appearance", "Оформление";
     invalid_font: "Choose a font, size 10 to 36 and line gap 0 to 12.", "Выбери шрифт, размер от 10 до 36 и интервал от 0 до 12.";
