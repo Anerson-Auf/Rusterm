@@ -59,6 +59,13 @@ impl Bar {
             )
             .child(muted(cx).child(status))
             .child(
+                Button::new("watch-start")
+                    .small()
+                    .label(tr::watch_start())
+                    .tooltip(tr::watch_hint())
+                    .on_click(cx.listener(|this, _, w, cx| this.watch_query(w, cx))),
+            )
+            .child(
                 icon("previous-match", IconName::ArrowUp, tr::find_previous())
                     .on_click(cx.listener(|this, _, w, cx| this.step_find(true, w, cx))),
             )
@@ -97,6 +104,35 @@ impl Workspace {
             input.select_all(w, cx);
         });
         cx.notify();
+    }
+
+    fn watch_query(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(bar) = &self.find else { return };
+        let query = bar.input.read(cx).value();
+        let Some(tab) = self.current_mut().filter(|t| t.shell_ready()) else {
+            return;
+        };
+        if let Some(watch) = steps::watch::Watch::new(query) {
+            tab.watch = Some(watch);
+            self.close_find(w, cx);
+        } else {
+            tab.error = Some(tr::watch_hint().into());
+            cx.notify();
+        }
+    }
+
+    pub(in crate::workspace) fn show_watch(
+        &mut self,
+        text: SharedString,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_find(w, cx);
+        if let Some(find) = &self.find {
+            find.input
+                .update(cx, |field, cx| field.set_value(text, w, cx));
+        }
+        self.step_find(true, w, cx);
     }
 
     fn step_find(&mut self, previous: bool, w: &mut Window, cx: &mut Context<Self>) {

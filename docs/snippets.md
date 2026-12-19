@@ -12,6 +12,10 @@ The library loads on demand from the local profiles database. Names, groups and 
 
 Other windows receive changes after SQLite commits them. If another window has changed a snippet you are editing, reopen it to see the current version before saving.
 
+## Output alerts
+
+Open Find in a live terminal. Enter up to 256 UTF-8 bytes and choose Watch. When the exact text arrives, the tab changes color and the terminal displays a notice. Show match searches the visible terminal and scrollback. A match can leave scrollback or be overwritten before you open it. Watch again resets the alert. Closing the alert or disconnecting clears it. Each tab can watch one phrase. An alert never writes to the session.
+
 ## Reviewed command steps
 
 Save a UTF-8 JSON file, for example

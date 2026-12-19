@@ -83,6 +83,7 @@ struct Tab {
     route: windows::Route,
     screen: terminal::Worker,
     terminal: terminal::FrameCache,
+    watch: Option<steps::watch::Watch>,
     steps: Option<steps::Run>,
     metrics: diagnostics::Metrics,
     state: SessionState,
@@ -120,6 +121,7 @@ impl Tab {
             options: Default::default(),
             save_password: None,
             terminal: terminal::FrameCache::default(),
+            watch: None,
             steps: None,
             metrics: Default::default(),
             screen: terminal::Worker::new(screen),
@@ -540,6 +542,7 @@ impl Workspace {
                         }
                         Event::State(state) => {
                             if !state.ready() {
+                                tab.watch = None;
                                 tab.steps = None;
                                 tab.tunnels.clear();
                                 this.pair = this.pair.filter(|p| !p.contains(&id));
@@ -584,6 +587,9 @@ impl Workspace {
                                 || events.try_recv().ok(),
                                 &mut pending,
                             );
+                            if tab.watch.as_mut().is_some_and(|watch| watch.output(&packets)) {
+                                cx.notify();
+                            }
                             if let Some(run) = &mut tab.steps {
                                 run.output(&packets);
                             }
@@ -688,6 +694,7 @@ impl Workspace {
                         detail: "Event stream closed".into(),
                     });
                     tab.save_password = None;
+                    tab.watch = None;
                     tab.steps = None;
                     tab.tunnels.clear();
                     tab.error = tab.state.message().map(String::from);

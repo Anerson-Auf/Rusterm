@@ -51,6 +51,17 @@ fn steps_wait_for_output_and_never_advance_without_a_click(cx: &mut TestAppConte
     wait(cx, &rt, &view, |v| {
         v.current().is_some_and(|t| t.shell_ready())
     });
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("terminal-find", cx);
+        w.render_frame(cx);
+        w.input("first", cx);
+        w.click("watch-start", cx);
+        let tab = view.read(cx).current().unwrap();
+        assert!(!tab.watch.as_ref().unwrap().hit);
+        assert_eq!(tab.session.input_stats().batches, 0);
+    })
+    .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("steps.json");
     std::fs::write(&path,r#"[{"command":"first","wait_for":"first"},{"command":"second","wait_for":"missing","timeout_seconds":1},{"command":"third","wait_for":"third"}]"#).unwrap();
@@ -83,6 +94,26 @@ fn steps_wait_for_output_and_never_advance_without_a_click(cx: &mut TestAppConte
         w.render_frame(cx);
         let tab = view.read(cx).current().unwrap();
         assert_eq!(tab.session.input_stats().batches, 1);
+        assert!(tab.watch.as_ref().unwrap().hit);
+        w.click("watch-show", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("terminal-query").value(), Some("first"));
+        w.click("close-find", cx);
+        w.render_frame(cx);
+        w.click("watch-again", cx);
+        assert!(!view.read(cx).current().unwrap().watch.as_ref().unwrap().hit);
+        w.render_frame(cx);
+        w.click("watch-stop", cx);
+        assert!(view.read(cx).current().unwrap().watch.is_none());
+        assert_eq!(
+            view.read(cx)
+                .current()
+                .unwrap()
+                .session
+                .input_stats()
+                .batches,
+            1
+        );
         w.click("step-send", cx);
     })
     .unwrap();
