@@ -120,6 +120,52 @@ fn read_bounded_pages_over_ssh_and_keep_the_last_valid_block(cx: &mut TestAppCon
     cx.update_window(handle, |_, w, cx| {
         w.render_frame(cx);
         assert!(block(view.read(cx)).page.text.ends_with("END\nNEW\n"));
+        w.click("log-follow", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    let read = disk.0.lock().unwrap().read_bytes;
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    wait(cx, &rt, &view, settled);
+    assert_eq!(disk.0.lock().unwrap().read_bytes - read, 32);
+    disk.0
+        .lock()
+        .unwrap()
+        .files
+        .get_mut("/app.txt")
+        .unwrap()
+        .0
+        .extend_from_slice(b"LAST\n");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    wait(cx, &rt, &view, settled);
+    cx.update(|cx| {
+        assert!(block(view.read(cx)).page.text.ends_with("LAST\n"));
+        assert!(!view.read(cx).log_viewer.as_ref().unwrap().rotated);
+    });
+    disk.0.lock().unwrap().files.get_mut("/app.txt").unwrap().0 = b"reopened\n".to_vec();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    wait(cx, &rt, &view, settled);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(view.read(cx).log_viewer.as_ref().unwrap().rotated);
+        assert_eq!(block(view.read(cx)).page.text, "reopened\n");
+        w.click("log-follow", cx);
+    })
+    .unwrap();
+    let read = disk.0.lock().unwrap().read_bytes;
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(10));
+    cx.run_until_parked();
+    assert_eq!(disk.0.lock().unwrap().read_bytes, read);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(view.read(cx).log_viewer.as_ref().unwrap().follow.is_none());
         disk.0.lock().unwrap().files.get_mut("/app.txt").unwrap().0 = vec![0];
         w.click("log-tail", cx);
     })
@@ -129,7 +175,15 @@ fn read_bounded_pages_over_ssh_and_keep_the_last_valid_block(cx: &mut TestAppCon
         w.render_frame(cx);
         let panel = view.read(cx).log_viewer.as_ref().unwrap();
         assert_eq!(panel.error.as_deref(), Some(tr::log_invalid()));
-        assert!(panel.block.as_ref().unwrap().page.text.ends_with("NEW\n"));
+        assert!(
+            panel
+                .block
+                .as_ref()
+                .unwrap()
+                .page
+                .text
+                .ends_with("reopened\n")
+        );
         w.press("escape", cx);
         assert!(view.read(cx).log_viewer.is_none());
         assert!(view.read(cx).text_editor.is_none());

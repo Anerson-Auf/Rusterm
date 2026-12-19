@@ -205,6 +205,9 @@ labels! {
     log_before: "Previous", "Назад";
     log_after: "Next", "Дальше";
     log_tail: "Latest", "В конец";
+    log_follow: "Follow", "Следить";
+    log_pause: "Pause", "Пауза";
+    log_rotated: "The file shrank or the previous end changed. Showing the latest block.", "Файл стал короче или его конец изменился. Показан последний блок.";
     log_loading: "Reading log…", "Читаем журнал…";
     log_invalid: "This part contains binary data, control codes or invalid UTF-8.", "В этой части есть двоичные данные, управляющие коды или ошибки UTF-8.";
     log_offset: "Bytes", "Байты";
