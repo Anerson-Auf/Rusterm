@@ -217,6 +217,21 @@ impl Screen {
         std::mem::take(&mut self.replies.lock().unwrap().bytes)
     }
 
+    /// Wake the reader at this deadline even when no further output arrives.
+    pub fn update_deadline(&self) -> Option<std::time::Instant> {
+        self.parser.sync_timeout().sync_timeout()
+    }
+
+    /// Show an unfinished synchronized update on timeout or before closing the stream.
+    pub fn finish_update(&mut self) -> Vec<u8> {
+        if self.update_deadline().is_none() {
+            return Vec::new();
+        }
+        self.parser.stop_sync(&mut self.term);
+        self.frame.dirty = true;
+        std::mem::take(&mut self.replies.lock().unwrap().bytes)
+    }
+
     pub fn key(&self, key: Key<'_>) -> Option<Vec<u8>> {
         key.encode(self.term.mode().contains(TermMode::APP_CURSOR))
     }

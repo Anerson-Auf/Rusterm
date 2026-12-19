@@ -58,6 +58,41 @@ impl State {
 }
 
 impl Worker {
+    // A synchronized frame may end without another output packet. Preserve any
+    // pending event so the same session always consumes the frame before EOF.
+    pub(in crate::workspace) async fn update_due(
+        deadline: std::time::Instant,
+        events: &rusterm_session::SessionEvents,
+        pending: &mut Option<Event>,
+        executor: &gpui_kit::BackgroundExecutor,
+    ) -> bool {
+        let delay = deadline.saturating_duration_since(std::time::Instant::now());
+        if delay.is_zero() {
+            return true;
+        }
+        if pending.is_none() {
+            *pending = tokio::select! {
+                biased;
+                _ = executor.timer(delay) => return true,
+                event = events.recv() => event.ok(),
+            };
+        }
+        match pending {
+            None => true,
+            Some(Event::State(state)) => state.closed(),
+            _ => false,
+        }
+    }
+
+    pub(in crate::workspace) fn finish_update(&self, visible: bool) -> Vec<u8> {
+        let mut state = self.0.lock().unwrap();
+        let reply = state.screen.finish_update();
+        if visible {
+            state.prepare(false);
+        }
+        reply
+    }
+
     pub(in crate::workspace) fn new(screen: Screen) -> Self {
         Self(Arc::new(Mutex::new(State {
             screen,

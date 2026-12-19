@@ -97,3 +97,102 @@ fn coalesced_rows_match_a_full_frame_after_erase_resize_and_reconnect() {
     check_frame(&worker, false, &mut rows);
     assert!(rows[0].iter().any(|r| r.text == "ready"));
 }
+
+#[test]
+fn hidden_frame_releases_a_query_without_painting_or_replaying_it() {
+    let worker = Worker::new(Screen::default());
+    let partial = Bytes::from_static(b"\x1b[?2026hhidden\x1b[6n");
+    assert!(worker.parse(vec![partial], false).is_empty());
+    assert_eq!(worker.finish_update(false), b"\x1b[1;7R");
+    assert!(worker.finish_update(false).is_empty());
+    assert!(worker.0.lock().unwrap().rows.is_empty());
+    let mut rows = Vec::new();
+    check_frame(&worker, true, &mut rows);
+    assert!(rows[0].iter().any(|r| r.text == "hidden"));
+}
+
+#[gpui_kit::test]
+fn stalled_synchronized_output_becomes_visible_without_more_ssh_data(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::workspace::tests::ssh::{echo, first, wait};
+    use gpui_kit::AppContext;
+    use rusterm_session::{Profile, Profiles, Target};
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (port, pin) = rt.block_on(echo());
+    let (view, handle) = first(cx, Profiles::default(), &rt);
+    cx.update_window(handle, |_, w, cx| {
+        let target = Target::Ssh {
+            profile: Profile {
+                host: "127.0.0.1".into(),
+                port,
+                user: "test".into(),
+                key: None,
+            },
+            secret: String::new(),
+            pin: Some(pin),
+        };
+        view.update(cx, |v, cx| v.start(target, w, cx));
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| {
+        v.current().is_some_and(|t| t.state.ready())
+    });
+    cx.update(|cx| {
+        view.read(cx)
+            .current()
+            .unwrap()
+            .session
+            .write(b"ready\x1b[?2026hfinished".to_vec())
+            .unwrap();
+    });
+    wait(cx, &rt, &view, |v| {
+        v.current()
+            .unwrap()
+            .screen
+            .runs(true)
+            .iter()
+            .any(|r| r.text.contains("readyfinished"))
+    });
+    cx.update(|cx| {
+        view.read(cx)
+            .current()
+            .unwrap()
+            .session
+            .write(b"\r\nlast\x1b[?2026hline".to_vec())
+            .unwrap();
+    });
+    wait(cx, &rt, &view, |v| {
+        v.current()
+            .unwrap()
+            .screen
+            .runs(true)
+            .iter()
+            .any(|r| r.text.starts_with("last"))
+    });
+    cx.update(|cx| {
+        view.read(cx)
+            .current()
+            .unwrap()
+            .session
+            .write(b"disconnect".to_vec())
+            .unwrap();
+    });
+    wait(cx, &rt, &view, |v| v.current().unwrap().state.closed());
+    cx.update_window(handle, |_, w, cx| {
+        let tab = view.read(cx).current().unwrap();
+        assert!(
+            tab.screen
+                .runs(true)
+                .iter()
+                .any(|r| r.text.contains("lastline"))
+        );
+        assert!(tab.screen.with(|s| s.update_deadline()).is_none());
+        w.remove_window();
+    })
+    .unwrap();
+}

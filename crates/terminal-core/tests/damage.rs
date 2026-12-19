@@ -22,6 +22,32 @@ impl View {
 }
 
 #[test]
+fn synchronized_frames_wait_for_completion_and_release_replies_once() {
+    let mut screen = Screen::default();
+    let mut view = View::default();
+    screen.feed(b"base");
+    view.update(&mut screen, true);
+    for chunk in [b"\x1b[?20".as_slice(), b"26hnext\x1b[6n"] {
+        assert!(screen.feed(chunk).is_empty());
+        view.update(&mut screen, true);
+    }
+    assert!(screen.update_deadline().is_some());
+    assert!(view.0[0].iter().any(|r| r.text == "base"));
+    assert_eq!(screen.finish_update(), b"\x1b[1;9R");
+    assert!(screen.update_deadline().is_none());
+    assert!(screen.finish_update().is_empty());
+    assert_eq!(view.update(&mut screen, true), [0]);
+    assert!(view.0[0].iter().any(|r| r.text == "basenext"));
+
+    screen.feed(b"\x1b[?2026h!\x1b[6n");
+    assert_eq!(screen.feed(b"\x1b[?2026l"), b"\x1b[1;10R");
+    assert!(screen.update_deadline().is_none());
+    assert!(screen.finish_update().is_empty());
+    view.update(&mut screen, true);
+    assert!(view.0[0].iter().any(|r| r.text == "basenext!"));
+}
+
+#[test]
 fn unchanged_frames_skip_rows_and_typing_replaces_only_the_cursor_row() {
     let mut screen = Screen::default();
     let mut view = View::default();

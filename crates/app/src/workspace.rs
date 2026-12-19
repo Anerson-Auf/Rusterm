@@ -458,19 +458,40 @@ impl Workspace {
         let route = tab.route.clone();
         cx.spawn(async move |_, cx| {
             let mut pending = None;
+            let mut deadline = None;
             loop {
-                let event = match pending.take() {
-                    Some(event) => event,
-                    None => match events.recv().await {
-                        Ok(event) => event,
-                        Err(_) => break,
-                    },
+                let flush = match deadline {
+                    Some(at) => {
+                        terminal::Worker::update_due(
+                            at,
+                            &events,
+                            &mut pending,
+                            cx.background_executor(),
+                        )
+                        .await
+                    }
+                    None => false,
                 };
+                if !flush && pending.is_none() {
+                    pending = events.recv().await.ok();
+                }
                 let mut parse = None;
                 let (view, id) = route.owner();
                 let exists = view.update(cx, |this, cx| {
                     let visible = this.pane_visible(id);
                     let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == attempt) else {
+                        return false;
+                    };
+                    if flush {
+                        let screen = tab.screen.clone();
+                        parse = Some(cx.background_executor().spawn(async move {
+                            let start = std::time::Instant::now();
+                            let reply = screen.finish_update(visible);
+                            (reply, 0, start.elapsed(), None)
+                        }));
+                        return true;
+                    }
+                    let Some(event) = pending.take() else {
                         return false;
                     };
                     let redraw = this.active == Some(id)
@@ -538,7 +559,8 @@ impl Workspace {
                                 let count = packets.iter().map(|p| p.len() as u64).sum::<u64>();
                                 let start = std::time::Instant::now();
                                 let reply = screen.parse(packets, visible);
-                                (reply, count, start.elapsed())
+                                let deadline = screen.with(|s| s.update_deadline());
+                                (reply, count, start.elapsed(), deadline)
                             }));
                             return true;
                         }
@@ -571,7 +593,8 @@ impl Workspace {
                     break;
                 }
                 if let Some(task) = parse {
-                    let (reply, count, duration) = task.await;
+                    let (reply, count, duration, next_deadline) = task.await;
+                    deadline = next_deadline;
                     let (view, id) = route.owner();
                     let exists = view.update(cx, |this, cx| {
                         let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == attempt)
@@ -579,7 +602,9 @@ impl Workspace {
                             return false;
                         };
                         tab.metrics.parsed(count, duration);
-                        tab.send(reply);
+                        if !flush || !matches!(&pending, Some(Event::State(s)) if s.closed()) {
+                            tab.send(reply);
+                        }
                         if this.pane_visible(id) {
                             cx.notify();
                         }
@@ -588,7 +613,7 @@ impl Workspace {
                     if !matches!(exists, Ok(true)) {
                         break;
                     }
-                    if pending.is_none() || matches!(pending, Some(Event::Output(_))) {
+                    if !flush && (pending.is_none() || matches!(pending, Some(Event::Output(_)))) {
                         cx.background_executor()
                             .timer(Duration::from_millis(8))
                             .await;
