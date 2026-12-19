@@ -22,6 +22,14 @@ Check the pane, folder and name before confirming. Delete is permanent and only 
 
 Rusterm checks the source type, file size and available timestamps again before a change. It rejects links and local reparse points. Changes to a file with the same size and timestamp, or a replacement between the check and the operation, may go undetected. Refresh after a disconnect before retrying.
 
+## Copy a folder
+
+Open File actions next to a folder, choose Copy folder and check the destination shown from the other pane. Confirm to start. Rusterm scans the tree first, including hidden files and empty folders. It skips symbolic links, Windows reparse points and special files. After the copy, the result shows the target name and counts of copied files and skipped entries.
+
+The name conflict setting applies to the whole folder. Keep both creates a new folder such as `logs.v1 (1)`. Rusterm never merges trees. Each file uses the same temporary copy and final name checks as a single transfer. Stop and errors leave created folders and completed files in place. Refresh before retrying.
+
+A scan allows up to 100,000 entries including the root and skipped items, 64 levels below the root and 16 MiB of stored names and relative paths. Checks cannot prevent another process changing a path between a check and a file operation.
+
 ## Copy files
 
 Drag a file to the other pane or onto a folder in it. To copy multiple files, hold Ctrl as you select them, then drag the selection or use a direction button. Source files stay in place. Each tab copies its queue in order and stops on an error or cancellation. Files already copied stay at the destination.

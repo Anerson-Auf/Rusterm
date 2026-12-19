@@ -21,9 +21,11 @@ mod conflict;
 pub use conflict::{Conflict, CopyOutcome};
 mod directory;
 pub mod local;
+mod tree;
 pub use change::{Change, local_name};
 pub use directory::DirectoryReader;
 pub use local::UploadSource;
+pub use tree::{Direction, FolderCopy, FolderPlan};
 
 pub struct Files(SftpSession);
 

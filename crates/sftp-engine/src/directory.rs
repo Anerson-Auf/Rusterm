@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 #[cfg(test)]
 mod tests;
 
-pub struct DirectoryReader(RawSftpSession);
+pub struct DirectoryReader(pub(super) RawSftpSession);
 
 impl DirectoryReader {
     pub async fn connect(session: &SshSession) -> Result<Self> {
@@ -26,7 +26,27 @@ impl DirectoryReader {
         &self,
         directory: &str,
         cancel: &CancellationToken,
+        publish: impl FnMut(&str, &[Entry]),
+    ) -> Result<Listing> {
+        self.read(directory, cancel, publish, None).await
+    }
+
+    pub(super) async fn tree_entries(
+        &self,
+        directory: &str,
+        expected: &Entry,
+        cancel: &CancellationToken,
+    ) -> Result<Listing> {
+        self.read(directory, cancel, |_, _| {}, Some(expected))
+            .await
+    }
+
+    async fn read(
+        &self,
+        directory: &str,
+        cancel: &CancellationToken,
         mut publish: impl FnMut(&str, &[Entry]),
+        expected: Option<&Entry>,
     ) -> Result<Listing> {
         let resolved = tokio::select! {
             biased;
@@ -44,6 +64,17 @@ impl DirectoryReader {
             tr::invalid_remote_path()
         );
         ensure!(!cancel.is_cancelled(), tr::folder_stopped());
+        if let Some(expected) = expected {
+            ensure!(path == directory, tr::folder_changed());
+            let attrs = self.0.lstat(path).await?.attrs;
+            ensure!(
+                attrs.file_type().is_dir()
+                    && expected
+                        .stamp
+                        .is_none_or(|stamp| attrs.modified().ok() == Some(stamp)),
+                tr::folder_changed()
+            );
+        }
         let handle = self.0.opendir(path).await?.handle;
         let mut list = Listing {
             path: path.to_owned(),

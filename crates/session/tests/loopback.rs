@@ -12,8 +12,15 @@ use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshErr
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 
+#[path = "loopback/folders.rs"]
+mod folders;
+use std::sync::Mutex;
+
 #[derive(Default)]
-struct Server(HashMap<ChannelId, Option<Channel<Msg>>>);
+struct Server(
+    HashMap<ChannelId, Option<Channel<Msg>>>,
+    Arc<Mutex<folders::Disk>>,
+);
 
 impl server::Handler for Server {
     type Error = russh::Error;
@@ -85,7 +92,10 @@ impl server::Handler for Server {
         session.channel_success(id)?;
         russh_sftp::server::run(
             self.0.remove(&id).flatten().unwrap().into_stream(),
-            Directory::default(),
+            Directory {
+                disk: self.1.clone(),
+                listed: false,
+            },
         )
         .await;
         Ok(())
@@ -125,15 +135,15 @@ impl server::Handler for Server {
 #[derive(Default)]
 struct Directory {
     listed: bool,
-    files: HashMap<Vec<u8>, Vec<u8>>,
+    disk: Arc<Mutex<folders::Disk>>,
 }
 
 impl Directory {
     fn attrs(&self, id: u32, name: &[u8]) -> Result<Attrs, StatusCode> {
-        let file = self.files.get(name).ok_or(StatusCode::NoSuchFile)?;
-        let mut attrs = FileAttributes::empty();
-        attrs.size = Some(file.len() as u64);
-        Ok(Attrs { id, attrs })
+        Ok(Attrs {
+            id,
+            attrs: self.disk.lock().unwrap().attrs(name)?,
+        })
     }
 }
 fn ok(id: u32) -> Status {
@@ -150,24 +160,27 @@ impl russh_sftp::server::Handler for Directory {
     fn unimplemented(&self) -> StatusCode {
         StatusCode::OpUnsupported
     }
-    async fn realpath(&mut self, id: u32, _: SftpString) -> Result<Name, StatusCode> {
+    async fn realpath(&mut self, id: u32, path: SftpString) -> Result<Name, StatusCode> {
         Ok(Name {
             id,
-            files: vec![File::dummy("/")],
+            files: vec![File::dummy(if path == "." { "/".into() } else { path })],
         })
     }
-    async fn opendir(&mut self, id: u32, _: SftpString) -> Result<Handle, StatusCode> {
+    async fn opendir(&mut self, id: u32, path: SftpString) -> Result<Handle, StatusCode> {
         self.listed = false;
         Ok(Handle {
             id,
-            handle: "dir".into(),
+            handle: path.into_bytes().into(),
         })
     }
-    async fn readdir(&mut self, id: u32, _: SftpHandle) -> Result<Name, StatusCode> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
         if self.listed {
             return Err(StatusCode::Eof);
         }
         self.listed = true;
+        if handle.as_bytes() != b"/" {
+            return self.disk.lock().unwrap().listing(id, handle.as_bytes());
+        }
         let mut home = File::dummy("home");
         home.attrs.permissions = Some(0o040755);
         Ok(Name {
@@ -186,6 +199,17 @@ impl russh_sftp::server::Handler for Directory {
         }
         self.attrs(id, path.as_bytes())
     }
+    async fn mkdir(
+        &mut self,
+        id: u32,
+        path: SftpString,
+        _: FileAttributes,
+    ) -> Result<Status, StatusCode> {
+        if !self.disk.lock().unwrap().dirs.insert(path.into_bytes()) {
+            return Err(StatusCode::Failure);
+        }
+        Ok(ok(id))
+    }
     async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
         self.attrs(id, path.as_bytes())
     }
@@ -202,7 +226,11 @@ impl russh_sftp::server::Handler for Directory {
         if flags.contains(OpenFlags::CREATE) {
             assert!(flags.contains(OpenFlags::EXCLUDE));
             assert!(path.to_str().unwrap().ends_with(".part"));
-            self.files.insert(path.as_bytes().to_vec(), Vec::new());
+            self.disk
+                .lock()
+                .unwrap()
+                .files
+                .insert(path.as_bytes().to_vec(), Vec::new());
         }
         Ok(Handle {
             id,
@@ -216,7 +244,8 @@ impl russh_sftp::server::Handler for Directory {
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, StatusCode> {
-        let file = self
+        let mut disk = self.disk.lock().unwrap();
+        let file = disk
             .files
             .get_mut(handle.as_bytes())
             .ok_or(StatusCode::NoSuchFile)?;
@@ -231,7 +260,8 @@ impl russh_sftp::server::Handler for Directory {
         offset: u64,
         len: u32,
     ) -> Result<Data, StatusCode> {
-        let file = self
+        let disk = self.disk.lock().unwrap();
+        let file = disk
             .files
             .get(handle.as_bytes())
             .ok_or(StatusCode::NoSuchFile)?;
@@ -250,15 +280,19 @@ impl russh_sftp::server::Handler for Directory {
         old: SftpString,
         new: SftpString,
     ) -> Result<Status, StatusCode> {
-        let file = self
+        let mut disk = self.disk.lock().unwrap();
+        let file = disk
             .files
             .remove(old.as_bytes())
             .ok_or(StatusCode::NoSuchFile)?;
-        assert!(self.files.insert(new.into_bytes(), file).is_none());
+        assert!(disk.files.insert(new.into_bytes(), file).is_none());
         Ok(ok(id))
     }
     async fn remove(&mut self, id: u32, path: SftpString) -> Result<Status, StatusCode> {
-        self.files
+        self.disk
+            .lock()
+            .unwrap()
+            .files
             .remove(path.as_bytes())
             .ok_or(StatusCode::NoSuchFile)?;
         Ok(ok(id))

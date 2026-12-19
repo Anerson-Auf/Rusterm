@@ -19,7 +19,7 @@ pub fn absolute(path: &Path) -> bool {
     path.is_absolute()
 }
 
-fn check_links(m: &fs::Metadata) -> Result<()> {
+pub(super) fn check_links(m: &fs::Metadata) -> Result<()> {
     ensure!(!m.is_symlink(), tr::item_changed());
     #[cfg(windows)]
     {
@@ -74,6 +74,13 @@ impl UploadSource {
         let meta = source.inspect_path()?;
         source.expected = Some((meta.len(), meta.modified()?));
         Ok(source)
+    }
+
+    pub(super) fn from_scan(path: PathBuf, size: u64, stamp: SystemTime) -> Self {
+        Self {
+            path,
+            expected: Some((size, stamp)),
+        }
     }
 
     pub fn path(&self) -> &Path {

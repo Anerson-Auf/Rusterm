@@ -11,6 +11,7 @@ enum Mode {
     Folder,
     Rename,
     Move,
+    Copy,
     Delete,
 }
 
@@ -21,6 +22,7 @@ impl Mode {
             Self::Folder => tr::new_folder(),
             Self::Rename => tr::rename_item(),
             Self::Move => tr::move_item(),
+            Self::Copy => tr::copy_folder(),
             Self::Delete => tr::delete_item(),
         }
     }
@@ -31,6 +33,7 @@ impl Mode {
             Self::Folder => "create-folder",
             Self::Rename => "rename-item",
             Self::Move => "move-item",
+            Self::Copy => "copy-folder",
             Self::Delete => "delete-item",
         }
     }
@@ -39,6 +42,7 @@ impl Mode {
 pub(super) struct Draft {
     side: Side,
     directory: String,
+    other: Option<String>,
     item: Option<Entry>,
     mode: Mode,
     focus: FocusHandle,
@@ -61,6 +65,23 @@ impl Draft {
             Mode::Rename => Change::Rename(self.item?, value),
             Mode::Move => Change::Move(self.item?, value),
             Mode::Delete => Change::Delete(self.item?),
+            Mode::Copy => return None,
+        })
+    }
+
+    fn copy(&self, files: &Browser) -> Option<FolderCopy> {
+        let item = self.item.clone().filter(|item| item.directory)?;
+        let (side, direction) = match self.side {
+            Side::Local => (Side::Remote, Direction::Upload),
+            Side::Remote => (Side::Local, Direction::Download),
+        };
+        if files.directory(side)? != self.other.as_deref()? {
+            return None;
+        }
+        Some(FolderCopy {
+            item,
+            local: files.local.path.clone()?,
+            direction,
         })
     }
 
@@ -108,6 +129,13 @@ impl Workspace {
         files.draft = Some(Draft {
             side,
             directory,
+            other: files
+                .directory(if side == Side::Local {
+                    Side::Remote
+                } else {
+                    Side::Local
+                })
+                .map(str::to_owned),
             item,
             mode,
             focus: cx.focus_handle(),
@@ -138,12 +166,12 @@ impl Workspace {
         files.name.update(cx, |field, cx| {
             field.set_placeholder(draft.hint(), w, cx);
             field.set_value(value, w, cx);
-            if mode != Mode::Delete {
+            if !matches!(mode, Mode::Delete | Mode::Copy) {
                 field.focus(w, cx);
                 field.select_all(w, cx);
             }
         });
-        if mode == Mode::Delete {
+        if matches!(mode, Mode::Delete | Mode::Copy) {
             draft.focus.focus(w, cx);
         }
         cx.notify();
@@ -178,6 +206,17 @@ impl Workspace {
         cx.notify();
         if files.busy() || draft.mode != expected || !draft.current(files) {
             files.status = Some(Notice::Error(tr::item_changed().into()));
+            return;
+        }
+        if expected == Mode::Copy {
+            if let Some(copy) = draft.copy(files) {
+                files.queue.current = Some(copy.item.name.clone());
+                let path = files.path();
+                tab.request(path, FileAction::CopyFolder(copy));
+            } else {
+                files.status = Some(Notice::Error(tr::folder_changed().into()));
+            }
+            self.focus.focus(w, cx);
             return;
         }
         let side = draft.side;
@@ -260,11 +299,15 @@ impl Workspace {
     pub(super) fn change_panel(&self, files: &Browser, draft: &Draft, cx: &Context<Self>) -> Div {
         let mode = draft.mode;
         let deleting = mode == Mode::Delete;
-        let tabs: &[Mode] = if draft.item.is_some() {
-            &[Mode::Rename, Mode::Move, Mode::Delete]
-        } else {
-            &[Mode::Folder, Mode::File]
-        };
+        let copying = mode == Mode::Copy;
+        let tabs: &[Mode] =
+            if draft.item.as_ref().is_some_and(|item| item.directory) && draft.other.is_some() {
+                &[Mode::Rename, Mode::Move, Mode::Copy, Mode::Delete]
+            } else if draft.item.is_some() {
+                &[Mode::Rename, Mode::Move, Mode::Delete]
+            } else {
+                &[Mode::Folder, Mode::File]
+            };
         let heading = if draft.side == Side::Local {
             tr::computer()
         } else {
@@ -323,7 +366,22 @@ impl Workspace {
                             )
                     })),
             );
-        if deleting {
+        if copying {
+            editor = editor
+                .child(muted(cx).child(if draft.side == Side::Local {
+                    tr::to_server()
+                } else {
+                    tr::to_computer()
+                }))
+                .child(
+                    div().id("copy-destination").overflow_x_scroll().child(
+                        div()
+                            .whitespace_nowrap()
+                            .child(draft.other.clone().unwrap_or_default()),
+                    ),
+                )
+                .child(muted(cx).child(tr::folder_copy_hint()));
+        } else if deleting {
             let prompt = if draft.item.as_ref().is_some_and(|e| e.directory) {
                 tr::confirm_delete_folder()
             } else {
@@ -375,12 +433,16 @@ impl Workspace {
                         .child(
                             Button::new(if deleting {
                                 "confirm-delete"
+                            } else if copying {
+                                "confirm-folder-copy"
                             } else {
                                 "save-change"
                             })
                             .small()
                             .label(if deleting {
                                 tr::delete_item()
+                            } else if copying {
+                                tr::copy_folder()
                             } else {
                                 tr::save()
                             })

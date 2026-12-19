@@ -14,6 +14,11 @@ pub enum CopyOutcome {
     Copied,
     Skipped,
     Renamed(String),
+    Folder {
+        name: String,
+        files: usize,
+        omitted: usize,
+    },
 }
 
 impl CopyOutcome {
@@ -21,7 +26,7 @@ impl CopyOutcome {
         match self {
             Self::Copied => Some(original),
             Self::Skipped => None,
-            Self::Renamed(name) => Some(name),
+            Self::Renamed(name) | Self::Folder { name, .. } => Some(name),
         }
     }
 }
@@ -30,6 +35,16 @@ impl Conflict {
     pub(super) async fn resolve<F: Future<Output = Result<bool>>>(
         self,
         name: &str,
+        cancel: &CancellationToken,
+        occupied: impl FnMut(String) -> F,
+    ) -> Result<CopyOutcome> {
+        self.choose(name, false, cancel, occupied).await
+    }
+
+    pub(super) async fn choose<F: Future<Output = Result<bool>>>(
+        self,
+        name: &str,
+        directory: bool,
         cancel: &CancellationToken,
         mut occupied: impl FnMut(String) -> F,
     ) -> Result<CopyOutcome> {
@@ -44,7 +59,7 @@ impl Conflict {
             }
             let point = name
                 .rfind('.')
-                .filter(|i| *i != 0 && *i + 1 < name.len())
+                .filter(|i| !directory && *i != 0 && *i + 1 < name.len())
                 .unwrap_or(name.len());
             let (stem, extension) = name.split_at(point);
             for index in 1..=100 {

@@ -52,6 +52,7 @@ pub enum FileAction {
     Change(rusterm_sftp_engine::Change),
     Upload(rusterm_sftp_engine::UploadSource),
     Download(String, PathBuf),
+    CopyFolder(rusterm_sftp_engine::FolderCopy),
 }
 
 struct FolderQuery {

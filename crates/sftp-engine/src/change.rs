@@ -37,7 +37,7 @@ impl Files {
         Ok(path)
     }
 
-    async fn check_item(&self, path: &str, expected: &Entry) -> Result<()> {
+    pub(super) async fn check_item(&self, path: &str, expected: &Entry) -> Result<()> {
         let meta = self.0.symlink_metadata(path).await?;
         let kind = meta.file_type();
         let same = if expected.directory {

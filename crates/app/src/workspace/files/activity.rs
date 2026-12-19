@@ -43,6 +43,16 @@ impl Activity {
                 ),
                 true,
             ),
+            FileAction::CopyFolder(copy) => {
+                let local = copy.local.display();
+                let upload = copy.direction == Direction::Upload;
+                let route = if upload {
+                    format!("{local}  →  {remote}")
+                } else {
+                    format!("{remote}  →  {local}")
+                };
+                (copy.item.name.clone(), route, upload)
+            }
             FileAction::Download(name, dest) => (
                 name.clone(),
                 format!("{remote}  →  {}", dest.display()),
