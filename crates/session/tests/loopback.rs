@@ -12,6 +12,8 @@ use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshErr
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 
+#[path = "loopback/batch.rs"]
+mod batch;
 #[path = "loopback/folders.rs"]
 mod folders;
 #[path = "loopback/relay.rs"]
@@ -104,7 +106,7 @@ impl server::Handler for Server {
             self.0.remove(&id).flatten().unwrap().into_stream(),
             Directory {
                 disk: self.1.clone(),
-                listed: false,
+                ..Default::default()
             },
         )
         .await;
@@ -153,6 +155,7 @@ impl server::Handler for Server {
 #[derive(Default)]
 struct Directory {
     listed: bool,
+    remaining: std::vec::IntoIter<File>,
     disk: Arc<Mutex<folders::Disk>>,
 }
 
@@ -188,6 +191,8 @@ impl russh_sftp::server::Handler for Directory {
         if path.as_bytes() == b"/inbox" {
             return Err(StatusCode::PermissionDenied);
         }
+        self.disk.lock().unwrap().opens += 1;
+        self.remaining = Default::default();
         self.listed = false;
         Ok(Handle {
             id,
@@ -195,13 +200,24 @@ impl russh_sftp::server::Handler for Directory {
         })
     }
     async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
+        if handle.as_bytes() != b"/" {
+            if !self.listed {
+                self.listed = true;
+                let reply = self.disk.lock().unwrap().listing(id, handle.as_bytes())?;
+                self.remaining = reply.files.into_iter();
+            }
+            if self.remaining.len() == 0 {
+                return Err(StatusCode::Eof);
+            }
+            return Ok(Name {
+                id,
+                files: self.remaining.by_ref().take(256).collect(),
+            });
+        }
         if self.listed {
             return Err(StatusCode::Eof);
         }
         self.listed = true;
-        if handle.as_bytes() != b"/" {
-            return self.disk.lock().unwrap().listing(id, handle.as_bytes());
-        }
         let mut home = File::dummy("home");
         home.attrs.permissions = Some(0o040755);
         Ok(Name {
