@@ -510,6 +510,14 @@ labels! {
     no_eligible_devices: "No devices ready. Sign in to new devices over SSH first.", "Нет адресов для запуска. Для новых устройств сначала войди по SSH.";
     confirm_commands: "Run commands on these devices?", "Выполнить команды на оборудовании?";
     run: "Run", "Выполнить";
+    device_history: "Last check", "Прошлая проверка";
+    device_history_open: "Replace this list and clear the sign-in fields and commands?", "Заменить список, очистить данные входа и команды?";
+    device_history_none: "No check saved yet.", "Сохранённых проверок нет.";
+    device_history_loaded: "Results restored. Review uncertain commands before starting a new check.", "Результаты загружены. Проверь команды с неизвестным результатом перед новым запуском.";
+    device_history_error: "Cannot save or read the device report. Check the last result before retrying.", "Не удалось записать или прочитать отчёт. Перед повтором проверь результат на устройстве.";
+    device_history_busy: "Another window is checking devices. Try again when it finishes.", "Проверка идёт в другом окне. Дождись её завершения.";
+    device_history_stale: "A newer report exists. Open Last check before continuing.", "Есть более свежий отчёт. Открой прошлую проверку перед продолжением.";
+    device_history_replace: "This check replaces the last local report with device names, IP addresses, times and results.", "Проверка заменит последний локальный отчёт. В нём сохранятся имена устройств, IP-адреса, время и результаты.";
     check_schedule: "One device at a time, 2 seconds apart. Retry offline devices after 30 seconds.", "По одному устройству, пауза 2 с. Повтор недоступных через 30 с.";
     verify_profile: "Open profile and verify the host key", "Открыть профиль и сверить ключ";
     reading: "Reading…", "Чтение…";

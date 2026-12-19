@@ -43,11 +43,7 @@ impl Filter {
     }
 }
 
-pub(super) struct Row {
-    pub device: Device,
-    pub status: Status,
-    updated: Option<SystemTime>,
-}
+pub(super) use equipment::history::Row;
 
 #[derive(Default)]
 pub(super) struct Results {
@@ -104,6 +100,7 @@ impl Equipment {
         devices: impl Iterator<Item = (Device, Status)>,
     ) {
         self.results = Results::default();
+        self.revision = None;
         self.rows = devices
             .map(|(device, status)| Row {
                 device,

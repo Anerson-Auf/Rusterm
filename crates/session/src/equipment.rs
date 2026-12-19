@@ -17,6 +17,7 @@ use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
+pub mod history;
 pub mod report;
 
 pub const RETRY_INTERVAL: Duration = Duration::from_secs(30);
@@ -197,7 +198,7 @@ pub fn import(path: &Path) -> Result<Vec<Device>> {
     Ok(inventory.devices)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Status {
     Pending,
     Connecting,
@@ -276,13 +277,35 @@ impl Check {
 
 type Updates = tokio::sync::mpsc::Sender<(usize, Status)>;
 
+struct Progress<'a> {
+    updates: &'a Updates,
+    journal: Option<history::Journal>,
+}
+
+impl Progress<'_> {
+    async fn send(&mut self, index: usize, status: Status) -> Result<()> {
+        // Commit the command number before exec. After a crash it requires manual review.
+        if let Some(journal) = self.journal.take() {
+            self.journal = Some(
+                tokio::task::spawn_blocking(move || {
+                    journal.record(index, status)?;
+                    anyhow::Ok(journal)
+                })
+                .await??,
+            );
+        }
+        self.updates.send((index, status)).await?;
+        Ok(())
+    }
+}
+
 async fn check(
     job: &Check,
     password: &str,
     commands: &[String],
-    updates: &Updates,
+    progress: &mut Progress<'_>,
     stop: &CancellationToken,
-) -> Status {
+) -> Result<Status> {
     let cfg = Config {
         host: job.profile.host.clone(),
         port: job.profile.port,
@@ -300,21 +323,15 @@ async fn check(
     };
     let session = match SshSession::connect(cfg).await {
         Ok(session) => session,
-        Err(error) if error.is_network_connect_error() => return Status::Offline,
-        Err(SshError::ConnectionFailed(_)) => return Status::HandshakeFailed,
+        Err(error) if error.is_network_connect_error() => return Ok(Status::Offline),
+        Err(SshError::ConnectionFailed(_)) => return Ok(Status::HandshakeFailed),
         Err(SshError::HostKeyChanged { .. } | SshError::UnknownHost(_)) => {
-            return Status::ChangedKey;
+            return Ok(Status::ChangedKey);
         }
-        Err(_) => return Status::AuthFailed,
+        Err(_) => return Ok(Status::AuthFailed),
     };
     for (i, command) in commands.iter().enumerate() {
-        if updates
-            .send((job.index, Status::Executing(i + 1)))
-            .await
-            .is_err()
-        {
-            return Status::Uncertain(i + 1);
-        }
+        progress.send(job.index, Status::Executing(i + 1)).await?;
         let mut output = BufferedSink::with_limit(256 * 1024);
         let result = timeout(
             Duration::from_secs(30),
@@ -322,53 +339,90 @@ async fn check(
         )
         .await;
         let Ok(Ok(done)) = result else {
-            return Status::Uncertain(i + 1);
+            return Ok(Status::Uncertain(i + 1));
         };
         if done.success() {
             continue;
         }
-        return match (&done.termination, done.exit_status()) {
+        return Ok(match (&done.termination, done.exit_status()) {
             (CommandTermination::CommandRejected, _) => Status::ExecRejected(i + 1),
             (CommandTermination::Completed, Some(code)) if code != 0 => {
                 Status::CommandFailed(i + 1, code)
             }
             _ => Status::Uncertain(i + 1),
-        };
+        });
     }
-    Status::Checked
+    Ok(Status::Checked)
 }
 
 pub async fn run(
-    mut jobs: Vec<Check>,
+    jobs: Vec<Check>,
     password: String,
     commands: Vec<String>,
     updates: Updates,
     stop: CancellationToken,
 ) {
+    let _ = drive(
+        jobs,
+        Zeroizing::new(password),
+        commands,
+        updates,
+        stop,
+        None,
+    )
+    .await;
+}
+
+pub async fn run_recorded(
+    jobs: Vec<Check>,
+    password: String,
+    commands: Vec<String>,
+    updates: Updates,
+    stop: CancellationToken,
+    history: history::History,
+    snapshot: history::Snapshot,
+) -> Result<String> {
     let password = Zeroizing::new(password);
+    ensure!(
+        !password.is_empty() && !commands.is_empty(),
+        tr::missing_credentials()
+    );
+    snapshot.validate(&jobs)?;
+    let (journal, revision) =
+        tokio::task::spawn_blocking(move || history.begin(snapshot)).await??;
+    drive(jobs, password, commands, updates, stop, Some(journal)).await?;
+    Ok(revision)
+}
+
+async fn drive(
+    mut jobs: Vec<Check>,
+    password: Zeroizing<String>,
+    commands: Vec<String>,
+    updates: Updates,
+    stop: CancellationToken,
+    journal: Option<history::Journal>,
+) -> Result<()> {
     if password.is_empty() || commands.is_empty() {
-        return;
+        return Ok(());
     }
+    let mut progress = Progress {
+        updates: &updates,
+        journal,
+    };
     let rounds = async {
         while !jobs.is_empty() {
             let mut retry = Vec::new();
-            let mut first = true;
-            for job in jobs {
-                if !first {
+            for (index, job) in jobs.into_iter().enumerate() {
+                if index != 0 {
                     sleep(Duration::from_secs(2)).await;
                 }
-                first = false;
-                if updates.send((job.index, Status::Connecting)).await.is_err() {
-                    return;
-                }
-                let status = check(&job, &password, &commands, &updates, &stop).await;
-                if updates.send((job.index, status)).await.is_err() {
-                    return;
-                }
+                progress.send(job.index, Status::Connecting).await?;
+                let status = check(&job, &password, &commands, &mut progress, &stop).await?;
+                progress.send(job.index, status).await?;
                 match status {
                     Status::Offline => retry.push(job),
                     Status::Checked => {}
-                    _ => return,
+                    _ => return Ok(()),
                 }
             }
             jobs = retry;
@@ -376,6 +430,7 @@ pub async fn run(
                 sleep(RETRY_INTERVAL).await;
             }
         }
+        Ok(())
     };
-    tokio::select! {biased; _=stop.cancelled()=>{}, _=updates.closed()=>{}, _=rounds=>{}}
+    tokio::select! {biased; _=stop.cancelled()=>Ok(()), _=updates.closed()=>Ok(()), result=rounds=>result}
 }

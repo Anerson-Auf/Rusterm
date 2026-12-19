@@ -2,6 +2,102 @@ use super::{Equipment, Filter, Pass, Status, Workspace, equipment::Device, expor
 use gpui_kit::{AppContext, TestAppContext, base::Root, px, size, test::TestWindowExt};
 use rusterm_session::Profiles;
 
+#[gpui_kit::test]
+fn last_check_restores_all_rows_without_reopening_a_connection(cx: &mut TestAppContext) {
+    use crate::workspace::tests::ssh::{first, serve, wait};
+    use rusterm_session::equipment::{
+        Check,
+        history::{Row, Snapshot},
+        run_recorded,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (port, pin) = rt.block_on(serve(None, 1, None));
+    let device = Device {
+        ip: "127.0.0.1".parse().unwrap(),
+        name: "Router".into(),
+    };
+    let mut profile = device.profile("test");
+    profile.port = port;
+    let profiles: Profiles = serde_json::from_value(serde_json::json!({
+        "recent":[profile],"known":{(profile.endpoint()):pin},
+        "accounts":[[profile.endpoint(),profile.user]]
+    }))
+    .unwrap();
+    let history = Profiles::open_with_store(temp.path(), None)
+        .unwrap()
+        .writer
+        .unwrap()
+        .device_history()
+        .unwrap();
+    let mut rows = vec![Row {
+        device,
+        status: Status::Pending,
+        updated: None,
+    }];
+    rows.extend((1..5000u32).map(|i| Row {
+        device: Device {
+            ip: std::net::Ipv4Addr::from(0xc0000200 + i).into(),
+            name: format!("Узел {i}"),
+        },
+        status: if i == 4999 {
+            Status::Uncertain(2)
+        } else {
+            Status::Checked
+        },
+        updated: None,
+    }));
+    let (updates, _receiver) = tokio::sync::mpsc::channel(8);
+    let revision = rt
+        .block_on(run_recorded(
+            vec![Check::new(0, profile, &profiles).unwrap()],
+            "test".into(),
+            vec!["check".into()],
+            updates,
+            Default::default(),
+            history,
+            Snapshot {
+                rows,
+                revision: None,
+            },
+        ))
+        .unwrap();
+    let (view, handle) = first(
+        cx,
+        Profiles::open_with_store(temp.path(), None).unwrap(),
+        &rt,
+    );
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("equipment", cx);
+        w.render_frame(cx);
+        w.click("last-check", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| !v.equipment.importing);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let equipment = &view.read(cx).equipment;
+        assert_eq!(equipment.revision.as_ref(), Some(&revision));
+        assert_eq!(equipment.rows.len(), 5000);
+        assert!(equipment.rows[0].updated.is_some());
+        assert_eq!(equipment.rows[0].status, Status::ExecRejected(1));
+        assert!(!equipment.results.eligible && !equipment.running());
+        assert!(equipment.commands.read(cx).value().is_empty());
+        assert!(equipment.password.read(cx).value().is_empty());
+        assert!(equipment.user.read(cx).value().is_empty());
+        assert!(w.try_find(("device-ssh", 4999usize)).is_none());
+        w.click("devices-issues", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).equipment.results.indices, [0, 4999]);
+        assert!(w.find(("device-ssh", 4999usize)).visible());
+    })
+    .unwrap();
+}
+
 fn populate(e: &mut Equipment) {
     e.replace_devices((0..5000u32).map(|i| {
         (
