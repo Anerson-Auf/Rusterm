@@ -136,6 +136,7 @@ impl Workspace {
             && self.shortcuts.is_none()
             && self.settings.is_none()
             && self.diagnostics.is_none()
+            && self.overview.is_none()
     }
 
     pub(super) fn commands_allowed(&self) -> bool {

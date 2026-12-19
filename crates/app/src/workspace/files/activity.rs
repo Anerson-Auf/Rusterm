@@ -1,6 +1,9 @@
 use super::*;
 use std::collections::VecDeque;
 
+mod overview;
+pub(in crate::workspace) use overview::Overview;
+
 #[derive(Default)]
 pub(super) struct Activity {
     current: Option<Transfer>,
@@ -125,6 +128,9 @@ impl Browser {
 
 impl Workspace {
     pub(in crate::workspace) fn show_transfers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.all_queues(w, cx) {
+            return;
+        }
         let available =
             |t: &&Tab| t.state.ready() && t.profile.is_some() && t.files.has_transfers();
         let Some(id) = self
@@ -143,6 +149,10 @@ impl Workspace {
         else {
             return;
         };
+        self.show_queue(id, w, cx);
+    }
+
+    fn show_queue(&mut self, id: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.switch(Some(id), w, cx);
         self.set_layout(Layout::Files, w, cx);
         self.file_layout.set_collapsed(false);
