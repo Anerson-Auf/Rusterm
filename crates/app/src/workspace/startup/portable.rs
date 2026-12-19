@@ -11,6 +11,12 @@ fn capture(workspace: &Workspace, w: &Window) -> Option<SavedWindow> {
             b.size.height.into(),
         ],
         layout: workspace.capture_layout()?,
+        tunnels: workspace
+            .tabs
+            .iter()
+            .enumerate()
+            .flat_map(|(index, tab)| tab.tunnels.snapshot(index))
+            .collect(),
     })
 }
 

@@ -21,9 +21,34 @@ struct Entry {
 pub(super) struct List {
     entries: Vec<Entry>,
     serial: usize,
+    presets: Vec<Rule>,
 }
 
 impl List {
+    pub(super) fn restore(&mut self, rule: Rule) {
+        if self.presets.len() < LIMIT && rule.valid() && !self.presets.contains(&rule) {
+            self.presets.push(rule);
+        }
+    }
+
+    pub(super) fn snapshot(&self, tab: usize) -> Vec<rusterm_session::layout::SavedTunnel> {
+        let mut rules = Vec::new();
+        let running = self
+            .entries
+            .iter()
+            .filter(|e| !e.stopping && matches!(e.tunnel.status().phase, Phase::Listening(_)))
+            .map(|e| &e.rule);
+        for rule in running.chain(&self.presets) {
+            if rules.len() < LIMIT && !rules.contains(rule) {
+                rules.push(rule.clone());
+            }
+        }
+        rules
+            .into_iter()
+            .map(|rule| rusterm_session::layout::SavedTunnel { tab, rule })
+            .collect()
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
     }
@@ -137,6 +162,52 @@ impl Workspace {
             self.focus.focus(w, cx);
         }
         cx.notify();
+    }
+
+    fn review_preset(
+        &mut self,
+        session: SessionId,
+        index: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(rule) = self
+            .current()
+            .filter(|tab| tab.session.id == session && tab.shell_ready())
+            .and_then(|tab| tab.tunnels.presets.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        let Some(panel) = self
+            .forwarding
+            .as_mut()
+            .filter(|panel| panel.session == session && panel.review.is_none())
+        else {
+            return;
+        };
+        panel.kind = match &rule.mode {
+            Mode::Local { host, port } => {
+                panel
+                    .host
+                    .update(cx, |f, cx| f.set_value(host.clone(), w, cx));
+                panel
+                    .target
+                    .update(cx, |f, cx| f.set_value(port.to_string(), w, cx));
+                Kind::Local
+            }
+            Mode::Remote { port } => {
+                panel
+                    .target
+                    .update(cx, |f, cx| f.set_value(port.to_string(), w, cx));
+                Kind::Remote
+            }
+            Mode::Socks5 => Kind::Socks,
+        };
+        panel
+            .listen
+            .update(cx, |f, cx| f.set_value(rule.listen.to_string(), w, cx));
+        self.review_tunnel(w, cx);
     }
 
     fn review_tunnel(&mut self, w: &mut Window, cx: &mut Context<Self>) {

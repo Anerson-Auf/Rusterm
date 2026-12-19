@@ -169,6 +169,7 @@ fn opening_a_workspace_keeps_existing_sessions_and_restores_inactive_windows(
         .unwrap();
     let (source, handle) = first(cx, Profiles::default(), &rt);
     let make = |n: usize| SavedWindow {
+        tunnels: vec![],
         bounds: [-20_000., 50., 830., 610.],
         layout: Layout {
             tabs: (0..n).map(|_| Tab::Local).collect(),
