@@ -161,6 +161,7 @@ pub struct Workspace {
     forwarding: Option<tunnels::Panel>,
     snippets: Option<snippets::Library>,
     broadcast: Option<broadcast::Composer>,
+    text_editor: Option<files::editor::Editor>,
     shortcuts: Option<shortcuts::Editor>,
     startup: startup::Startup,
     form: connect::Form,
@@ -233,6 +234,7 @@ impl Workspace {
             forwarding: None,
             snippets: None,
             broadcast: None,
+            text_editor: None,
             shortcuts: None,
             startup: Default::default(),
             runtime,
@@ -254,6 +256,10 @@ impl Workspace {
         window.on_window_should_close(cx, move |window, cx| {
             view.update(cx, |this, cx| {
                 if this.shutting_down || this.windows.opening() {
+                    return false;
+                }
+                if this.text_editor.is_some() {
+                    this.close_text(false, window, cx);
                     return false;
                 }
                 if !this.has_sessions() {
@@ -278,7 +284,10 @@ impl Workspace {
                 cx.spawn_in(window, async move |view, cx| {
                     if matches!(answer.await, Ok(1)) {
                         let _ = view.update_in(cx, |this, w, cx| {
-                            if !this.shutting_down && !this.windows.opening() {
+                            if !this.shutting_down
+                                && !this.windows.opening()
+                                && this.text_editor.is_none()
+                            {
                                 this.close_window(w, cx);
                             }
                         });
@@ -301,7 +310,8 @@ impl Workspace {
     }
 
     fn has_sessions(&self) -> bool {
-        (self.windows.alone() && self.manager.active() > 0)
+        self.text_editor.is_some()
+            || (self.windows.alone() && self.manager.active() > 0)
             || self.equipment.running()
             || self.tabs.iter().any(|t| !t.state.closed())
     }
@@ -671,6 +681,10 @@ impl Workspace {
         if self.editor.is_some() {
             return;
         }
+        if self.text_editor.is_some() {
+            self.text_keys(event, w, cx);
+            return;
+        }
         if self.broadcast.is_some() {
             self.broadcast_keys(event, w, cx);
             return;
@@ -787,7 +801,9 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.filter_commands(cx);
         let show_navigation = self.in_workspace();
-        let content = if let Some(form) = &self.broadcast {
+        let content = if let Some(editor) = &self.text_editor {
+            self.text_page(editor, cx).into_any_element()
+        } else if let Some(form) = &self.broadcast {
             self.broadcast_page(form, cx).into_any_element()
         } else if let Some(library) = &self.snippets {
             self.snippet_page(library, cx).into_any_element()

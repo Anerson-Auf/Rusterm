@@ -1,0 +1,254 @@
+use super::{
+    AnyWindowHandle, AppContext, Entity, FileAction, Layout, Notice, Profile, Profiles, Target,
+    Workspace, tr,
+};
+use crate::workspace::tests::ssh::{first, serve, text::Disk, wait};
+use gpui_kit::{TestAppContext, test::TestWindowExt};
+
+fn settled(v: &Workspace) -> bool {
+    v.text_editor.as_ref().is_some_and(|p| !p.busy)
+}
+
+fn open(
+    cx: &mut TestAppContext,
+    posix: bool,
+    context_menu: bool,
+) -> (
+    tokio::runtime::Runtime,
+    Disk,
+    Entity<Workspace>,
+    AnyWindowHandle,
+) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let disk = Disk::new(posix);
+    let (port, pin) = rt.block_on(serve(None, 1, Some(disk.clone())));
+    let (view, handle) = first(cx, Profiles::default(), &rt);
+    cx.update_window(handle, |_, w, cx| {
+        let target = Target::Ssh {
+            profile: Profile {
+                host: "127.0.0.1".into(),
+                port,
+                user: "ops".into(),
+                key: None,
+            },
+            secret: String::new(),
+            pin: Some(pin),
+        };
+        view.update(cx, |v, cx| v.start(target, w, cx));
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| {
+        v.current().is_some_and(|t| t.state.ready())
+    });
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            let tab = v.current_mut().unwrap();
+            tab.files.layout = Layout::Files;
+            tab.request(".".into(), FileAction::List);
+            cx.notify();
+        })
+    });
+    wait(cx, &rt, &view, |v| {
+        let files = &v.current().unwrap().files;
+        if let Some(Notice::Error(error)) = &files.status {
+            panic!("{error}")
+        }
+        files.list.is_some()
+    });
+    cx.update_window(handle, |_, w, cx| {
+        let files = &view.read(cx).current().unwrap().files;
+        let list = files.list.as_ref().unwrap();
+        assert_eq!(list.entries.len(), 1);
+        assert_eq!(list.entries[0].name, "app.txt");
+        w.render_frame(cx);
+        if context_menu {
+            let id = view.read(cx).current().unwrap().session.id.0;
+            let name = gpui_kit::SharedString::from(format!("{id}-remote-app.txt"));
+            w.right_click(name, cx);
+        } else {
+            w.click(("remote-actions", 0usize), cx);
+            w.render_frame(cx);
+            w.click("remote-edit-text", cx);
+        }
+    })
+    .unwrap();
+    if context_menu {
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.within("popup-menu").click(2usize, cx);
+        })
+        .unwrap();
+    }
+    wait(cx, &rt, &view, settled);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        assert!(panel.error.is_none(), "{:?}", panel.error);
+        assert_eq!(panel.field.read(cx).value().as_ref(), "first\n");
+        assert!(!panel.modified(cx));
+        w.press("ctrl-a", cx);
+        w.input("second", cx);
+        w.press("enter", cx);
+        w.input("третья", cx);
+    })
+    .unwrap();
+    (rt, disk, view, handle)
+}
+
+#[gpui_kit::test]
+fn edit_over_ssh_preserves_permissions_and_refreshes_the_folder(cx: &mut TestAppContext) {
+    let (rt, disk, view, handle) = open(cx, true, true);
+    cx.update_window(handle, |_, w, cx| {
+        assert!(view.read(cx).text_editor.as_ref().unwrap().modified(cx));
+        w.press("escape", cx);
+        w.render_frame(cx);
+        w.click("text-cancel", cx);
+        w.render_frame(cx);
+        w.press("ctrl-s", cx);
+        assert!(view.read(cx).text_editor.as_ref().unwrap().busy);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    cx.update_window(handle, |_, w, cx| {
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        assert!(panel.saved, "{:?}", panel.error);
+        assert!(!panel.modified(cx));
+        let state = disk.0.lock().unwrap();
+        assert_eq!(state.replaced, 1);
+        assert_eq!(state.files.len(), 2);
+        assert_eq!(
+            state.files["/app.txt"],
+            ("second\r\nтретья".as_bytes().to_vec(), 0o100640)
+        );
+        w.render_frame(cx);
+        w.click("text-close", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| {
+        v.text_editor.is_none() && !v.current().unwrap().files.busy()
+    });
+    cx.update(|cx| {
+        let tab = view.read(cx).current().unwrap();
+        assert_eq!(
+            tab.files.list.as_ref().unwrap().entries[0].size,
+            "second\r\nтретья".len() as u64
+        );
+        tab.session.disconnect();
+    });
+}
+
+#[gpui_kit::test]
+fn concurrent_same_size_write_keeps_the_draft_and_allows_save_as(cx: &mut TestAppContext) {
+    let (rt, disk, view, handle) = open(cx, true, false);
+    disk.0.lock().unwrap().race = Some(b"other\r\n".to_vec());
+    cx.update_window(handle, |_, w, cx| w.click("text-save", cx))
+        .unwrap();
+    wait(cx, &rt, &view, settled);
+    cx.update_window(handle, |_, w, cx| {
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        assert_eq!(panel.error.as_deref(), Some(tr::text_conflict()));
+        assert!(panel.modified(cx));
+        assert_eq!(disk.0.lock().unwrap().files.len(), 2);
+        w.render_frame(cx);
+        w.click("text-copy", cx);
+        w.render_frame(cx);
+        w.input("link", cx);
+        w.click("text-save-copy", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    cx.update_window(handle, |_, w, cx| {
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        assert_eq!(panel.error.as_deref(), Some(tr::file_exists()));
+        assert!(panel.mode == super::Mode::Name);
+        assert_eq!(panel.filename.read(cx).value().as_ref(), "link");
+        w.render_frame(cx);
+        w.press("ctrl-a", cx);
+        w.input("copy.txt", cx);
+        w.press("ctrl-s", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    cx.update(|cx| {
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        assert!(panel.saved, "{:?}", panel.error);
+        assert_eq!(panel.name, "copy.txt");
+        let s = disk.0.lock().unwrap();
+        assert_eq!(s.replaced, 0);
+        assert_eq!(s.files.len(), 3);
+        assert_eq!(s.files["/app.txt"].0, b"other\r\n");
+        assert_eq!(
+            s.files["/copy.txt"],
+            ("second\r\nтретья".as_bytes().to_vec(), 0o100600)
+        );
+        view.read(cx).current().unwrap().session.disconnect();
+    });
+}
+
+#[gpui_kit::test]
+fn saving_a_snapshot_does_not_replace_late_edits(cx: &mut TestAppContext) {
+    let (rt, disk, view, handle) = open(cx, true, false);
+    cx.update_window(handle, |_, w, cx| {
+        w.press("ctrl-s", cx);
+        let field = view.read(cx).text_editor.as_ref().unwrap().field.clone();
+        field.update(cx, |field, cx| field.set_value("late", w, cx));
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    cx.update_window(handle, |_, w, cx| {
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        assert!(panel.error.is_none());
+        assert!(!panel.saved && panel.modified(cx));
+        assert_eq!(panel.field.read(cx).value().as_ref(), "late");
+        assert_eq!(disk.0.lock().unwrap().replaced, 1);
+        w.render_frame(cx);
+        w.click("text-reload", cx);
+        w.render_frame(cx);
+        w.click("text-discard", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    cx.update(|cx| {
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        assert!(!panel.modified(cx));
+        assert_eq!(panel.field.read(cx).value().as_ref(), "second\nтретья");
+        view.read(cx).current().unwrap().session.disconnect();
+    });
+}
+
+#[gpui_kit::test]
+fn unsupported_replace_and_disconnect_leave_edits_available(cx: &mut TestAppContext) {
+    let (rt, disk, view, handle) = open(cx, false, false);
+    cx.update_window(handle, |_, w, cx| w.click("text-save", cx))
+        .unwrap();
+    wait(cx, &rt, &view, settled);
+    cx.update_window(handle, |_, w, cx| {
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        assert_eq!(panel.error.as_deref(), Some(tr::text_save_copy()));
+        assert!(panel.modified(cx));
+        w.render_frame(cx);
+        w.click("text-reload", cx);
+        w.render_frame(cx);
+        w.click("text-cancel", cx);
+        view.read(cx).current().unwrap().session.disconnect();
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| v.current().unwrap().state.closed());
+    cx.update_window(handle, |_, w, cx| {
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        assert_eq!(panel.field.read(cx).value().as_ref(), "second\nтретья");
+        assert!(view.read(cx).has_sessions());
+        assert_eq!(disk.0.lock().unwrap().files["/app.txt"].0, b"first\r\n");
+        assert_eq!(disk.0.lock().unwrap().files.len(), 2);
+        w.render_frame(cx);
+        w.click("text-close", cx);
+        w.render_frame(cx);
+        w.click("text-discard", cx);
+        assert!(view.read(cx).text_editor.is_none());
+    })
+    .unwrap();
+}

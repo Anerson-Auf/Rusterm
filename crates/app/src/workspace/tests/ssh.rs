@@ -7,7 +7,10 @@ use russh::{
 };
 use std::{sync::Arc, time::Duration};
 
+pub(crate) mod text;
+
 struct Echo {
+    files: Option<text::Disk>,
     channel: Option<Channel<Msg>>,
     next: Option<u16>,
     shell: Option<ChannelId>,
@@ -102,6 +105,22 @@ impl server::Handler for Echo {
     ) -> Result<(), Self::Error> {
         session.channel_success(id)
     }
+    async fn subsystem_request(
+        &mut self,
+        id: ChannelId,
+        name: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if let Some(files) = self.files.clone()
+            && name == "sftp"
+        {
+            session.channel_success(id)?;
+            let stream = self.channel.take().unwrap().into_stream();
+            russh_sftp::server::run(stream, files).await;
+            return Ok(());
+        }
+        session.channel_failure(id)
+    }
     async fn shell_request(
         &mut self,
         id: ChannelId,
@@ -117,7 +136,7 @@ impl server::Handler for Echo {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if self.next.is_some() && self.shell != Some(id) {
+        if (self.files.is_some() || self.next.is_some()) && self.shell != Some(id) {
             return Ok(());
         }
         if data == b"disconnect" {
@@ -132,6 +151,14 @@ pub(crate) async fn echo() -> (u16, String) {
 }
 
 pub(crate) async fn hop(next: Option<u16>, attempts: usize) -> (u16, String) {
+    serve(next, attempts, None).await
+}
+
+pub(crate) async fn serve(
+    next: Option<u16>,
+    attempts: usize,
+    files: Option<text::Disk>,
+) -> (u16, String) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
@@ -146,8 +173,10 @@ pub(crate) async fn hop(next: Option<u16>, attempts: usize) -> (u16, String) {
         for _ in 0..attempts {
             let (socket, _) = listener.accept().await.unwrap();
             let config = config.clone();
+            let files = files.clone();
             tokio::spawn(async move {
                 let peer = Echo {
+                    files,
                     channel: None,
                     next,
                     shell: None,

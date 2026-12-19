@@ -26,6 +26,7 @@ tempfile = "3"
 
 [dev-dependencies]
 russh = "0.66.2"
+russh-sftp = { version = "4", features = ["raw-string"] }
 rand = "0.10"
 gpui-kit = { version = "=1.0.0", features = ["test-support"] }
 

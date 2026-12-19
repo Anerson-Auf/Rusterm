@@ -7,6 +7,7 @@ enum Action {
     Open,
     Transfer,
     DownloadTo,
+    Edit,
     CopyPath,
     Change(Mode),
 }
@@ -76,6 +77,7 @@ impl Item {
                 }
             }
             Action::DownloadTo => view.choose_transfer(Some(name.clone()), cx),
+            Action::Edit => view.open_text(self.folder.clone(), self.entry.clone(), w, cx),
             Action::CopyPath => {
                 let path = match self.side {
                     Side::Local => std::path::Path::new(&self.folder)
@@ -144,7 +146,8 @@ impl Workspace {
             );
             if side == Side::Remote && !target.entry.directory {
                 menu = menu
-                    .item(item(tr::download_to(), Action::DownloadTo).icon(IconName::ArrowDown));
+                    .item(item(tr::download_to(), Action::DownloadTo).icon(IconName::ArrowDown))
+                    .item(item(tr::text_edit(), Action::Edit));
             }
             menu.item(item(tr::copy_path(), Action::CopyPath).icon(IconName::Copy))
                 .separator()

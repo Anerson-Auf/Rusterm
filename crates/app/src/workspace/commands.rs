@@ -107,6 +107,7 @@ impl Workspace {
             && self.forwarding.is_none()
             && self.snippets.is_none()
             && self.broadcast.is_none()
+            && self.text_editor.is_none()
             && self.shortcuts.is_none()
     }
 
