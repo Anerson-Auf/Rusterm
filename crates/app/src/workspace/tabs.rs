@@ -356,7 +356,9 @@ impl Workspace {
                             let Some(tab) = v.tabs.iter().find(|t| t.id == id) else {
                                 return;
                             };
-                            if let Some(p) = tab.profile.clone() {
+                            if let Some(config) = tab.session.serial.clone() {
+                                v.serial_dialog(Some(config), None, w, cx);
+                            } else if let Some(p) = tab.profile.clone() {
                                 let via = tab.options.via.clone();
                                 let server = tab.server_id;
                                 let file_only = tab.file_only;

@@ -554,6 +554,7 @@ impl Workspace {
                         }),
                 );
             }
+            let serial = tab.session.serial.clone();
             let profile = tab.profile.clone();
             let server_id = tab.server_id;
             let via = tab.options.via.clone();
@@ -567,7 +568,9 @@ impl Workspace {
                         tr::reopen()
                     })
                     .on_click(cx.listener(move |this, _, w, cx| {
-                        if let Some(p) = &profile {
+                        if let Some(config) = &serial {
+                            this.serial_dialog(Some(config.clone()), Some(id), w, cx);
+                        } else if let Some(p) = &profile {
                             this.load_profile(p, w, cx);
                             this.form.file_only = file_only;
                             this.form.via = connect::JumpRoute::saved(via.clone());

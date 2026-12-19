@@ -166,7 +166,8 @@ impl Workspace {
                     "local",
                     IconName::SquareTerminal,
                     tr::local_shell(),
-                    self.current().is_some_and(|t| t.profile.is_none()),
+                    self.current()
+                        .is_some_and(|t| t.profile.is_none() && t.session.serial.is_none()),
                 )
                 .on_click(cx.listener(|this, _, w, cx| this.start(Target::Local, w, cx))),
             )

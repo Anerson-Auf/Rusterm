@@ -19,6 +19,7 @@ rusterm-transfer.workspace = true
 rusterm-terminal.workspace = true
 tokio.workspace = true
 tokio-util = "0.7"
+serial2 = "0.2"
 portable-pty = "0.9"
 rusqlite = { version = "0.43", features = ["bundled"] }
 async-channel = "2"

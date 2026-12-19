@@ -10,6 +10,7 @@ enum Action {
     Follow(bool),
     Library,
     Recent(usize),
+    Serial,
     Local,
     Equipment,
     Tunnels,
@@ -47,6 +48,7 @@ impl Action {
             Self::Follow(true) => tr::stop_follow(),
             Self::Library => tr::servers(),
             Self::Recent(_) => tr::recent(),
+            Self::Serial => tr::serial_title(),
             Self::Local => tr::local(),
             Self::Equipment => tr::equipment(),
             Self::Tunnels => tr::port_forwarding(),
@@ -86,6 +88,7 @@ impl Action {
             Self::Library => ("hosts", HardDrive, None),
             Self::Recent(_) => ("", HardDrive, None),
             Self::Shortcuts => ("hotkeys клавиши", Settings2, Some(Binding::Settings)),
+            Self::Serial => ("COM UART USB serial", SquareTerminal, None),
             Self::Local => ("PowerShell PTY", SquareTerminal, None),
             Self::Equipment => ("devices", FolderClosed, None),
             Self::Tunnels => ("ssh tunnels socks5 туннели", Globe, None),
@@ -128,6 +131,7 @@ pub(super) struct Palette {
 impl Workspace {
     pub(super) fn in_workspace(&self) -> bool {
         self.editor.is_none()
+            && self.console.is_none()
             && self.forwarding.is_none()
             && self.host_review.is_none()
             && self.snippets.is_none()
@@ -233,6 +237,7 @@ impl Workspace {
             for action in [
                 Action::Ssh,
                 Action::Library,
+                Action::Serial,
                 Action::Local,
                 Action::Equipment,
                 Action::Appearance,
@@ -383,6 +388,7 @@ impl Workspace {
                     self.terminal_folder(true, w, cx);
                 }
             }
+            Action::Serial => self.serial_dialog(None, None, w, cx),
             Action::Local => self.start(Target::Local, w, cx),
             Action::Appearance => self.open_colors(w, cx),
             Action::Shortcuts => self.open_shortcuts(w, cx),
