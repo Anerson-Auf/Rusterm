@@ -184,6 +184,11 @@ labels! {
     jump_missing: "Open the jump hosts in this window in the order shown.", "Открой промежуточные серверы в этом окне в указанном порядке.";
     jump_invalid: "Use up to four distinct jump hosts. The destination must be different.", "Укажи до четырёх разных промежуточных серверов. Адрес назначения не должен совпадать с ними.";
     jump_failed: "Could not connect through the jump host. Check the SSH tab and its forwarding permissions.", "Не удалось подключиться через промежуточный сервер. Проверь вкладку SSH и разрешение на проброс портов.";
+    split_panes: "Show two terminals (Ctrl+Shift+E)", "Два терминала (Ctrl+Shift+E)";
+    join_panes: "Show one terminal (Ctrl+Shift+E)", "Один терминал (Ctrl+Shift+E)";
+    need_terminal: "Open another terminal to split the view", "Для разделения открой ещё один терминал";
+    show_beside: "Show beside current tab", "Показать рядом с текущей вкладкой";
+    focus_pane: "Focus terminal (F6)", "Перейти в терминал (F6)";
     port_forwarding: "Port forwarding", "Проброс портов";
     tunnels: "Tunnels", "Туннели";
     tunnel_local: "Local", "Локальный";

@@ -159,6 +159,62 @@ async fn open_tabs(
     Ok(tabs)
 }
 
+async fn verify_tabs(tabs: &[(rusterm_session::Session, SessionEvents)]) -> anyhow::Result<()> {
+    timeout(Duration::from_secs(15), async {
+        for (tab, _) in tabs {
+            tab.write(tab.id.0.to_be_bytes().to_vec()).unwrap();
+        }
+        for (tab, events) in tabs {
+            expect_echo(events, &tab.id.0.to_be_bytes()).await?;
+            let stats = tab.input_stats();
+            assert_eq!((stats.pending_bytes, stats.discarded_bytes), (0, 0));
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "set RUSTERM_IDLE_SECONDS=60 to sample the process with 30 idle SSH sessions"]
+async fn idle_session_resources() -> anyhow::Result<()> {
+    let seconds = match std::env::var("RUSTERM_IDLE_SECONDS") {
+        Ok(value) => value.parse::<u64>()?,
+        Err(std::env::VarError::NotPresent) => 1,
+        Err(e) => return Err(e.into()),
+    };
+    anyhow::ensure!((1..=600).contains(&seconds));
+    let manager = SessionManager::new(tokio::runtime::Handle::current());
+    let checkpoint = |stage: &str| {
+        println!(
+            "idle_window={stage} pid={} active={}",
+            std::process::id(),
+            manager.active()
+        );
+    };
+    checkpoint("before");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let tabs = open_tabs(&manager).await?;
+    let screens: Vec<_> = tabs
+        .iter()
+        .map(|_| rusterm_terminal::Screen::default())
+        .collect();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(manager.active(), SERVERS * PER_SERVER);
+    checkpoint("start");
+    tokio::time::sleep(Duration::from_secs(seconds)).await;
+    checkpoint("end");
+    assert_eq!(manager.active(), SERVERS * PER_SERVER);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    verify_tabs(&tabs).await?;
+    drop(screens);
+    timeout(Duration::from_secs(10), manager.shutdown()).await?;
+    assert_eq!(manager.active(), 0);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "opens and drops ten batches of 30 loopback SSH sessions"]
 async fn repeated_tab_close() -> anyhow::Result<()> {
@@ -168,18 +224,7 @@ async fn repeated_tab_close() -> anyhow::Result<()> {
     for round in 1..=10 {
         let tabs = open_tabs(&manager).await?;
         assert_eq!(manager.active(), SERVERS * PER_SERVER);
-        timeout(Duration::from_secs(15), async {
-            for (tab, _) in &tabs {
-                tab.write(tab.id.0.to_be_bytes().to_vec()).unwrap();
-            }
-            for (tab, events) in &tabs {
-                expect_echo(events, &tab.id.0.to_be_bytes()).await?;
-                let stats = tab.input_stats();
-                assert_eq!((stats.pending_bytes, stats.discarded_bytes), (0, 0));
-            }
-            Ok::<_, anyhow::Error>(())
-        })
-        .await??;
+        verify_tabs(&tabs).await?;
         eprintln!(
             "round={round} pid={} active={}",
             std::process::id(),
