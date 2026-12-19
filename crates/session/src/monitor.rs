@@ -65,7 +65,7 @@ impl Drop for Monitor {
 impl Session {
     /// Start a new sampling lifetime for this verified shell only.
     pub fn monitor_linux(&self) -> Option<Monitor> {
-        let link = self.forwarding.0.get()?;
+        let link = self.forwarding.shell()?;
         if self.stop.is_cancelled() || link.ssh.upgrade().is_none() {
             return None;
         }

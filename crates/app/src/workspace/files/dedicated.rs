@@ -74,6 +74,9 @@ fn separate_transfer_uses_a_fresh_login_without_starting_another_shell(cx: &mut 
         assert!(v.neighbor().is_none());
         assert_eq!(t.files.list.as_ref().unwrap().entries[0].name, "app.txt");
         assert_eq!(t.session.write(vec![13]), Err(InputError::Closed));
+        let host_key = v.tabs[0].session.verified_fingerprint().unwrap();
+        assert_eq!(t.session.verified_fingerprint(), Some(host_key));
+        assert!(t.session.monitor_linux().is_none());
         assert!(t.session.gateway().is_none());
         assert!(
             w.find("status-connection")

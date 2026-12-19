@@ -26,7 +26,7 @@ impl Command {
         }
         let mut senders = Vec::with_capacity(targets.len());
         for session in targets {
-            let Some(link) = session.forwarding.0.get() else {
+            let Some(link) = session.forwarding.shell() else {
                 return Err(tr::broadcast_changed());
             };
             if !link.ssh.upgrade().is_some_and(|s| s.is_connected()) {

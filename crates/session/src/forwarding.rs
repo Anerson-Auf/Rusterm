@@ -5,19 +5,25 @@ use std::sync::{Arc, OnceLock, Weak};
 use tokio::runtime::Handle;
 
 #[derive(Default, Clone)]
-pub(super) struct Link(pub(super) Arc<OnceLock<Transport>>);
+pub(super) struct Link(Arc<OnceLock<Transport>>);
 
 pub(super) struct Transport {
     pub(super) runtime: Handle,
     fingerprint: String,
+    shell: bool,
     pub ssh: Weak<SshSession>,
     pub path: Vec<Hop>,
 }
 
 impl Link {
-    pub fn attach(self, session: &Arc<SshSession>, path: Vec<Hop>) {
+    pub(super) fn shell(&self) -> Option<&Transport> {
+        self.0.get().filter(|link| link.shell)
+    }
+
+    pub fn attach(self, session: &Arc<SshSession>, path: Vec<Hop>, shell: bool) {
         let _ = self.0.set(Transport {
             runtime: Handle::current(),
+            shell,
             fingerprint: session.host_fingerprint().to_owned(),
             ssh: Arc::downgrade(session),
             path,
@@ -37,7 +43,7 @@ impl Session {
         if self.stop.is_cancelled() {
             return Err(Error::Disconnected);
         }
-        let link = self.forwarding.0.get().ok_or(Error::Disconnected)?;
+        let link = self.forwarding.shell().ok_or(Error::Disconnected)?;
         let ssh = link.ssh.upgrade().ok_or(Error::Disconnected)?;
         let _guard = link.runtime.enter();
         ssh.forward(rule)
