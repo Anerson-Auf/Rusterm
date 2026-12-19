@@ -98,6 +98,29 @@ pub(super) fn section(
             }
             cx.notify();
         }));
+    let processes = panel.monitor.as_ref().is_some_and(|m| m.include_processes);
+    let processes_button = Button::new("monitor-processes")
+        .small()
+        .label(tr::monitor_processes())
+        .aria_selected(processes)
+        .when(processes, |b| b.primary())
+        .on_click(cx.listener(move |this, _, w, cx| {
+            let Some(panel) = &mut this.diagnostics else {
+                return;
+            };
+            if panel.selected != Some(selected) || !w.is_visible() {
+                return;
+            }
+            if let Some(tab) = this
+                .tabs
+                .iter()
+                .find(|t| t.id == selected && t.session.id == session && t.shell_ready())
+            {
+                panel.monitor = None;
+                panel.monitor = tab.session.monitor_linux_with_processes(!processes);
+                cx.notify();
+            }
+        }));
     let show_devices = panel.show_devices;
     let panel = column()
         .flex_shrink_0()
@@ -105,7 +128,13 @@ pub(super) fn section(
         .pb_2()
         .border_b_1()
         .border_color(rgb(colors(cx).border))
-        .child(row().child(button));
+        .child(
+            row()
+                .flex_wrap()
+                .gap_1()
+                .child(button)
+                .when(running, |row| row.child(processes_button)),
+        );
     let stats = match reading {
         None => return panel.child(muted(cx).child(tr::monitor_note())),
         Some(Reading::Unavailable) => {
@@ -180,6 +209,34 @@ pub(super) fn section(
             None,
             cx,
         ))
+        .when(processes, |d| {
+            let items = stats.processes.clone();
+            let count = items.len();
+            if count == 0 {
+                return d.child(muted(cx).child(tr::monitor_ps_empty()));
+            }
+            d.child(muted(cx).child(tr::monitor_ps_fields())).child(
+                uniform_list("monitor-process-list", count, move |range, _, cx| {
+                    items[range]
+                        .iter()
+                        .map(|p| {
+                            let name = format!("{}  {}", p.pid, p.name);
+                            let usage = format!("{}%  {}", p.cpu, files::pretty(p.rss));
+                            row()
+                                .id(("monitor-process", p.pid as usize))
+                                .h(px(26.))
+                                .role(Role::Status)
+                                .aria_label(format!("{name}  {usage}"))
+                                .child(muted(cx).flex_1().min_w_0().truncate().child(name))
+                                .child(div().truncate().child(usage))
+                                .test_support()
+                        })
+                        .collect()
+                })
+                .h(px(26. * count.min(5) as f32))
+                .flex_shrink_0(),
+            )
+        })
         .when(!stats.details.is_empty(), |d| {
             d.child(
                 Button::new("monitor-devices")
