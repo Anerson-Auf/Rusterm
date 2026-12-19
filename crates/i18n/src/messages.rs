@@ -172,6 +172,7 @@ labels! {
     server_import_changed: "The saved list changed. Reopen the file to review duplicates.", "Список изменился. Открой файл ещё раз, чтобы сверить повторы.";
     server_file_exists: "This file already exists. Choose a new name.", "Такой файл уже есть. Выбери другое имя.";
     server_preview: "Review servers", "Проверка серверов";
+    server_identity_skipped: "Skipped", "Пропущено";
     server_import_note: "Keys and passwords stay out of the import. Verify host keys when you connect.", "Ключи и пароли не переносятся. Сверь ключи серверов при подключении.";
     server_export_note: "The file contains addresses, usernames and labels. Keep it private.", "В файле есть адреса, логины и метки. Храни его в закрытом месте.";
     server_check_all: "Select all", "Выбрать все";
