@@ -15,6 +15,11 @@ fn choose_a_live_destination_then_copy_only_on_confirmation(cx: &mut TestAppCont
         .files
         .insert("/other.txt".into(), (vec![7], 0o100640));
     let source = Disk::new(false);
+    {
+        let mut disk = source.0.lock().unwrap();
+        disk.files.insert("/other.txt".into(), (vec![8], 0o100640));
+        disk.files.insert("/second.txt".into(), (vec![9], 0o100640));
+    }
     let (view, handle) = first(cx, Profiles::default(), &rt);
     let dir = tempfile::tempdir().unwrap();
     for disk in [&dest, &source] {
@@ -46,6 +51,13 @@ fn choose_a_live_destination_then_copy_only_on_confirmation(cx: &mut TestAppCont
         });
     }
     cx.simulate_window_resize(handle, size(px(920.), px(580.)));
+    view.update(cx, |v, _| {
+        let files = &mut v.current_mut().unwrap().files;
+        files.conflict = rusterm_sftp_engine::Conflict::Skip;
+        files.selected_remote = ["app.txt", "other.txt", "second.txt"]
+            .map(String::from)
+            .into();
+    });
     let open = |cx: &mut TestAppContext| {
         cx.update_window(handle, |_, w, cx| {
             let id = view.read(cx).current().unwrap().session.id.0;
@@ -95,6 +107,17 @@ fn choose_a_live_destination_then_copy_only_on_confirmation(cx: &mut TestAppCont
         w.click(("relay-destination", 0usize), cx);
         w.render_frame(cx);
         assert!(w.find("relay-to").visible());
+        let review = view
+            .read(cx)
+            .current()
+            .unwrap()
+            .files
+            .relay
+            .as_ref()
+            .unwrap();
+        assert_eq!(review.items.len(), 3);
+        assert!(review.conflicts.contains("other.txt"));
+        assert!(w.find(("relay-item", 1usize)).visible());
         assert!(!dest.0.lock().unwrap().files.contains_key("/app.txt"));
         w.click("confirm-relay", cx);
         assert!(view.read(cx).current().unwrap().files.transferring());
@@ -109,7 +132,8 @@ fn choose_a_live_destination_then_copy_only_on_confirmation(cx: &mut TestAppCont
                 .is_some_and(|l| l.entries.iter().any(|e| e.name == "app.txt"))
     });
     let out = dest.0.lock().unwrap();
-    assert_eq!(out.files.len(), 2);
+    assert_eq!(out.files.len(), 3);
+    assert_eq!(out.files["/second.txt"].0, vec![9]);
     assert_eq!(out.files["/other.txt"].0, vec![7]);
     assert_eq!(out.files["/app.txt"], (b"first\r\n".to_vec(), 0o100600));
     assert_eq!(out.shells, 0);

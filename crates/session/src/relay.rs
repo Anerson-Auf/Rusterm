@@ -10,7 +10,30 @@ pub struct Relay {
     pub peer: SftpPeer,
 }
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+struct Refresh {
+    link: forwarding::Link,
+    directory: String,
+    changed: AtomicBool,
+}
+
+impl Drop for Refresh {
+    fn drop(&mut self) {
+        if self.changed.load(Ordering::Acquire)
+            && let Some(tx) = self.link.connected().and_then(|link| link.events.upgrade())
+        {
+            let _ = tx.try_send(Event::DirectoryChanged(self.directory.clone()));
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct SftpPeer {
+    refresh: Option<Arc<Refresh>>,
     link: forwarding::Link,
     pub(super) stop: CancellationToken,
 }
@@ -23,6 +46,7 @@ impl Session {
             return None;
         }
         Some(SftpPeer {
+            refresh: None,
             link: self.forwarding.clone(),
             stop: self.stop.clone(),
         })
@@ -30,6 +54,15 @@ impl Session {
 }
 
 impl SftpPeer {
+    pub fn batch(mut self, directory: String) -> Self {
+        self.refresh = Some(Arc::new(Refresh {
+            link: self.link.clone(),
+            directory,
+            changed: AtomicBool::new(false),
+        }));
+        self
+    }
+
     pub fn label(&self) -> String {
         self.link
             .connected()
@@ -75,10 +108,12 @@ impl Relay {
                 copy.await
             }
         };
-        if !matches!(outcome, Ok(CopyOutcome::Skipped))
-            && let Some(tx) = link.events.upgrade()
-        {
-            let _ = tx.try_send(Event::DirectoryChanged(self.directory.clone()));
+        if !matches!(outcome, Ok(CopyOutcome::Skipped)) {
+            if let Some(refresh) = &self.peer.refresh {
+                refresh.changed.store(true, Ordering::Release);
+            } else if let Some(tx) = link.events.upgrade() {
+                let _ = tx.try_send(Event::DirectoryChanged(self.directory.clone()));
+            }
         }
         outcome
     }

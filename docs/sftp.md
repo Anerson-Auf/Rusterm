@@ -97,9 +97,9 @@ New folders show a read-only preview as the server sends names. Scroll while the
 
 Interactive browsing stops if entry records and filenames exceed 64 MiB in one listing. Invalid names and symbolic links count toward this limit and stay out of the list.
 
-## Copy a file between servers
+## Copy files between servers
 
-Open the destination folder in another SFTP tab in the same window. Right-click a regular file on the source server and choose Copy to another server. Select a destination with the mouse or arrow keys. Check both accounts, paths and the name conflict setting, then choose Copy. Escape cancels the review. Select the destination again if you reconnect or change folders.
+Open the destination folder in another SFTP tab in the same window. Select one or more files on the source server. Right-click a selected file and choose Copy to another server. The review shows the selected paths and flags names already in the destination listing. The server is checked again for each copy. A change to the destination listing requires selecting it again. Select a destination with the mouse or arrow keys. Check both accounts, paths and the name conflict setting, then choose Copy. Escape cancels the review. Select the destination again if you reconnect or change folders.
 
 Rusterm streams the file through the client with a 64 KiB copy buffer. Both SSH connections must stay open. Pause or stop the transfer in the source tab. The destination server must allow another SFTP channel. The copy counts against the limits of both hosts and uses one global transfer slot.
 
