@@ -32,13 +32,21 @@ fn prepare(text: &str) -> Result<bool, &'static str> {
 }
 
 impl Preview {
-    fn new(tab: &Tab, text: String, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+    pub(super) fn new(
+        tab: &Tab,
+        text: String,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) -> Self {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let preview = text.replace('\t', "⇥").replace('\n', "↵\n");
         let display = cx.new(|cx| TextareaState::new(w, cx).default_value(preview));
         Self {
             session: tab.session.id,
-            target: tab.label(),
+            target: tab.profile.as_ref().map_or_else(
+                || tab.label(),
+                |p| format!("{}@{} (#{})", p.user, p.endpoint(), tab.id),
+            ),
             text,
             display,
         }

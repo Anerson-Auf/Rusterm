@@ -10,6 +10,7 @@ enum Action {
     Local,
     Equipment,
     Tunnels,
+    Snippets,
     Jump,
     Appearance,
     Shortcuts,
@@ -39,6 +40,7 @@ impl Action {
             Self::Local => tr::local(),
             Self::Equipment => tr::equipment(),
             Self::Tunnels => tr::port_forwarding(),
+            Self::Snippets => tr::snippets(),
             Self::Jump => tr::jump_start(),
             Self::Appearance => tr::appearance(),
             Self::Language => tr::switch_language(),
@@ -71,6 +73,7 @@ impl Action {
             Self::Local => ("PowerShell PTY", SquareTerminal, None),
             Self::Equipment => ("devices", FolderClosed, None),
             Self::Tunnels => ("ssh tunnels socks5 туннели", Globe, None),
+            Self::Snippets => ("snippets commands шаблоны команды", SquareTerminal, None),
             Self::Jump => ("proxyjump bastion промежуточный", Globe, None),
             Self::Appearance => ("font theme color", Palette, None),
             Self::Language => ("english русский", Globe, None),
@@ -96,10 +99,15 @@ pub(super) struct Palette {
 }
 
 impl Workspace {
-    pub(super) fn commands_allowed(&self) -> bool {
+    pub(super) fn in_workspace(&self) -> bool {
         self.editor.is_none()
             && self.forwarding.is_none()
+            && self.snippets.is_none()
             && self.shortcuts.is_none()
+    }
+
+    pub(super) fn commands_allowed(&self) -> bool {
+        self.in_workspace()
             && self.paste.is_none()
             && !self.shutting_down
             && !self.choosing_pane()
@@ -189,6 +197,9 @@ impl Workspace {
                 Action::Language,
             ] {
                 add(action);
+            }
+            if self.storage_error.is_none() {
+                add(Action::Snippets);
             }
             if !self.windows.opening() {
                 add(Action::NewWindow);
@@ -317,6 +328,7 @@ impl Workspace {
             }
             Action::Language => self.language.open = true,
             Action::Tunnels => self.open_tunnels(w, cx),
+            Action::Snippets => self.open_snippets(w, cx),
             Action::Jump => self.through_current(w, cx),
             Action::Find => self.open_find(w, cx),
             Action::Pin => {

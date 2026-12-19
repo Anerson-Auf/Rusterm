@@ -33,10 +33,7 @@ impl Workspace {
     pub(super) fn title(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let scheme = colors(cx);
         let width = f32::from(w.viewport_size().width);
-        let normal = self.editor.is_none()
-            && self.paste.is_none()
-            && self.shortcuts.is_none()
-            && self.forwarding.is_none();
+        let normal = self.in_workspace() && self.paste.is_none();
         let brand = row()
             .px_2()
             .child(Icon::new(IconName::SquareTerminal).text_color(rgb(scheme.palette.accent)))

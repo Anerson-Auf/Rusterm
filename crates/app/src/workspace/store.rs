@@ -1,5 +1,5 @@
 use super::*;
-use rusterm_session::{ProfileWriter, ServerChange, SessionId};
+use rusterm_session::{ProfileWriter, ServerChange, SessionId, snippets as library};
 
 enum Request {
     Session {
@@ -9,6 +9,7 @@ enum Request {
         password: Option<rusterm_session::PasswordSave>,
     },
     Library(ServerChange),
+    Snippets(library::Change),
     Startup(Option<rusterm_session::layout::Layout>),
 }
 
@@ -18,12 +19,17 @@ enum Update {
     Session(SessionId, bool, anyhow::Result<Profiles>),
     Library(anyhow::Result<(Profiles, Option<i64>)>),
     Startup(anyhow::Result<bool>),
+    Snippets(anyhow::Result<library::Snapshot>),
 }
 
 impl Update {
     fn apply(self, this: &mut Workspace, w: &mut Window, cx: &mut Context<Workspace>) {
         let (id, trust, result) = match self {
             Update::Session(id, trust, result) => (id, trust, result),
+            Update::Snippets(result) => {
+                this.finish_snippets(result, w, cx);
+                return;
+            }
             Update::Startup(result) => {
                 this.finish_layout(result, cx);
                 return;
@@ -78,6 +84,7 @@ impl Store {
                                 };
                                 Update::Session(id, trust, result)
                             }
+                            Request::Snippets(change) => Update::Snippets(writer.snippets(change)),
                             Request::Library(change) => Update::Library(writer.edit(change)),
                             Request::Startup(layout) => Update::Startup(
                                 writer
@@ -115,6 +122,9 @@ impl Store {
                             | Update::Library(Ok((profiles, _))) => {
                                 other.show_profiles(profiles.snapshot(), cx)
                             }
+                            Update::Snippets(Ok(entries)) => {
+                                other.refresh_snippets(entries.clone(), cx)
+                            }
                             Update::Startup(Ok(present)) => other.startup.present = *present,
                             _ => return,
                         }
@@ -140,6 +150,10 @@ impl Store {
 
     pub fn startup(&self, layout: Option<rusterm_session::layout::Layout>) -> bool {
         self.enqueue(Request::Startup(layout))
+    }
+
+    pub fn snippets(&self, change: library::Change) -> bool {
+        self.enqueue(Request::Snippets(change))
     }
 
     pub fn edit(&self, change: ServerChange) -> bool {

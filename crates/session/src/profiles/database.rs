@@ -12,6 +12,7 @@ use std::{
 };
 
 pub mod layout;
+pub mod snippets;
 pub(crate) mod passwords;
 mod servers;
 pub use servers::{SavedServer, Server, ServerChange, ServerOptions};
@@ -20,7 +21,7 @@ pub use servers::{SavedServer, Server, ServerChange, ServerOptions};
 mod tests;
 
 const APPLICATION: i32 = i32::from_be_bytes(*b"RSTM");
-const VERSION: i32 = 5;
+const VERSION: i32 = 6;
 
 pub struct ProfileWriter {
     db: Connection,
@@ -74,6 +75,17 @@ impl Profiles {
                 "CREATE TABLE workspaces (
                     slot INTEGER PRIMARY KEY CHECK(slot=1),
                     payload BLOB NOT NULL CHECK(length(payload)<=262144)
+                ) STRICT;",
+            )?;
+        }
+        if version < 6 {
+            tx.execute_batch(
+                "CREATE TABLE snippets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    body TEXT NOT NULL
                 ) STRICT;",
             )?;
             tx.pragma_update(None, "user_version", VERSION)?;
