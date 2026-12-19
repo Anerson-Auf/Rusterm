@@ -336,6 +336,15 @@ async fn file_worker(
 ) {
     interrupted(journal, tx, false).await;
     let mut files: Option<Files> = None;
+    // Only file-only sessions open a directory reader before the worker starts.
+    let dedicated = reader.is_some();
+    let open_files = || async {
+        if dedicated {
+            Files::connect_dedicated(session).await
+        } else {
+            Files::connect(session).await
+        }
+    };
     loop {
         let job = tokio::select! {
             biased;
@@ -372,7 +381,7 @@ async fn file_worker(
             let result = {
                 let edit = async {
                     if files.is_none() {
-                        files = Some(Files::connect(session).await?);
+                        files = Some(open_files().await?);
                     }
                     files
                         .as_ref()
@@ -495,7 +504,7 @@ async fn file_worker(
                     None
                 };
                 if files.is_none() {
-                    files = Some(Files::connect(session).await?);
+                    files = Some(open_files().await?);
                 }
                 let fs = files.as_ref().unwrap();
                 let progress = Monitor {
