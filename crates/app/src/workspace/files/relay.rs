@@ -1,5 +1,5 @@
 use super::*;
-use rusterm_session::{Hop, Relay, SessionId, SftpPeer};
+use rusterm_session::{Hop, SessionId, SftpPeer};
 
 #[cfg(test)]
 mod tests;
@@ -33,7 +33,9 @@ impl Destination {
 }
 
 pub(super) struct Review {
-    item: Entry,
+    items: Arc<Vec<Entry>>,
+    conflicts: Arc<BTreeSet<String>>,
+    preview: Option<Arc<Listing>>,
     source: String,
     destinations: Arc<Vec<Destination>>,
     selected: Option<usize>,
@@ -71,13 +73,33 @@ impl Workspace {
             .filter_map(Destination::capture)
             .collect::<Vec<_>>();
         let source = tab.files.path();
+        let selection = &tab.files.selected_remote;
+        let items = if selection.contains(&item.name) && selection.len() > 1 {
+            let Some(listing) = &tab.files.list else {
+                return;
+            };
+            let items = listing
+                .entries
+                .iter()
+                .filter(|entry| !entry.directory && selection.contains(&entry.name))
+                .cloned()
+                .collect::<Vec<_>>();
+            if items.len() != selection.len() {
+                return;
+            }
+            items
+        } else {
+            vec![item]
+        };
         let focus = cx.focus_handle();
         focus.focus(w, cx);
         let files = &mut self.current_mut().unwrap().files;
         files.status = None;
         files.location = None;
         files.relay = Some(Review {
-            item,
+            items: Arc::new(items),
+            conflicts: Arc::default(),
+            preview: None,
             source,
             destinations: Arc::new(destinations),
             selected: None,
@@ -100,21 +122,20 @@ impl Workspace {
             let peer = review
                 .selected
                 .and_then(|i| review.destinations.get(i))
-                .and_then(|dest| Some((dest.validate(&self.tabs)?, dest.path.clone())));
+                .and_then(|dest| {
+                    let tab = self.tabs.iter().find(|t| t.session.id == dest.session)?;
+                    if !Arc::ptr_eq(tab.files.list.as_ref()?, review.preview.as_ref()?) {
+                        return None;
+                    }
+                    Some((dest.validate(&self.tabs)?, dest.path.clone()))
+                });
             let tab = self.current_mut().unwrap();
             if let Some((peer, directory)) = peer
                 && tab.state.ready()
                 && !tab.files.busy()
                 && tab.files.path() == review.source
             {
-                tab.request(
-                    review.source,
-                    FileAction::Relay(Box::new(Relay {
-                        peer,
-                        directory,
-                        item: review.item,
-                    })),
-                );
+                tab.start_relay(Arc::unwrap_or_clone(review.items), peer, directory);
             } else {
                 tab.files.status = Some(Notice::Error(tr::relay_changed().into()));
             }
@@ -125,11 +146,34 @@ impl Workspace {
     }
 
     fn select_destination(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(review) = self.current().and_then(|t| t.files.relay.as_ref()) else {
+            return;
+        };
+        let Some(dest) = review.destinations.get(index) else {
+            return;
+        };
+        let Some(listing) = self
+            .tabs
+            .iter()
+            .find(|t| t.session.id == dest.session)
+            .and_then(|t| t.files.list.clone())
+        else {
+            return;
+        };
+        let planned: BTreeSet<&str> = review.items.iter().map(|e| e.name.as_str()).collect();
+        let conflicts = listing
+            .entries
+            .iter()
+            .filter(|item| planned.contains(item.name.as_str()))
+            .map(|item| item.name.clone())
+            .collect();
         let Some(review) = self.current_mut().and_then(|t| t.files.relay.as_mut()) else {
             return;
         };
         if index < review.destinations.len() {
             review.selected = Some(index);
+            review.conflicts = Arc::new(conflicts);
+            review.preview = Some(listing);
             review.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
             cx.notify();
         }
@@ -137,12 +181,36 @@ impl Workspace {
 
     pub(super) fn relay_panel(&self, tab: &Tab, review: &Review, cx: &Context<Self>) -> Div {
         let source = Hop::from(tab.profile.as_ref().unwrap()).label();
-        let item = join(&review.source, &review.item.name).unwrap_or_default();
+        let items = review.items.clone();
+        let conflicts = review.conflicts.clone();
+        let multiple = items.len() > 1;
+        let summary = if multiple {
+            let size = items
+                .iter()
+                .fold(0u64, |n, item| n.saturating_add(item.size));
+            format!(
+                "{}  {}",
+                review.source,
+                tr::selected_files(items.len(), &pretty(size))
+            )
+        } else {
+            let path = join(&review.source, &items[0].name).unwrap_or_default();
+            format!("{path}  ({})", pretty(items[0].size))
+        };
         let rows = review.destinations.clone();
         let count = rows.len();
         let selected = review.selected;
         let target = selected.and_then(|i| review.destinations.get(i));
-        let valid = target.and_then(|dest| dest.validate(&self.tabs)).is_some();
+        let valid = target.is_some_and(|dest| {
+            dest.validate(&self.tabs).is_some()
+                && self
+                    .tabs
+                    .iter()
+                    .find(|t| t.session.id == dest.session)
+                    .and_then(|t| t.files.list.as_ref())
+                    .zip(review.preview.as_ref())
+                    .is_some_and(|(now, old)| Arc::ptr_eq(now, old))
+        });
         let view = cx.entity();
         let conflict = match tab.files.conflict {
             Conflict::Stop => tr::conflict_stop(),
@@ -179,10 +247,35 @@ impl Workspace {
                 "relay-from",
                 format!("{}  {source}", tr::relay_source()),
             ))
-            .child(line(
-                "relay-source",
-                format!("{item}  ({})", pretty(review.item.size)),
-            ))
+            .child(line("relay-source", summary))
+            .when(multiple, |d| {
+                d.child(
+                    uniform_list("relay-items", items.len(), move |range, _, cx| {
+                        range
+                            .map(|index| {
+                                let item = &items[index];
+                                row()
+                                    .id(("relay-item", index))
+                                    .h(px(23.))
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .truncate()
+                                            .child(item.name.clone()),
+                                    )
+                                    .when(conflicts.contains(&item.name), |r| {
+                                        r.child(muted(cx).child(tr::name_conflicts()))
+                                    })
+                                    .test_support()
+                            })
+                            .collect()
+                    })
+                    .h(px(72.))
+                    .flex_shrink_0(),
+                )
+            })
             .child(muted(cx).child(if count == 0 {
                 tr::relay_hint()
             } else {
@@ -229,13 +322,21 @@ impl Workspace {
                 ))
                 .child(line(
                     "relay-path",
-                    join(&dest.path, &review.item.name).unwrap_or_default(),
+                    if multiple {
+                        dest.path.clone()
+                    } else {
+                        join(&dest.path, &review.items[0].name).unwrap_or_default()
+                    },
                 ))
             })
             .child(muted(cx).child(if selected.is_some() && !valid {
                 tr::relay_changed().to_owned()
             } else {
-                format!("{}  {conflict}", tr::name_conflicts())
+                format!(
+                    "{}  {}  {conflict}",
+                    tr::name_conflicts(),
+                    review.conflicts.len()
+                )
             }))
             .child(
                 row()

@@ -193,6 +193,31 @@ impl Browser {
 }
 
 impl Tab {
+    pub(super) fn start_relay(
+        &mut self,
+        items: Vec<Entry>,
+        peer: rusterm_session::SftpPeer,
+        directory: String,
+    ) {
+        let peer = peer.batch(directory.clone());
+        self.files.queue = Queue {
+            items: items
+                .into_iter()
+                .map(|item| {
+                    let name = item.name.clone();
+                    let action = FileAction::Relay(Box::new(rusterm_session::Relay {
+                        item,
+                        directory: directory.clone(),
+                        peer: peer.clone(),
+                    }));
+                    (name, action)
+                })
+                .collect(),
+            ..Default::default()
+        };
+        self.next_copy();
+    }
+
     pub(super) fn start_copy(&mut self, side: Side, dragged: Option<&str>, target: Option<String>) {
         let files = &mut self.files;
         if !self.state.ready() || files.busy() || files.list.is_none() {
