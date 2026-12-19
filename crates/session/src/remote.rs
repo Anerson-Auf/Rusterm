@@ -376,6 +376,29 @@ async fn file_worker(
                 continue;
             }
         };
+        if let FileAction::Properties { entry, change, reply } = job.action {
+            files = None;
+            let result = {
+                let inspect = async {
+                    if reader.is_none() {
+                        reader = Some(DirectoryReader::connect(session).await?);
+                    }
+                    reader.as_ref().unwrap()
+                        .properties(&job.directory, &entry, change, &job.cancel)
+                        .await
+                };
+                tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => return,
+                    result = inspect => result,
+                }
+            };
+            if result.is_err() {
+                reader = None;
+            }
+            let _ = reply.send(result);
+            continue;
+        }
         if let FileAction::Text { edit, reply } = job.action {
             reader = None;
             let result = {
@@ -520,6 +543,7 @@ async fn file_worker(
                 let outcome = match job.action {
                     FileAction::List
                     | FileAction::Refresh
+                    | FileAction::Properties { .. }
                     | FileAction::Text { .. }
                     | FileAction::ReviewTransfer { .. } => {
                         unreachable!()

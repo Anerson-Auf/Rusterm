@@ -64,6 +64,11 @@ pub enum FileAction {
     List,
     Refresh,
     Change(rusterm_sftp_engine::Change),
+    Properties {
+        entry: rusterm_sftp_engine::Entry,
+        change: Option<(rusterm_sftp_engine::Properties, u32)>,
+        reply: oneshot::Sender<anyhow::Result<rusterm_sftp_engine::Properties>>,
+    },
     Text {
         edit: rusterm_sftp_engine::editor::Edit,
         reply: oneshot::Sender<anyhow::Result<rusterm_sftp_engine::editor::Document>>,

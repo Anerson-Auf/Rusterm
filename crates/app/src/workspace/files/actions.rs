@@ -3,6 +3,7 @@ use rusterm_session::SessionId;
 
 mod local;
 mod menu;
+mod properties;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +15,7 @@ enum Mode {
     Move,
     Copy,
     Delete,
+    Properties,
 }
 
 impl Mode {
@@ -25,6 +27,7 @@ impl Mode {
             Self::Move => tr::move_item(),
             Self::Copy => tr::copy_folder(),
             Self::Delete => tr::delete_item(),
+            Self::Properties => tr::properties(),
         }
     }
 
@@ -36,6 +39,7 @@ impl Mode {
             Self::Move => "move-item",
             Self::Copy => "copy-folder",
             Self::Delete => "delete-item",
+            Self::Properties => "properties",
         }
     }
 }
@@ -47,6 +51,7 @@ pub(super) struct Draft {
     item: Option<Entry>,
     mode: Mode,
     focus: FocusHandle,
+    properties: Option<properties::Inspect>,
 }
 
 impl Draft {
@@ -66,7 +71,7 @@ impl Draft {
             Mode::Rename => Change::Rename(self.item?, value),
             Mode::Move => Change::Move(self.item?, value),
             Mode::Delete => Change::Delete(self.item?),
-            Mode::Copy => return None,
+            Mode::Copy | Mode::Properties => return None,
         })
     }
 
@@ -130,6 +135,7 @@ impl Workspace {
             item,
             mode,
             focus: cx.focus_handle(),
+            properties: None,
         });
         files.location = None;
         files.status = None;
@@ -145,6 +151,11 @@ impl Workspace {
             return;
         };
         draft.mode = mode;
+        if mode == Mode::Properties {
+            draft.focus.focus(w, cx);
+            self.permissions(false, cx);
+            return;
+        }
         let value = match mode {
             Mode::Rename => draft
                 .item
@@ -307,6 +318,9 @@ impl Workspace {
     }
 
     pub(super) fn change_panel(&self, files: &Browser, draft: &Draft, cx: &Context<Self>) -> Div {
+        if let Some(state) = &draft.properties {
+            return self.properties_panel(draft, state, cx);
+        }
         let mode = draft.mode;
         let deleting = mode == Mode::Delete;
         let copying = mode == Mode::Copy;
@@ -379,6 +393,16 @@ impl Workspace {
                             )
                         },
                     )
+                    .when(draft.side == Side::Remote && draft.item.is_some(), |r| {
+                        r.child(
+                            Button::new(Mode::Properties.key())
+                                .small()
+                                .label(Mode::Properties.label())
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    this.change_mode(Mode::Properties, w, cx);
+                                })),
+                        )
+                    })
                     .children(tabs.iter().copied().map(|option| {
                         Button::new(option.key())
                             .label(option.label())
