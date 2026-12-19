@@ -161,9 +161,38 @@ impl Workspace {
             list.filter(&profiles, cx, true);
         }
         self.profiles = profiles;
-        if updated {
-            self.refresh_search(cx);
+        if updated && self.commands.is_some() {
+            self.refresh_commands(cx);
         }
+    }
+
+    pub(in crate::workspace) fn command_servers(
+        &self,
+        query: &str,
+        quick: bool,
+    ) -> Vec<(usize, i64)> {
+        let library = &self.form.library;
+        if library.busy || library.editor.is_some() || library.review.is_some() {
+            return Vec::new();
+        }
+        let hits = if quick {
+            self.matching_servers(query)
+        } else {
+            library.index.matching(query)
+        };
+        hits.into_iter()
+            .filter_map(|i| self.profiles.saved.get(i).map(|s| (i, s.id)))
+            .collect()
+    }
+
+    pub(in crate::workspace) fn select_command_recent(
+        &mut self,
+        index: usize,
+        profile: &Profile,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_server(&Item::Recent(index, profile.clone()), false, w, cx);
     }
 
     fn browse_servers(

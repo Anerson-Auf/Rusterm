@@ -52,6 +52,13 @@ labels! {
     zoom_pane: "Maximize pane", "Развернуть панель";
     restore_panes: "Restore panes", "Вернуть панели";
     detach_pane: "Remove from split and keep tab open", "Убрать из панели и оставить вкладку открытой";
+    command_palette: "Command palette", "Палитра команд";
+    command_hint: "Find a command, tab or server", "Найти команду, вкладку или сервер";
+    command_keys: "Up / Down to select, Enter to open, Esc to close", "Стрелки для выбора, Enter открыть, Esc закрыть";
+    toggle_pin: "Pin or unpin tab", "Закрепить или открепить вкладку";
+    toggle_zoom: "Maximize or restore pane", "Развернуть или восстановить панель";
+    switch_tab: "Switch to tab", "Перейти на вкладку";
+    terminal_files: "Terminal and files", "Терминал и файлы";
     close_tab: "Close tab", "Закрыть вкладку";
     palette: "Color palette", "Цветовая палитра";
     infrastructure: "Infrastructure", "Инфраструктура";

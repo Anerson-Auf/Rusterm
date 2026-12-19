@@ -1,6 +1,7 @@
 use rusterm_i18n as tr;
 pub(crate) mod appearance;
 use appearance::colors;
+mod commands;
 mod connect;
 mod equipment;
 mod file_layout;
@@ -108,12 +109,12 @@ pub struct Workspace {
     equipment: equipment::Equipment,
     language: language::Picker,
     editor: Option<appearance::Editor>,
+    commands: Option<commands::Palette>,
     form: connect::Form,
     profiles: Profiles,
     storage_error: Option<String>,
     tabs: Vec<Tab>,
     strip: tabs::Strip,
-    search: Option<navigation::Search>,
     active: Option<usize>,
     next_id: usize,
     focus: FocusHandle,
@@ -147,13 +148,13 @@ impl Workspace {
             equipment: equipment::Equipment::new(window, cx),
             language,
             editor: None,
+            commands: None,
             runtime,
             form: connect::Form::new(&profiles, window, cx),
             profiles,
             storage_error,
             tabs: vec![],
             strip: tabs::Strip::new(),
-            search: None,
             active: None,
             next_id: 0,
             focus: cx.focus_handle(),
@@ -224,7 +225,7 @@ impl Workspace {
         if let Some(tab) = self.current_mut() {
             tab.files.close_location();
         }
-        self.search = None;
+        self.commands = None;
         self.retry = None;
         self.paste = None;
         self.find = None;
@@ -548,12 +549,17 @@ impl Workspace {
             return;
         }
         let k = &event.keystroke;
-        if self.search.is_some() {
-            self.search_keys(event, w, cx);
+        if self.commands.is_some() {
+            self.command_keys(event, w, cx);
             return;
         }
-        if k.modifiers.control && !k.modifiers.shift && k.key == "k" && self.paste.is_none() {
-            self.open_search(false, w, cx);
+        if k.modifiers.control
+            && !k.modifiers.alt
+            && !k.modifiers.platform
+            && ((k.modifiers.shift && k.key == "p") || (!k.modifiers.shift && k.key == "k"))
+            && self.commands_allowed()
+        {
+            self.open_commands(!k.modifiers.shift, w, cx);
         } else if self.language.open && k.key == "escape" {
             self.language.open = false;
             cx.notify();
@@ -636,6 +642,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.filter_commands(cx);
         let content = if self.editor.is_some() {
             self.appearance_page(cx).into_any_element()
         } else if let Some(paste) = &self.paste {
@@ -705,8 +712,8 @@ impl Render for Workspace {
                     ),
             )
             .when(self.editor.is_none(), |d| d.child(self.footer(cx)))
-            .when_some(self.search.as_ref(), |d, search| {
-                d.child(self.search_overlay(search, window, cx))
+            .when_some(self.commands.as_ref(), |d, menu| {
+                d.child(self.command_overlay(menu, cx))
             })
     }
 }

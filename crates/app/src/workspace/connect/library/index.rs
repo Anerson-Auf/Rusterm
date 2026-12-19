@@ -107,6 +107,20 @@ impl Index {
         hits.into_iter().map(|(_, _, i)| i).collect()
     }
 
+    pub(super) fn matching(&self, query: &str) -> Vec<usize> {
+        if query.is_empty() {
+            return (0..self.search.len()).collect();
+        }
+        let mut results: Vec<_> = self
+            .search
+            .iter()
+            .enumerate()
+            .filter_map(|(i, fields)| rank(fields, query).map(|key| (key, i)))
+            .collect();
+        results.sort_unstable();
+        results.into_iter().map(|(_, i)| i).collect()
+    }
+
     pub fn filter(&mut self, profiles: &Profiles, query: &str) {
         let query = query.trim().to_lowercase();
         let mut matches = Vec::new();

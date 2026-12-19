@@ -22,6 +22,12 @@ Press Ctrl+Shift+E again to keep just the focused terminal in view. Opening a th
 | Ctrl+Tab | Switch to the next tab in the new order |
 | Ctrl+Shift+Tab | Switch to the previous tab |
 
+## Find a command, tab or server
+
+Use Ctrl+K or the title bar to find a tab or server first. Quick search shows up to five favorites at first and up to 32 matching saved servers as you type. Ctrl+Shift+P puts commands first and includes every matching server. Type a command name, part of an open tab label, a host or a server tag. Search covers saved folders even when the sidebar shows only favorites. Use the arrow keys to select a result and Enter to open it. Esc returns focus to the previous input.
+
+Choosing a tab switches to the running session. Choosing a saved or recent server fills the connection form and clears the password. Review the address and choose Connect when ready.
+
 ## Split a terminal
 
 Open at least two sessions. In the terminal toolbar, choose Split right or Split below, then click another connected tab. Ctrl+Tab picks the next available tab, Ctrl+Shift+Tab picks the previous one and Esc cancels. A tab belongs to one group at a time. Splitting uses the existing shells and sends no commands.

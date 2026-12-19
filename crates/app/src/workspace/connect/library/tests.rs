@@ -155,6 +155,78 @@ fn workspace(
 }
 
 #[gpui_kit::test]
+fn recent_result_keeps_its_address_when_another_login_finishes(cx: &mut TestAppContext) {
+    let mut profiles = Profiles::default();
+    profiles.recent.push(sample(7).server.profile);
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("secret", cx);
+        w.input("previous", cx);
+        w.press("ctrl-k", cx);
+        w.render_frame(cx);
+        w.input("host-7", cx);
+        w.render_frame(cx);
+        assert!(w.find(("command-recent", 0usize)).visible());
+        view.update(cx, |v, cx| {
+            let mut profiles = Profiles::default();
+            profiles.recent = vec![sample(6).server.profile, sample(7).server.profile];
+            v.show_profiles(profiles, cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("host").value(), Some("host-7"));
+        assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+        assert!(view.read(cx).tabs.is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn palette_filters_servers_and_opens_only_the_form(cx: &mut TestAppContext) {
+    let mut profiles = Profiles::default();
+    profiles.saved = (0..5000).map(sample).collect();
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.press("ctrl-shift-p", cx);
+        w.render_frame(cx);
+        w.input("реплика", cx);
+        w.render_frame(cx);
+        assert!(w.find(("command-server", 1usize)).visible());
+        assert!(w.find_all(("command-server", 4901usize)).is_empty());
+        let mounted = (1..=100usize)
+            .filter(|id| !w.find_all(("command-server", *id)).is_empty())
+            .count();
+        assert!(mounted < 20, "mounted {mounted} rows");
+        w.press("end", cx);
+        w.press("up", cx);
+        w.press("pagedown", cx);
+        w.render_frame(cx);
+        assert!(w.find(("command-server", 5000usize)).visible());
+        view.update(cx, |v, cx| {
+            let mut profiles = Profiles::default();
+            profiles.saved = std::iter::once(sample(5000))
+                .chain(v.profiles.saved.iter().cloned())
+                .collect();
+            v.show_profiles(profiles, cx);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("host").value(), Some("host-4999"));
+        let v = view.read(cx);
+        assert!(v.commands.is_none());
+        assert!(v.form.secret.read(cx).value().is_empty());
+        assert!(v.tabs.is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn thousands_of_servers_share_a_virtual_list_and_keyboard_selection(cx: &mut TestAppContext) {
     let mut profiles = Profiles::default();
     profiles.saved = (0..5000)
@@ -664,6 +736,33 @@ fn editor_writes_only_saved_fields_and_requires_delete_confirmation(cx: &mut Tes
         let bytes = std::fs::read(entry.unwrap().path()).unwrap();
         assert!(!bytes.windows(10).any(|s| s == b"local-only"));
     }
+}
+
+#[gpui_kit::test]
+fn quick_search_limits_favorites_and_omits_duplicate_recent_logins(cx: &mut TestAppContext) {
+    let mut profiles = Profiles::default();
+    profiles.saved = (0..100).map(sample).collect();
+    profiles.recent.push(sample(0).server.profile);
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.press("ctrl-k", cx);
+        w.render_frame(cx);
+        let v = view.read(cx);
+        assert_eq!(v.matching_servers(""), [0, 2, 4, 6, 8]);
+        assert_eq!(v.matching_servers("реплика").len(), 32);
+        assert!(w.find(("command-server", 1usize)).visible());
+        assert!(w.try_find(("command-recent", 0usize)).is_none());
+        w.input("реплика", cx);
+        w.press("end", cx);
+        w.render_frame(cx);
+        assert!(w.find(("command-server", 63usize)).visible());
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("host").value(), Some("host-62"));
+        assert!(view.read(cx).tabs.is_empty());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
