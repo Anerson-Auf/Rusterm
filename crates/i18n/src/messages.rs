@@ -284,6 +284,12 @@ labels! {
     tunnel_stopped: "Stopped", "Остановлен";
     tunnel_stopping: "Stopping…", "Остановка…";
     tunnel_starting: "Opening…", "Открытие…";
+    watch_start: "Watch", "Следить";
+    watch_hint: "Watch new output for literal text up to 256 UTF-8 bytes.", "Искать в новом выводе текст до 256 байт UTF-8.";
+    watch_hit: "Output matched", "Совпадение";
+    watch_on: "Watching", "Ждём";
+    watch_show: "Show match", "Показать";
+    watch_again: "Watch again", "Повторить";
     open_find: "Find in terminal", "Поиск в терминале";
     find_hint: "Find text, match case", "Найти текст с учётом регистра";
     find_next: "Next match (Enter)", "Следующее совпадение (Enter)";

@@ -605,6 +605,7 @@ impl Workspace {
                 column()
                     .flex_1()
                     .child(header)
+                    .when_some(self.watch_bar(tab, cx).filter(|_| active), |d, bar| d.child(bar))
                     .when_some(self.steps_bar(tab, cx).filter(|_| active), |d, bar| d.child(bar))
                     .child(self.terminal_group(tab, cx)),
             );

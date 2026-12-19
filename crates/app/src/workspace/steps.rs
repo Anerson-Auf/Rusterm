@@ -3,6 +3,8 @@ use rusterm_session::SessionId;
 use std::io::Read;
 use tokio_util::bytes::Bytes;
 
+pub(super) mod watch;
+
 const LIMIT: u64 = 64 * 1024;
 
 struct Step {

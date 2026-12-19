@@ -232,6 +232,7 @@ impl Workspace {
         let id = tab.id;
         let active = self.active == Some(id);
         let can_pair = self.can_pair(id);
+        let alert = tab.watch.as_ref().is_some_and(|w| w.hit);
         let name = SharedString::from(tab.label());
         let hint = if pinned {
             tr::unpin_tab()
@@ -256,6 +257,11 @@ impl Workspace {
             .when(active, |r| {
                 r.bg(rgb(scheme.palette.background))
                     .border_t_2()
+                    .border_color(rgb(scheme.palette.accent))
+            })
+            .when(alert, |d| {
+                d.bg(rgb(scheme.selection))
+                    .border_b_2()
                     .border_color(rgb(scheme.palette.accent))
             })
             .drag_over::<DragTab>(move |style, drag, _, cx| {
@@ -305,9 +311,15 @@ impl Workspace {
                                     .map(|p| SharedString::from(p.host.clone()))
                                     .unwrap_or_else(|| name.clone()),
                             )
-                            .tooltip(name)
+                            .tooltip(if alert {
+                                SharedString::from(format!("{}  {name}", tr::watch_hit()))
+                            } else {
+                                name
+                            })
                             .aria_selected(active)
-                            .icon(if tab.state.closed() {
+                            .icon(if alert {
+                                IconName::Search
+                            } else if tab.state.closed() {
                                 IconName::CircleX
                             } else if tab.state.ready() && tab.profile.is_some() {
                                 IconName::HardDrive
