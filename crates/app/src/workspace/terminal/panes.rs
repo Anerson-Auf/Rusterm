@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::base::TestSupportExt as _;
 
 const MIN_WIDTH: f32 = 340.;
 const DIVIDER: f32 = 6.;
@@ -20,12 +19,18 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn can_pair(&self, id: usize) -> bool {
-        self.current().is_some_and(|t| {
-            t.id != id && t.state.ready() && t.files.layout == files::Layout::Terminal
-        }) && self
-            .tabs
-            .iter()
-            .any(|t| t.id == id && t.state.ready() && t.files.layout == files::Layout::Terminal)
+        !self.choosing_pane()
+            && self.current().is_some_and(|t| {
+                !self.has_split(t.id)
+                    && !self.has_split(id)
+                    && t.id != id
+                    && t.state.ready()
+                    && t.files.layout == files::Layout::Terminal
+            })
+            && self
+                .tabs
+                .iter()
+                .any(|t| t.id == id && t.state.ready() && t.files.layout == files::Layout::Terminal)
     }
 
     pub(in crate::workspace) fn pair_with(
@@ -43,11 +48,19 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn neighbor(&self) -> Option<usize> {
-        let i = self.tabs.iter().position(|t| Some(t.id) == self.active)?;
+        let active = self.active?;
+        if self.has_split(active) || self.choosing_pane() {
+            return None;
+        }
+        let i = self.tabs.iter().position(|t| t.id == active)?;
         self.tabs[i + 1..]
             .iter()
             .chain(&self.tabs[..i])
-            .find(|t| t.state.ready() && t.files.layout == files::Layout::Terminal)
+            .find(|t| {
+                t.state.ready()
+                    && t.files.layout == files::Layout::Terminal
+                    && !self.has_split(t.id)
+            })
             .map(|t| t.id)
     }
 

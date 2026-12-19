@@ -317,9 +317,7 @@ impl Workspace {
                             } else {
                                 IconName::Loader
                             })
-                            .on_click(
-                                cx.listener(move |this, _, w, cx| this.switch(Some(id), w, cx)),
-                            ),
+                            .on_click(cx.listener(move |this, _, w, cx| this.pick_tab(id, w, cx))),
                     ),
             )
             .child(
