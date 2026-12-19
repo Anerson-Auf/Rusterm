@@ -575,8 +575,8 @@ labels! {
     changed_refresh: "Saved the change. Refresh the folder to see it.", "Изменение сохранено. Обнови папку, чтобы увидеть результат.";
     waiting_for_slot: "Waiting for a slot", "В очереди на передачу";
     checking_files: "Checking dropped files", "Проверка файлов из Проводника";
-    drop_count: "Drop up to 1,000 files at a time.", "Перетащи не более 1 000 файлов за раз.";
-    drop_names: "Two dropped files have the same name.", "Среди выбранных файлов есть одинаковые имена.";
+    drop_count: "Drop up to 1,000 items at a time.", "Перетащи не более 1 000 объектов за раз.";
+    drop_names: "Two dropped items have the same name.", "Среди выбранных объектов есть одинаковые имена.";
     changing_item: "Applying changes", "Сохранение изменений";
     properties: "Properties", "Свойства";
     mode_read_only: "Special mode bits or incomplete attributes. Permissions are read-only.", "Есть специальные биты или неполные данные. Права доступны только для просмотра.";
@@ -661,6 +661,7 @@ messages! {
     recovery_status(part: impl Display, target: impl Display): "Partial file {part}, destination {target}", "Неполный файл {part}, итоговый {target}";
     skipped_remote(count: usize): "Skipped {count} links or special files", "Пропущено ссылок и особых файлов, {count}";
     skipped_local(count: usize): "Skipped items, {count}", "Пропущено объектов, {count}";
+    dropped_batch(folders: usize, files: usize, skipped: usize, renamed: usize): "Folder trees {folders}, files {files}, skipped {skipped}, renamed {renamed}", "Деревьев папок {folders}, файлов {files}, пропущено {skipped}, переименовано {renamed}";
     copied_folder(name: &str, files: usize, omitted: usize): "{name}. Files copied {files}, entries skipped {omitted}", "{name}. Скопировано файлов {files}, пропущено объектов {omitted}";
     copy_conflicts(skipped: usize, renamed: usize): "Queue finished. Skipped {skipped}, renamed {renamed}", "Очередь завершена. Пропущено {skipped}, переименовано {renamed}";
     saved_copy(name: &str): "Saved as {name}", "Сохранено как {name}";

@@ -75,9 +75,11 @@ Directories open for browsing. Directory trees and symbolic links are excluded f
 
 ## Upload from Windows Explorer
 
-Drag files from Explorer onto the server pane or a folder inside it. Check the SSH account, destination folder and list of source paths. Choose To server to start the queue or press Esc to cancel. The computer pane can stay in a different folder.
+Drag files and folders from Explorer onto the server pane or a folder inside it. Check the SSH account, destination folder and list of source paths. Choose To server to start the queue or press Esc to cancel. The computer pane can stay in a different folder.
 
-Drop up to 1,000 files at once. Folders, links, reparse points, UNC paths and duplicate file names in one drop stop the batch before confirmation. Rusterm checks each source again before opening it. A change to the size or last write time since the preview stops that upload.
+Drop up to 1,000 top-level items at once. A link, reparse point, UNC path or duplicate name at the top level stops the batch before confirmation. Rusterm checks each file again before opening it. A change to its size or last write time since the preview stops that upload.
+
+A dropped folder uses the same checks and conflict policy as Copy folder. The tree is scanned when its turn arrives, including hidden files and empty folders. Links inside the tree are skipped. The destination pane stays in its current directory when you drop onto a child folder.
 
 ## Filter and sort files
 

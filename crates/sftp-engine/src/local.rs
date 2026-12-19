@@ -61,6 +61,46 @@ pub struct UploadSource {
     expected: Option<(u64, SystemTime)>,
 }
 
+#[derive(Clone, Debug)]
+pub enum Dropped {
+    File(UploadSource),
+    Folder(super::FolderCopy),
+}
+
+impl Dropped {
+    pub fn inspect(path: PathBuf) -> Result<(String, Self)> {
+        let mut source = UploadSource::chosen(path);
+        let meta = source.inspect_path(true)?;
+        let name = source.name()?.to_owned();
+        if meta.is_dir() {
+            let stamp = if cfg!(windows) {
+                meta.created()?
+            } else {
+                meta.modified()?
+            };
+            let copy = super::FolderCopy {
+                direction: super::Direction::Upload,
+                local: source
+                    .path
+                    .parent()
+                    .context(tr::invalid_file())?
+                    .to_path_buf(),
+                item: super::Entry {
+                    hidden: name.starts_with('.'),
+                    name: name.clone(),
+                    directory: true,
+                    size: 0,
+                    stamp: Some(stamp),
+                },
+            };
+            Ok((name, Self::Folder(copy)))
+        } else {
+            source.expected = Some((meta.len(), meta.modified()?));
+            Ok((name, Self::File(source)))
+        }
+    }
+}
+
 impl UploadSource {
     pub fn chosen(path: PathBuf) -> Self {
         Self {
@@ -71,7 +111,7 @@ impl UploadSource {
 
     pub fn inspect(path: PathBuf) -> Result<Self> {
         let mut source = Self::chosen(path);
-        let meta = source.inspect_path()?;
+        let meta = source.inspect_path(false)?;
         source.expected = Some((meta.len(), meta.modified()?));
         Ok(source)
     }
@@ -94,17 +134,20 @@ impl UploadSource {
             .context(tr::invalid_file())
     }
 
-    fn inspect_path(&self) -> Result<fs::Metadata> {
+    fn inspect_path(&self, allow_folder: bool) -> Result<fs::Metadata> {
         let parent = self.path.parent().context(tr::invalid_file())?;
         folder(parent)?;
         local_name(self.name()?)?;
         let meta = metadata(&self.path)?;
-        ensure!(meta.is_file(), tr::regular_file());
+        ensure!(
+            meta.is_file() || (allow_folder && meta.is_dir()),
+            tr::regular_file()
+        );
         Ok(meta)
     }
 
     fn open(&self) -> Result<fs::File> {
-        let before = self.inspect_path()?;
+        let before = self.inspect_path(false)?;
         let mut options = fs::OpenOptions::new();
         options.read(true);
         #[cfg(windows)]
