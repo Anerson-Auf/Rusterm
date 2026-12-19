@@ -1,7 +1,11 @@
 use anyhow::{Context, Result, ensure};
 use rusterm_i18n as tr;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
+};
 
 mod database;
 pub use database::{layout, settings, snippets};
@@ -149,6 +153,10 @@ impl Profile {
     }
 }
 
+type KnownHosts = Arc<BTreeMap<String, String>>;
+type VerifiedAccounts = Arc<BTreeSet<(String, String)>>;
+type PasswordRefs = Arc<BTreeMap<i64, crate::credentials::CredentialId>>;
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct Profiles {
     /// Present only on the initial load. Move this handle to the background
@@ -164,11 +172,11 @@ pub struct Profiles {
     #[serde(skip)]
     vault: Option<std::sync::Arc<dyn crate::credentials::CredentialStore>>,
     #[serde(skip)]
-    passwords: BTreeMap<i64, crate::credentials::CredentialId>,
+    passwords: PasswordRefs,
     pub recent: Vec<Profile>,
-    known: BTreeMap<String, String>,
+    known: KnownHosts,
     #[serde(default)]
-    accounts: std::collections::BTreeSet<(String, String)>,
+    accounts: VerifiedAccounts,
 }
 
 impl Profiles {

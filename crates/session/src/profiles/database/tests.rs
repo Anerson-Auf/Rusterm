@@ -54,7 +54,7 @@ fn json_is_imported_once_with_exact_backup_and_separate_trust() -> Result<()> {
     assert_eq!(second.recent[0], login("new"));
     assert_eq!(second.recent[1..], first.recent);
     let mut known = first.known;
-    known.insert(login("new").endpoint(), "new-pin".into());
+    Arc::make_mut(&mut known).insert(login("new").endpoint(), "new-pin".into());
     assert_eq!(second.known, known);
     assert_eq!(fs::read(root.join("profiles.json.bak"))?, bytes);
     Ok(())
@@ -302,6 +302,65 @@ fn concurrent_snapshots_cannot_replace_a_pin_or_lose_visits() -> Result<()> {
     let mut other = server;
     other.user = "guest".into();
     assert!(recent.equipment_pin(&other).is_none());
+    Ok(())
+}
+
+#[test]
+fn revisits_share_logins_but_new_accounts_leave_old_snapshots_unchanged() -> Result<()> {
+    let dir = tempdir()?;
+    let mut writer = Profiles::open_with_store(dir.path(), None)?.writer.unwrap();
+    let mut user = login("db");
+    let trusted = writer.trust(&user, "pin")?;
+    let signed_in = writer.remember_login(&user, "pin", None)?;
+    assert!(trusted.accounts.is_empty());
+    assert_eq!(signed_in.accounts.len(), 1);
+    let other_window = signed_in.snapshot();
+    let revisit = writer.remember_login(&user, "pin", None)?;
+    for snapshot in [&revisit, &other_window] {
+        assert!(Arc::ptr_eq(&signed_in.known, &snapshot.known));
+        assert!(Arc::ptr_eq(&signed_in.accounts, &snapshot.accounts));
+        assert!(Arc::ptr_eq(&signed_in.passwords, &snapshot.passwords));
+    }
+    user.user = "backup".into();
+    let second = writer.remember_login(&user, "pin", None)?;
+    assert_eq!(second.accounts.len(), 2);
+    assert_eq!(other_window.accounts.len(), 1);
+    assert!(other_window.equipment_pin(&user).is_none());
+    assert_eq!(second.equipment_pin(&user).as_deref(), Some("pin"));
+    Ok(())
+}
+
+#[test]
+fn another_connection_and_rolled_back_changes_invalidate_shared_state() -> Result<()> {
+    let dir = tempdir()?;
+    let mut writer = Profiles::open_with_store(dir.path(), None)?.writer.unwrap();
+    let db = login("db");
+    let app = login("app");
+    writer.trust(&db, "old")?;
+    writer.trust(&app, "app-key")?;
+    let prior = writer.remember_login(&db, "old", None)?;
+    let external = Connection::open(dir.path().join("profiles.sqlite3"))?;
+    external.execute(
+        "UPDATE known_hosts SET fingerprint='new' WHERE endpoint=?1",
+        [db.endpoint()],
+    )?;
+    external.execute(
+        "DELETE FROM verified_accounts WHERE endpoint=?1",
+        [db.endpoint()],
+    )?;
+    assert!(writer.remember_login(&db, "old", None).is_err());
+    let after = writer.remember_login(&app, "app-key", None)?;
+    assert_eq!(prior.fingerprint(&db).as_deref(), Some("old"));
+    assert_eq!(after.fingerprint(&db).as_deref(), Some("new"));
+    assert!(!after.accounts.contains(&(db.endpoint(), db.user.clone())));
+    {
+        let tx = writer.db.transaction()?;
+        tx.execute("DELETE FROM known_hosts WHERE endpoint=?1", [db.endpoint()])?;
+        tx.rollback()?;
+    }
+    let fresh = writer.remember_login(&app, "app-key", None)?;
+    assert_eq!(fresh.fingerprint(&db).as_deref(), Some("new"));
+    assert!(!Arc::ptr_eq(&fresh.known, &after.known));
     Ok(())
 }
 
