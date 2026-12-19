@@ -11,6 +11,7 @@ mod input;
 mod local;
 pub mod monitor;
 mod state;
+mod tmux;
 use input::InputReader;
 pub use input::{InputError, InputStats};
 use rusterm_terminal::Size;

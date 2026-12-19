@@ -125,6 +125,18 @@ impl server::Handler for Echo {
         command: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if command == b"tmux list-sessions -F '#{session_name}'" {
+            assert!(self.shell.is_some() && self.shell != Some(id));
+            session.channel_success(id)?;
+            let mut rows = String::from("build\nbuild\n-not-an-option\nbad;name\n");
+            for i in 0..100 {
+                rows.push_str(&format!("job-{i:02}\n"))
+            }
+            session.data(id, rows.into_bytes())?;
+            session.exit_status_request(id, 0)?;
+            session.eof(id)?;
+            return session.close(id);
+        }
         if command
             != b"head -n 1 /proc/stat && cat /proc/meminfo /proc/net/dev && LC_ALL=C df -Pk /"
         {

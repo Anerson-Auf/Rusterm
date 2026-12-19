@@ -141,6 +141,11 @@ labels! {
     server_options: "Session options", "Параметры сеанса";
     server_general: "General", "Основное";
     tmux_session: "tmux session", "Сеанс tmux";
+    tmux_list: "Browse", "Выбрать";
+    tmux_loading: "Reading tmux sessions…", "Получаем список сеансов tmux…";
+    tmux_connect: "Open an SSH shell for this account and route in this window first.", "Сначала открой в этом окне SSH с тем же логином и маршрутом.";
+    tmux_empty: "No sessions with compatible names.", "Нет сеансов с подходящими именами.";
+    tmux_choose: "Select a session to fill in its name. Save the profile to use it on the next login.", "Выбери сеанс, чтобы подставить имя. Сохрани профиль для следующего входа.";
     tmux_hint: "Leave blank for the default shell. A name starts or attaches to a session on the server.", "Оставь пустым для обычной оболочки. Имя создаёт сеанс на сервере или подключает к существующему.";
     tmux_invalid: "Start with a letter or digit. Use up to 48 ASCII letters, digits, hyphens or underscores.", "Начни с буквы или цифры. До 48 знаков, только латиница, цифры, дефис и подчёркивание.";
     tmux_failed: "tmux failed. Check that the server has tmux and allows SSH commands, or clear the session name in the server settings.", "Ошибка tmux. Проверь установку tmux и разрешение SSH-команд на сервере или убери имя сеанса в настройках сервера.";
