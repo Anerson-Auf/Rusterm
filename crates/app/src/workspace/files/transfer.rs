@@ -54,7 +54,7 @@ impl Browser {
                 Side::Local => self.local.entries.len(),
                 Side::Remote => self.displayed().map_or(0, |l| l.entries.len()),
             };
-            tr::folder_items(count)
+            tr::folder_items(self.count(side, count))
         } else {
             tr::selected_files(selected.len(), &pretty(self.selected_bytes[side as usize]))
         };
@@ -204,18 +204,11 @@ impl Workspace {
                     return;
                 }
                 if let Some(tab) = this.current_mut().filter(|t| t.session.id == drag.id) {
-                    let Some(remote) = tab.files.list.as_ref() else {
-                        return;
-                    };
-                    let local = &tab.files.local.entries;
-                    let (from, to) = match side {
-                        Side::Local => (&remote.entries, local),
-                        Side::Remote => (local, &remote.entries),
-                    };
-                    if !from.iter().any(|e| !e.directory && e.name == drag.name)
+                    if tab.files.busy()
+                        || !tab.files.contains_visible(drag.side, &drag.name, false)
                         || folder
                             .as_ref()
-                            .is_some_and(|s| !to.iter().any(|e| e.directory && &e.name == s))
+                            .is_some_and(|s| !tab.files.contains_visible(side, s, true))
                     {
                         return;
                     }

@@ -1,5 +1,6 @@
 mod activity;
 mod cache;
+mod filter;
 mod history;
 mod layout;
 mod local;
@@ -8,7 +9,7 @@ mod location;
 mod tests;
 mod transfer;
 pub(super) use layout::Layout;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 use transfer::{Queue, Side};
 
 use super::*;
@@ -37,7 +38,9 @@ pub(super) struct Browser {
     activity: activity::Activity,
     selected_bytes: [u64; 2],
     refresh_local: bool,
-    pub list: Option<Listing>,
+    pub list: Option<Arc<Listing>>,
+    remote_filter: Option<filter::Filter>,
+    local_filter: Option<filter::Filter>,
     history: History<String>,
     navigation: Navigation,
     pub progress: Option<(u64, u64)>,
@@ -95,6 +98,8 @@ impl Browser {
             selected_bytes: [0; 2],
             refresh_local: false,
             list: None,
+            remote_filter: None,
+            local_filter: None,
             history: History::default(),
             navigation: Navigation::Open,
             pending: None,
@@ -110,6 +115,7 @@ impl Browser {
         if let Some(editor) = &mut self.location {
             editor.refresh_language(w, cx);
         }
+        self.refresh_filters(w, cx);
         self.name.update(cx, |field, cx| {
             field.set_placeholder(tr::folder_name(), w, cx)
         });
@@ -120,17 +126,20 @@ impl Browser {
     }
 
     pub(super) fn editing(&self) -> bool {
-        self.create || self.location.is_some()
+        self.create
+            || self.location.is_some()
+            || self.remote_filter.is_some()
+            || self.local_filter.is_some()
     }
     fn busy(&self) -> bool {
-        self.pending.is_some() || self.local.loading
+        self.pending.is_some() || self.local.loading || self.filtering()
     }
 
     fn displayed(&self) -> Option<&Listing> {
         self.preview
             .as_ref()
             .map(|p| &p.listing)
-            .or(self.list.as_ref())
+            .or(self.list.as_deref())
     }
 
     fn prepare(&mut self, path: &str, action: &FileAction) {
@@ -229,8 +238,13 @@ impl Browser {
                 &previous.entries,
                 &list.entries,
             );
-            if self.cacheable && previous.path != list.path {
-                self.cache.remember(previous);
+            if previous.path != list.path {
+                self.remote_filter = None;
+                if self.cacheable
+                    && let Ok(previous) = Arc::try_unwrap(previous)
+                {
+                    self.cache.remember(previous);
+                }
             }
         }
         if let Some(preview) = self.preview.take().filter(|p| {
@@ -242,7 +256,7 @@ impl Browser {
         }
         self.selected_remote.clear();
         self.cacheable = true;
-        self.list = Some(list);
+        self.list = Some(Arc::new(list));
         self.progress = None;
         self.pending = None;
     }
@@ -339,6 +353,11 @@ impl Workspace {
                     .iter_mut()
                     .find(|t| t.session.id == id && t.files.path() == path && !t.files.busy())
                 {
+                    if let FileAction::Download(name, _) = &action
+                        && !tab.files.contains_visible(Side::Remote, name, false)
+                    {
+                        return;
+                    }
                     tab.request(path, action);
                     cx.notify();
                 }
@@ -377,6 +396,7 @@ impl Workspace {
             .child(
                 row()
                     .child(div().min_w_0().flex_1().truncate().child(tr::server()))
+                    .child(self.filter_button(browser, Side::Remote, cx))
                     .child(
                         Button::new("upload")
                             .small()
@@ -405,7 +425,10 @@ impl Workspace {
                             })),
                     ),
             )
-            .child(self.location_row(browser, Side::Remote, cx));
+            .child(self.location_row(browser, Side::Remote, cx))
+            .when_some(self.filter_bar(browser, Side::Remote, cx), |panel, bar| {
+                panel.child(bar)
+            });
         if browser.create {
             panel = panel.child(
                 row()
@@ -438,13 +461,18 @@ impl Workspace {
             );
         }
         if let Some(list) = browser.displayed() {
-            if list.entries.is_empty() && !busy {
-                panel = panel.child(muted(cx).p_2().child(tr::empty_folder()));
+            let count = browser.count(Side::Remote, list.entries.len());
+            if count == 0 && !busy {
+                panel = panel.child(muted(cx).p_2().child(if list.entries.is_empty() {
+                    tr::empty_folder()
+                } else {
+                    tr::no_files_match()
+                }));
             }
             let view = cx.entity();
             let id = tab.id;
             panel = panel.child(
-                uniform_list(("files", id), list.entries.len(), move |range, _, cx| {
+                uniform_list(("files", id), count, move |range, _, cx| {
                     view.update(cx, |this, cx| {
                         let Some(tab) = this.current().filter(|t| t.id == id) else {
                             return Vec::new();
@@ -454,6 +482,7 @@ impl Workspace {
                         };
                         range
                             .filter_map(|i| {
+                                let i = tab.files.row_index(Side::Remote, i)?;
                                 list.entries.get(i).map(|entry| {
                                     Self::file_row(tab, Side::Remote, entry, i, busy, cx)
                                         .test_support()
@@ -462,12 +491,7 @@ impl Workspace {
                             .collect()
                     })
                 })
-                .track_scroll(
-                    browser
-                        .preview
-                        .as_ref()
-                        .map_or(&browser.history.scroll, |p| &p.scroll),
-                )
+                .track_scroll(browser.list_scroll(Side::Remote))
                 .flex_1()
                 .min_h_0(),
             );

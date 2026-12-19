@@ -55,6 +55,7 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
         let entries = |start| {
             (start..=100_000)
                 .map(|i| Entry {
+                    hidden: false,
                     name: format!("file-{i:06}"),
                     directory: false,
                     size: 123,
@@ -73,7 +74,7 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
             });
             tab.files.layout = Layout::Files;
             tab.files.local.path = Some("D:\\Releases".into());
-            tab.files.local.entries = entries(1);
+            tab.files.local.entries = std::sync::Arc::new(entries(1));
             tab.files.loaded(Listing {
                 path: "/var/log".into(),
                 entries: entries(1),
@@ -201,6 +202,7 @@ fn streamed_page_is_read_only_and_cancel_keeps_the_last_confirmed_folder(cx: &mu
         path: "/logs".into(),
         entries: (from..from + 1000)
             .map(|i| Entry {
+                hidden: false,
                 name: format!("file-{i:06}"),
                 directory: false,
                 size: 32,
@@ -353,6 +355,7 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                 let entries = |kind: &str| {
                     (0..100_000)
                         .map(|i| Entry {
+                            hidden: false,
                             name: format!("{kind}-{i}"),
                             directory: i == 1,
                             size: 456,
@@ -365,7 +368,7 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                     skipped: 0,
                 });
                 tab.files.local.path = Some("D:\\Releases".into());
-                tab.files.local.entries = entries("local");
+                tab.files.local.entries = std::sync::Arc::new(entries("local"));
                 tab.session.id.0
             });
             w.render_frame(cx);
@@ -506,6 +509,7 @@ fn path_suggestions_preserve_the_listing_until_enter(cx: &mut TestAppContext) {
                 ["апрель", "архив логов", "файл"]
                     .into_iter()
                     .map(|name| Entry {
+                        hidden: false,
                         name: name.into(),
                         directory: name != "файл",
                         size: 0,
@@ -518,7 +522,7 @@ fn path_suggestions_preserve_the_listing_until_enter(cx: &mut TestAppContext) {
                 skipped: 0,
             });
             tab.files.local.path = Some(r"D:\logs".into());
-            tab.files.local.entries = entries();
+            tab.files.local.entries = std::sync::Arc::new(entries());
         });
         w.render_frame(cx);
         w.click("remote-path", cx);

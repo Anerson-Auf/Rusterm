@@ -22,6 +22,12 @@ Uploads go to a temporary file. Rusterm checks the destination name with `LSTAT`
 
 Directories open for browsing. Directory trees and symbolic links are excluded from drag and drop.
 
+## Filter and sort files
+
+Open the search button in either pane. Type part of a name to filter that folder. Each pane has its own search. Use Name or Size to change the sort field, the arrow to reverse the order and the eye to hide or show hidden files. Folders stay above files. Rusterm treats names starting with a period and local files with the Windows hidden attribute as hidden.
+
+Changing the filter or order clears the selection in that pane. The original listing keeps its scroll position. Press Esc in the filter or close it to return to the original view. Opening a different folder also closes the filter.
+
 ## Large remote folders
 
 New folders show a read-only preview as the server sends names. Scroll while the rest arrives. The complete listing puts folders first and sorts each group by name. Use the stop button beside Reading folder to cancel. A cancelled read keeps the last successful folder and its history.
