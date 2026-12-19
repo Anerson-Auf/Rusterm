@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 mod tests;
 
 const QUERY: &str = "head -n 1 /proc/stat && cat /proc/meminfo /proc/net/dev && LC_ALL=C df -Pk / && { printf 'uptime '; cat /proc/uptime; LC_ALL=C df -lPk 2>/dev/null | head -n 65; }";
+const PROCESS_QUERY: &str = " && { echo processes; LC_ALL=C ps -eo pid=,pcpu=,rss=,comm= --sort=-pcpu 2>/dev/null | head -n 25; }";
 const INTERVAL: Duration = Duration::from_secs(3);
 const TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_OUTPUT: usize = 64 * 1024;
@@ -36,7 +37,35 @@ pub enum Detail {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Process {
+    pub pid: u32,
+    pub cpu: String,
+    pub rss: u64,
+    pub name: String,
+}
+
+impl Process {
+    fn parse(line: &str) -> Option<Self> {
+        let mut fields = line.split_ascii_whitespace();
+        let pid = fields.next()?.parse::<u32>().ok().filter(|n| *n > 0)?;
+        let cpu = fields.next()?;
+        let percent = cpu.parse::<f32>().ok()?;
+        let rss = kib(fields.next()?)?;
+        let name = fields.collect::<Vec<_>>().join(" ");
+        (safe_label(&name) && cpu.len() <= 12 && percent.is_finite() && percent >= 0.).then(|| {
+            Self {
+                pid,
+                cpu: cpu.into(),
+                rss,
+                name,
+            }
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stats {
+    pub processes: Arc<[Process]>,
     pub uptime: Option<u64>,
     pub details: Arc<[Detail]>,
     pub cpu: Option<u8>,
@@ -53,6 +82,7 @@ pub enum Reading {
 }
 
 pub struct Monitor {
+    pub include_processes: bool,
     pub session: SessionId,
     stop: CancellationToken,
     sample: watch::Receiver<Reading>,
@@ -73,15 +103,24 @@ impl Drop for Monitor {
 impl Session {
     /// Start a new sampling lifetime for this verified shell only.
     pub fn monitor_linux(&self) -> Option<Monitor> {
+        self.monitor_linux_with_processes(false)
+    }
+
+    pub fn monitor_linux_with_processes(&self, include_processes: bool) -> Option<Monitor> {
         let link = self.forwarding.shell()?;
         if self.stop.is_cancelled() || link.ssh.upgrade().is_none() {
             return None;
         }
         let stop = self.stop.child_token();
         let (send, sample) = watch::channel(Reading::Waiting);
-        link.runtime
-            .spawn(poll(link.ssh.clone(), stop.clone(), send));
+        link.runtime.spawn(poll(
+            link.ssh.clone(),
+            stop.clone(),
+            send,
+            include_processes,
+        ));
         Some(Monitor {
+            include_processes,
             session: self.id,
             stop,
             sample,
@@ -89,11 +128,11 @@ impl Session {
     }
 }
 
-async fn read(ssh: &SshSession, stop: &CancellationToken) -> Option<Snapshot> {
+async fn read(ssh: &SshSession, stop: &CancellationToken, query: &str) -> Option<Snapshot> {
     let token = stop.child_token();
     let mut sink = BufferedSink::with_limit(MAX_OUTPUT);
     {
-        let request = ssh.call_stream(QUERY, token.clone(), &mut sink);
+        let request = ssh.call_stream(query, token.clone(), &mut sink);
         tokio::pin!(request);
         let done = tokio::select! {
             biased;
@@ -112,13 +151,22 @@ async fn read(ssh: &SshSession, stop: &CancellationToken) -> Option<Snapshot> {
     Snapshot::parse(std::str::from_utf8(&stdout).ok()?)
 }
 
-async fn poll(ssh: Weak<SshSession>, stop: CancellationToken, send: watch::Sender<Reading>) {
+async fn poll(
+    ssh: Weak<SshSession>,
+    stop: CancellationToken,
+    send: watch::Sender<Reading>,
+    include_processes: bool,
+) {
+    let mut query = QUERY.to_owned();
+    if include_processes {
+        query.push_str(PROCESS_QUERY);
+    }
     let mut previous = None;
     while !stop.is_cancelled() {
         let Some(session) = ssh.upgrade() else {
             break;
         };
-        let Some(current) = read(&session, &stop).await else {
+        let Some(current) = read(&session, &stop, &query).await else {
             break;
         };
         drop(session);
@@ -139,6 +187,7 @@ async fn poll(ssh: Weak<SshSession>, stop: CancellationToken, send: watch::Sende
 }
 
 struct Snapshot {
+    processes: Arc<[Process]>,
     time: Instant,
     total: u64,
     idle: u64,
@@ -198,10 +247,23 @@ impl Snapshot {
         let mut uptime = None;
         let mut mounts = BTreeMap::new();
         let mut extra = false;
+        let mut process_rows = false;
+        let mut processes = Vec::new();
         let mut network = false;
         let mut header = false;
         for line in lines {
-            if let Some(value) = line.strip_prefix("uptime ") {
+            if process_rows {
+                if processes.len() < 25
+                    && let Some(item) = Process::parse(line)
+                    && !processes
+                        .iter()
+                        .any(|other: &Process| other.pid == item.pid)
+                {
+                    processes.push(item);
+                }
+            } else if extra && line == "processes" {
+                process_rows = true;
+            } else if let Some(value) = line.strip_prefix("uptime ") {
                 extra = true;
                 uptime = value.split('.').next().and_then(|s| s.parse().ok());
             } else if extra {
@@ -262,6 +324,7 @@ impl Snapshot {
             root: root?,
             uptime,
             mounts,
+            processes: processes.into(),
             interfaces,
         })
     }
@@ -310,6 +373,7 @@ impl Snapshot {
         });
         Stats {
             details: mounts.chain(links).collect(),
+            processes: self.processes.clone(),
             uptime: self.uptime,
             cpu,
             network,

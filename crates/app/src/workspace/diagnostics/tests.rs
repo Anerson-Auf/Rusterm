@@ -174,6 +174,22 @@ fn loopback_metrics_do_not_disclose_shell_text_or_host(cx: &mut TestAppContext) 
                 .contains("50%")
         );
         assert!(w.find("monitor-device-private-interface").label().is_some());
+        assert!(w.try_find(("monitor-process", 123usize)).is_none());
+        w.click("monitor-processes", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| {
+        v.diagnostics.as_ref().and_then(|d| d.monitor.as_ref()).is_some_and(|m| matches!(m.reading(), rusterm_session::monitor::Reading::Live(ref s) if !s.processes.is_empty()))
+    });
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |_, cx| cx.notify());
+        w.render_frame(cx);
+        assert!(
+            w.find(("monitor-process", 123usize))
+                .label()
+                .unwrap()
+                .contains("worker")
+        );
         assert_eq!(view.read(cx).current().unwrap().metrics.output, 13);
         w.click("linux-monitor", cx);
         assert!(

@@ -83,6 +83,22 @@ fn mount_names_and_per_interface_rates_survive_a_change_of_links() {
 }
 
 #[test]
+fn process_samples_are_bounded_and_do_not_request_arguments() {
+    assert!(!PROCESS_QUERY.contains("args"));
+    assert!(PROCESS_QUERY.contains("comm="));
+    let mut sample =
+        format!("{SAMPLE}uptime 12.0 0.1\nprocesses\n5 NaN 56 invalid\n6 0.0 12 bad\u{202e}name\n");
+    for i in 1..100 {
+        sample.push_str(&format!("{i} 202.3 256 worker thread\n"));
+    }
+    let readings = Snapshot::parse(&sample).unwrap().stats(None);
+    assert_eq!(readings.processes.len(), 25);
+    assert_eq!(readings.processes[0].name, "worker thread");
+    assert_eq!(readings.processes[0].rss, 256 * 1024);
+    assert_eq!(readings.processes[0].cpu, "202.3");
+}
+
+#[test]
 fn refuse_partial_or_overflowing_samples() {
     for s in [
         SAMPLE.replace("MemAvailable:", "MemFree:"),

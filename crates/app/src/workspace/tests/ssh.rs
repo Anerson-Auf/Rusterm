@@ -137,7 +137,8 @@ impl server::Handler for Echo {
             session.eof(id)?;
             return session.close(id);
         }
-        if command
+        let with_processes = command.ends_with(b" && { echo processes; LC_ALL=C ps -eo pid=,pcpu=,rss=,comm= --sort=-pcpu 2>/dev/null | head -n 25; }");
+        if command.strip_suffix(b" && { echo processes; LC_ALL=C ps -eo pid=,pcpu=,rss=,comm= --sort=-pcpu 2>/dev/null | head -n 25; }").unwrap_or(command)
             != b"head -n 1 /proc/stat && cat /proc/meminfo /proc/net/dev && LC_ALL=C df -Pk / && { printf 'uptime '; cat /proc/uptime; LC_ALL=C df -lPk 2>/dev/null | head -n 65; }"
         {
             return session.channel_failure(id);
@@ -152,6 +153,9 @@ impl server::Handler for Echo {
             "/dev/data 8192 4096 4096 50% /data\n"
         );
         session.data(id, sample.as_bytes().to_vec())?;
+        if with_processes {
+            session.data(id,b"processes\n123 42.5 8192 worker\n".to_vec())?;
+        }
         session.exit_status_request(id, 0)?;
         session.eof(id)?;
         session.close(id)

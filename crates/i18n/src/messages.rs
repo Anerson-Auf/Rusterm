@@ -309,6 +309,9 @@ labels! {
     monitor_pending: "Waiting for a sample…", "Ожидание замера…";
     monitor_uptime: "Uptime", "Время работы";
     monitor_devices: "Mounts and interfaces", "Диски и интерфейсы";
+    monitor_processes: "Processes", "Процессы";
+    monitor_ps_fields: "PID and name     CPU and resident memory", "PID и имя     CPU и память в RAM";
+    monitor_ps_empty: "No processes returned. Check ps support.", "Нет данных о процессах. Проверь поддержку ps.";
     monitor_ram: "Memory", "Память";
     monitor_disk: "Root disk", "Диск /";
     monitor_rx: "Received", "Приём";
