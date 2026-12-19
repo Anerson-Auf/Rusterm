@@ -118,6 +118,40 @@ pub(crate) fn channel(stop: CancellationToken, size: Size) -> (InputSender, Inpu
 }
 
 impl InputSender {
+    // Never block the UI while holding a different terminal's queue.
+    // A duplicate destination also fails the second try_lock.
+    pub(super) fn enqueue_all(senders: &[&Self], line: &[u8]) -> Result<(), InputError> {
+        if line.len() > CAPACITY || line.is_empty() {
+            return Err(InputError::Full);
+        }
+        let mut guards = Vec::with_capacity(senders.len());
+        for sender in senders {
+            let pending = sender
+                .queue
+                .pending
+                .try_lock()
+                .map_err(|_| InputError::Full)?;
+            if pending.closed || sender.stop.is_cancelled() {
+                return Err(InputError::Closed);
+            }
+            if !pending.bytes.is_empty() {
+                return Err(InputError::Full);
+            }
+            guards.push(pending);
+        }
+        let now = Instant::now();
+        for pending in &mut guards {
+            pending.first_write = Some(now);
+            pending.bytes = line.to_vec();
+            pending.peak = pending.peak.max(line.len());
+        }
+        drop(guards);
+        for sender in senders {
+            sender.queue.wake.notify_one();
+        }
+        Ok(())
+    }
+
     pub fn write(&self, data: Vec<u8>) -> Result<(), InputError> {
         let mut pending = self.queue.pending.lock().unwrap();
         if pending.closed || self.stop.is_cancelled() {
@@ -185,6 +219,28 @@ impl InputReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn group_input_rejects_busy_repeated_or_closed_queues_before_writing() {
+        let (a, mut rx) = channel(CancellationToken::new(), Size::default());
+        let (b, mut ry) = channel(CancellationToken::new(), Size::default());
+        let group = &[&a, &b];
+        let line = b"status\r";
+        assert!(InputSender::enqueue_all(&[&a, &a], line).is_err());
+        b.write(vec![b'x']).unwrap();
+        assert!(InputSender::enqueue_all(group, line).is_err());
+        assert_eq!(a.queue.stats().pending_bytes, 0);
+        assert!(matches!(ry.next().await, Some(Input::Data(bytes)) if bytes == b"x"));
+        InputSender::enqueue_all(group, line).unwrap();
+        assert!(matches!(rx.next().await, Some(Input::Data(bytes)) if bytes == line));
+        assert!(matches!(ry.next().await, Some(Input::Data(bytes)) if bytes == line));
+        drop(ry);
+        assert_eq!(
+            InputSender::enqueue_all(group, line),
+            Err(InputError::Closed)
+        );
+        assert_eq!(a.queue.stats().pending_bytes, 0);
+    }
 
     #[test]
     fn closing_during_a_write_never_leaves_pending_input() {

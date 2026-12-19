@@ -178,6 +178,14 @@ labels! {
     copy_action: "Copy", "Копировать";
     paste_action: "Paste", "Вставить";
     select_all: "Select all", "Выделить всё";
+    broadcast: "Broadcast command", "Отправить команду на несколько серверов";
+    broadcast_hint: "Select the SSH tabs to receive one command. Check that each shell is at an empty prompt.", "Выбери SSH-вкладки для одной команды. Сначала убедись, что в каждой открыта пустая командная строка.";
+    broadcast_select: "Select between 1 and 32 SSH tabs.", "Выбери от 1 до 32 вкладок SSH.";
+    broadcast_invalid: "Enter a single line of up to 4 KiB without control characters.", "Введи одну строку до 4 КиБ без управляющих символов.";
+    broadcast_changed: "Nothing queued. A session is busy or has disconnected. Check the tabs and start again.", "Команда не поставлена в очередь. Один из сеансов занят или отключён. Проверь вкладки и начни заново.";
+    broadcast_alert: "This sends the command and Enter to every tab listed below. A disconnect can interrupt delivery.", "На каждую из указанных вкладок уйдут команда и Enter. Обрыв соединения может прервать доставку.";
+    broadcast_send: "Send with Enter", "Отправить с Enter";
+    broadcast_again: "New command", "Новая команда";
     snippets: "Command snippets", "Шаблоны команд";
     snippet_new: "New snippet", "Создать шаблон";
     snippet_search: "Find a name, group or command", "Название, группа или команда";
@@ -524,6 +532,8 @@ labels! {
 messages! {
     online_count(ready:usize,total:usize): "Connected {ready} of {total}", "Подключено {ready} из {total}";
     read_profiles(error: impl Display): "Could not open the profile database. {error}", "Не удалось открыть базу подключений. {error}";
+    broadcast_count(n: usize): "Broadcast, selected {n}", "Рассылка, выбрано {n}";
+    broadcast_queued(n: usize): "Queued for {n} tabs. Check the output in each terminal.", "Команда в очереди у {n} вкладок. Проверь вывод в каждом терминале.";
     tunnel_counts(active: usize, failed: u64): "Active {active}, failed {failed}", "Активных {active}, ошибок {failed}";
     server_config_line(line: usize): "Invalid or unsupported OpenSSH directive on line {line}.", "В строке {line} ошибочная или неподдерживаемая директива OpenSSH.";
     server_import_count(count: usize): "Import ({count})", "Импорт ({count})";

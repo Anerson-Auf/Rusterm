@@ -1,4 +1,5 @@
 pub mod appearance;
+pub mod broadcast;
 pub mod credentials;
 pub mod equipment;
 mod events;
