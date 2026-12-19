@@ -29,6 +29,12 @@ pub use tree::{Direction, FolderCopy, FolderPlan};
 
 pub struct Files(SftpSession);
 
+impl From<SftpSession> for Files {
+    fn from(session: SftpSession) -> Self {
+        Self(session)
+    }
+}
+
 pub trait Monitor {
     fn report(&mut self, done: u64, total: u64);
 

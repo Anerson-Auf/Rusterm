@@ -1,0 +1,22 @@
+# SFTP request windows
+
+The copy loop uses 64 KiB buffers. The SFTP client also pipelines packets. Its default window is 16 reads and 16 writes. This test varies the request window while holding the SSH connection, packet limits and payload size constant.
+
+Run `cargo test --locked -p rusterm-session --test sftp_window -- --include-ignored --nocapture --test-threads=1`. The timing run is opt-in. The cancellation test runs by default.
+
+## Delayed loopback
+
+Windows x64, unoptimized Rust test profile. The server and client ran on the same host. A bounded relay delays both TCP streams by half the requested round trip. Delays apply to bytes already in flight, so requests can overlap. Timer granularity and scheduling add to the requested delay. The echo samples below show the actual round trip under load.
+
+Each direction and window size ran three times in rotating order. The table shows median copy time and the median of each run's p95 shell echo time, in milliseconds. Each copy transferred 4 MiB plus 17 bytes. The timer starts after channel setup and includes publication. Every run compared the full result with the source.
+
+| Direction | Requested RTT | Copy 8 | Copy 16 | Copy 32 | Echo 8 | Echo 16 | Echo 32 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| upload | 30 | 1908 | 1198 | 847 | 61.5 | 61.4 | 61.6 |
+| upload | 80 | 2904 | 1823 | 1285 | 92.3 | 92.0 | 92.3 |
+| upload | 150 | 5679 | 3547 | 2496 | 182.5 | 182.6 | 181.5 |
+| download | 30 | 438 | 428 | 426 | 61.5 | 61.7 | 61.1 |
+| download | 80 | 674 | 700 | 705 | 92.8 | 91.9 | 92.3 |
+| download | 150 | 1242 | 1286 | 1264 | 182.4 | 182.2 | 183.4 |
+
+Uploads took 29 to 30 percent less time at 32 than at 16 in these runs. Download times changed little. The two directions have different packet sizes. At 32 outstanding writes the default 32 KiB packet budget allows about 1 MiB in flight per active upload. A few echoes during a short copy make p95 particularly sensitive to scheduling. Repeat on the target server before drawing conclusions about its limits.
