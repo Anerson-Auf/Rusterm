@@ -69,6 +69,7 @@ fn field(
 }
 
 struct Tab {
+    origin: Point<Pixels>,
     id: usize,
     profile: Option<Profile>,
     server_id: Option<i64>,
@@ -106,6 +107,7 @@ impl Tab {
             session,
             route: windows::Route::new(cx, id),
             state,
+            origin: point(px(0.), px(0.)),
             server_id: None,
             options: Default::default(),
             save_password: None,
@@ -170,6 +172,8 @@ pub struct Workspace {
     next_id: usize,
     focus: FocusHandle,
     panes: panes::Groups,
+    pair: Option<[usize; 2]>,
+    pane_ratio: f32,
     update: updater::Update,
     installed: bool,
 }
@@ -241,6 +245,8 @@ impl Workspace {
             next_id: 0,
             focus: cx.focus_handle(),
             panes: panes::Groups::default(),
+            pair: None,
+            pane_ratio: 0.5,
             update: Default::default(),
             installed: updates::directory().is_ok(),
         };
@@ -318,6 +324,9 @@ impl Workspace {
         self.equipment.visible = false;
         self.language.open = false;
         self.switch_pane(id);
+        self.pair = self
+            .pair
+            .filter(|pair| id.is_some_and(|id| pair.contains(&id)));
         self.active = id;
         if let Some(form) = self.current_mut().and_then(|t| t.challenge.as_mut()) {
             form.focus = true;
@@ -424,6 +433,7 @@ impl Workspace {
                         return false;
                     };
                     let redraw = this.active == Some(id)
+                        || this.pair.is_some_and(|p| p.contains(&id))
                         || matches!(
                             event,
                             Event::State(_) | Event::Verify(..) | Event::Challenge(_)
@@ -442,6 +452,7 @@ impl Workspace {
                         Event::State(state) => {
                             if !state.ready() {
                                 tab.tunnels.clear();
+                                this.pair = this.pair.filter(|p| !p.contains(&id));
                             }
                             if !state.ready()
                                 && this.paste.as_ref().is_some_and(|p| p.session == attempt)
@@ -545,6 +556,7 @@ impl Workspace {
                     .iter_mut()
                     .find(|t| t.session.id == attempt && !t.state.closed())
                 {
+                    this.pair = this.pair.filter(|p| !p.contains(&id));
                     tab.state = SessionState::Failed(rusterm_session::SessionError {
                         kind: rusterm_session::Failure::Worker,
                         detail: "Event stream closed".into(),
@@ -607,10 +619,18 @@ impl Workspace {
     }
 
     fn after_remove(&mut self, i: usize, id: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let partner = self
+            .pair
+            .filter(|p| p.contains(&id))
+            .and_then(|p| p.into_iter().find(|&other| other != id));
+        if partner.is_some() {
+            self.pair = None;
+        }
         self.strip.remove(i);
         let sibling = self.panes.detach(id);
         if self.active == Some(id) {
-            let next = sibling
+            let next = partner
+                .or(sibling)
                 .or_else(|| self.tabs.get(i).or_else(|| self.tabs.last()).map(|t| t.id));
             self.switch(next, w, cx);
         } else {
@@ -686,7 +706,7 @@ impl Workspace {
         if action == Some(Binding::Settings) && self.commands_allowed() {
             self.open_shortcuts(w, cx);
         } else if action == Some(Binding::Commands) && self.commands_allowed() {
-            self.open_commands(w, cx);
+            self.open_commands(!k.modifiers.shift, w, cx);
         } else if self.language.open && k.key == "escape" {
             self.language.open = false;
             cx.notify();
@@ -711,6 +731,26 @@ impl Workspace {
             && self.toggle_zoom(cx)
         {
             self.focus.focus(w, cx);
+        } else if self.paste.is_none()
+            && self.find.is_none()
+            && self.focus.is_focused(w)
+            && k.modifiers.control
+            && k.modifiers.shift
+            && !k.modifiers.alt
+            && k.key == "e"
+            && (self.pair.is_some() || self.neighbor().is_some())
+            && self
+                .current()
+                .is_some_and(|t| t.state.ready() && t.files.layout == files::Layout::Terminal)
+        {
+            self.toggle_pair(w, cx);
+        } else if self.paste.is_none()
+            && k.key == "f6"
+            && !k.modifiers.control
+            && !k.modifiers.alt
+            && let Some(partner) = self.beside()
+        {
+            self.switch(Some(partner), w, cx);
         } else if self.tab_shortcut(action, cx) {
             cx.stop_propagation();
             w.prevent_default();
@@ -796,7 +836,7 @@ impl Render for Workspace {
                             })),
                     )
                     .into_any_element(),
-                Some(tab) => self.terminal_page(tab, window, cx).into_any_element(),
+                Some(tab) => self.terminal_workspace(tab, window, cx),
             }
         };
         column()
