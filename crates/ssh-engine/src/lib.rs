@@ -1,5 +1,6 @@
 mod agent;
 mod auth;
+mod challenge;
 mod channel;
 pub mod command;
 mod config;
@@ -12,6 +13,7 @@ mod shell;
 
 pub use agent::{Agent, AgentKey};
 pub use auth::AuthMethod;
+pub use challenge::Challenge;
 pub use config::{Config, KeepAliveConfig};
 pub use errors::SshError;
 pub use russh::Disconnect;

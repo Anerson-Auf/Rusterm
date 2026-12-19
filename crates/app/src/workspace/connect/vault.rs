@@ -1,5 +1,14 @@
 use super::*;
 
+impl Form {
+    pub(super) fn account_password_allowed(&self, cx: &App) -> bool {
+        self.library.selected_id().is_none()
+            && !self.interactive
+            && self.agent.is_none()
+            && self.key.read(cx).value().trim().is_empty()
+    }
+}
+
 impl Workspace {
     pub(super) fn vault_controls(&self, cx: &Context<Self>) -> Div {
         let remember = self.form.remember;
@@ -21,6 +30,9 @@ impl Workspace {
                     .when(remember, |b| b.bg(rgb(colors(cx).selection)))
                     .disabled(!enabled)
                     .on_click(cx.listener(move |v, _, _, cx| {
+                        if !v.form.account_password_allowed(cx) {
+                            return;
+                        }
                         v.form.remember = !remember;
                         cx.notify();
                     })),
@@ -48,7 +60,7 @@ impl Workspace {
         if self.shutting_down
             || self.form.vault_busy
             || self.storage_error.is_some()
-            || self.form.library.selected_id().is_some()
+            || !self.form.account_password_allowed(cx)
             || !self.form.library.showing_form(w)
             || self.active.is_some()
             || self.equipment.visible
@@ -99,7 +111,7 @@ impl Workspace {
                 v.form.vault_busy = false;
                 cx.notify();
                 if v.active.is_some()
-                    || v.form.library.selected_id().is_some()
+                    || !v.form.account_password_allowed(cx)
                     || !v.form.library.showing_form(w)
                     || v.form.profile(cx).as_ref().ok() != Some(&profile)
                     || v.profiles.fingerprint(&profile) != pin

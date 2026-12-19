@@ -17,6 +17,7 @@ thiserror.workspace = true
 tracing.workspace = true
 russh = "0.66.2"
 tokio-util = "0.7.20"
+zeroize = "1"
 
 [dev-dependencies]
 eyre = "0.6.14"

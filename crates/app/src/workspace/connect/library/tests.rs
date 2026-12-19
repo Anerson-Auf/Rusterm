@@ -349,6 +349,37 @@ fn servers_button_focuses_the_library_beside_the_navigation_rail(cx: &mut TestAp
     .unwrap();
 }
 
+#[cfg(windows)]
+#[gpui_kit::test]
+fn prompts_clear_the_manual_password_and_disable_account_actions(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx, Profiles::default());
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("secret", cx);
+        w.input("this entry belongs to another login", cx);
+        w.click("remember-password", cx);
+        assert!(view.read(cx).form.remember);
+        w.click("login-interactive", cx);
+        w.render_frame(cx);
+        let form = &view.read(cx).form;
+        assert!(form.secret.read(cx).value().is_empty());
+        assert!(!form.remember);
+        assert!(!form.account_password_allowed(cx));
+        for id in [
+            "remember-password",
+            "use-account-password",
+            "forget-account-password",
+        ] {
+            assert!(w.find_all(id).is_empty());
+        }
+        w.click("login-manual", cx);
+        w.render_frame(cx);
+        assert!(!view.read(cx).form.remember);
+        assert!(w.find("remember-password").visible());
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn duplicating_a_tab_clears_the_previous_password_without_starting_ssh(cx: &mut TestAppContext) {
     let (_runtime, view, handle) = workspace(cx, Profiles::default());

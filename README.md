@@ -10,7 +10,7 @@ Under Assets, run the file ending in `-windows-x64-setup.exe`. It installs Ruste
 
 ## Features
 
-- Connect with a password, a private key file or an [SSH agent](docs/ssh-agent.md). Verify the server fingerprint on first use.
+- Connect with a password, a private key file, an [SSH agent](docs/ssh-agent.md) or [interactive prompts](docs/servers.md#interactive-sign-in). Verify the server fingerprint on first use.
 - [Organize servers](docs/servers.md) in folders, add tags and color labels, and search across saved connections.
 - Switch between SSH sessions and local PowerShell tabs. Reconnect in the same tab and keep the previous output.
 - [Browse local and remote folders](docs/sftp.md) side by side. Drag files between panes and step back through each pane's history.

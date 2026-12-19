@@ -72,6 +72,7 @@ async fn connect(
                 agent: agent.agent(),
                 fingerprint: fingerprint.clone(),
             },
+            (Some(LoginKey::Interactive { .. }), _) => AuthMethod::KeyboardInteractive,
             (Some(LoginKey::File(path)), _) => AuthMethod::PrivateKey {
                 path: path.clone(),
                 passphrase: (!secret.is_empty()).then(|| secret.to_string()),
@@ -81,7 +82,9 @@ async fn connect(
     let authenticating = || async {
         let _ = tx.send(Event::State(SessionState::Authenticating)).await;
     };
-    match SshSession::connect_with(config(pin), authenticating).await {
+    let ask = |challenge| tx.try_send(Event::Challenge(challenge)).is_ok();
+    let open = |pin| SshSession::connect_with_prompts(config(pin), authenticating, Some(&ask));
+    match open(pin).await {
         Err(SshError::UnknownHost(key)) if password.is_none() => {
             let (reply, decision) = oneshot::channel();
             tx.send(Event::Verify(key.clone(), reply))
@@ -91,7 +94,7 @@ async fn connect(
             tx.send(Event::State(SessionState::Connecting))
                 .await
                 .map_err(|_| anyhow::anyhow!(tr::tab_closed()))?;
-            Ok(SshSession::connect_with(config(Some(key)), authenticating).await?)
+            Ok(open(Some(key)).await?)
         }
         result => Ok(result?),
     }

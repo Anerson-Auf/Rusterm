@@ -314,6 +314,7 @@ impl Workspace {
                 let method = match &p.key {
                     Some(LoginKey::Agent { agent, .. }) => agent.label(),
                     Some(LoginKey::File(_)) => tr::key(),
+                    Some(LoginKey::Interactive { .. }) => tr::interactive_login(),
                     None => tr::password(),
                 };
                 (

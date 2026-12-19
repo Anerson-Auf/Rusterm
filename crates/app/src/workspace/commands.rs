@@ -98,7 +98,7 @@ impl Workspace {
             && !self.choosing_pane()
             && self
                 .current()
-                .is_none_or(|t| t.trust.is_none() && !t.files.editing())
+                .is_none_or(|t| t.trust.is_none() && t.challenge.is_none() && !t.files.editing())
     }
 
     pub(super) fn open_commands(&mut self, quick: bool, w: &mut Window, cx: &mut Context<Self>) {

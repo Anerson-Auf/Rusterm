@@ -20,7 +20,7 @@ impl Workspace {
             #[cfg(windows)]
             LoginAction::Manual
                 if self.form.remember
-                    && self.form.library.selected_id().is_none()
+                    && self.form.account_password_allowed(cx)
                     && profile.key.is_none()
                     && !typed.is_empty() =>
             {
@@ -49,7 +49,7 @@ impl Workspace {
                 Some(self.profiles.save_on_login(id, &profile, &typed)?)
             }
         };
-        let secret = if self.form.agent.is_some() {
+        let secret = if self.form.interactive || self.form.agent.is_some() {
             String::new()
         } else {
             typed.to_string()

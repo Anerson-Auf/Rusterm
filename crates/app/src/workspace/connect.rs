@@ -22,6 +22,7 @@ pub(super) struct Form {
     key: Entity<InputState>,
     secret: Entity<InputState>,
     agent: Option<agent::Picker>,
+    interactive: bool,
     #[cfg(windows)]
     remember: bool,
     #[cfg(windows)]
@@ -45,6 +46,7 @@ impl Form {
                     .placeholder(tr::secret_hint())
             }),
             agent: None,
+            interactive: false,
             #[cfg(windows)]
             remember: false,
             #[cfg(windows)]
@@ -100,7 +102,11 @@ impl Form {
 
     fn profile(&self, cx: &App) -> anyhow::Result<Profile> {
         let value = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
-        let key = if let Some(picker) = &self.agent {
+        let key = if self.interactive {
+            Some(LoginKey::Interactive {
+                keyboard_interactive: true,
+            })
+        } else if let Some(picker) = &self.agent {
             Some(
                 picker
                     .key(cx)
@@ -197,6 +203,7 @@ impl Workspace {
             self.form.vault_notice = false;
         }
         self.form.agent = agent::Picker::restore(profile);
+        self.form.interactive = matches!(profile.key, Some(LoginKey::Interactive { .. }));
         for (input, value) in [
             (&self.form.host, profile.host.clone()),
             (&self.form.port, profile.port.to_string()),
@@ -214,7 +221,7 @@ impl Workspace {
         }
         self.form.secret.update(cx, |state, cx| {
             state.set_masked(true, w, cx);
-            if self.form.agent.is_none() {
+            if self.form.agent.is_none() && !self.form.interactive {
                 state.focus(w, cx);
             }
         });
@@ -225,7 +232,7 @@ impl Workspace {
         cx.spawn_in(w, async move |view, cx| {
             if let Some(path) = path.await {
                 let _ = view.update_in(cx, |this, w, cx| {
-                    if this.form.agent.is_some() || this.active.is_some() {
+                    if this.form.interactive || this.form.agent.is_some() || this.active.is_some() {
                         return;
                     }
                     this.form.key.update(cx, |field, cx| {
@@ -304,6 +311,9 @@ impl Workspace {
             .child(self.login_methods(cx))
             .map(|form| match &self.form.agent {
                 Some(picker) => form.child(picker.render(cx)),
+                None if self.form.interactive => {
+                    form.child(muted(cx).child(tr::interactive_hint()))
+                }
                 None => form
                     .child(labeled(
                         cx,
@@ -333,10 +343,7 @@ impl Workspace {
             })
             .map(|form| {
                 #[cfg(windows)]
-                if self.form.library.selected_id().is_none()
-                    && self.form.agent.is_none()
-                    && self.form.key.read(cx).value().trim().is_empty()
-                {
+                if self.form.account_password_allowed(cx) {
                     return form
                         .child(self.vault_controls(cx))
                         .when(self.form.vault_notice, |form| {

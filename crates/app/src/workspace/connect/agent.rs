@@ -130,26 +130,64 @@ impl Workspace {
             #[cfg(windows)]
             ("login-pageant", Some(AgentProvider::Pageant)),
         ];
-        row().gap_1().children(methods.map(|(id, provider)| {
-            Button::new(id)
-                .small()
-                .label(provider.map_or_else(tr::manual_login, AgentProvider::label))
-                .aria_selected(current == provider)
-                .when(current == provider, |button| button.primary())
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    if current == provider {
-                        return;
-                    }
-                    this.form.error = None;
-                    if let Some(provider) = provider {
-                        this.scan_agent(provider, w, cx);
-                    } else {
+        let interactive = self.form.interactive;
+        row()
+            .gap_1()
+            .flex_wrap()
+            .children(methods.map(|(id, provider)| {
+                let selected = !interactive && current == provider;
+                Button::new(id)
+                    .small()
+                    .label(provider.map_or_else(tr::manual_login, AgentProvider::label))
+                    .aria_selected(selected)
+                    .when(selected, |button| button.primary())
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        if selected {
+                            return;
+                        }
+                        this.form.error = None;
+                        this.form.interactive = false;
+                        if let Some(provider) = provider {
+                            this.scan_agent(provider, w, cx);
+                        } else {
+                            this.form.agent = None;
+                            this.form.secret.update(cx, |state, cx| state.focus(w, cx));
+                            cx.notify();
+                        }
+                    }))
+            }))
+            .child(
+                Button::new("login-interactive")
+                    .small()
+                    .label(tr::prompts())
+                    .aria_selected(interactive)
+                    .accessibility_label(tr::interactive_login())
+                    .tooltip(tr::interactive_login())
+                    .when(interactive, |b| b.primary())
+                    .on_click(cx.listener(|this, _, w, cx| {
                         this.form.agent = None;
-                        this.form.secret.update(cx, |state, cx| state.focus(w, cx));
+                        this.form.error = None;
+                        this.form.interactive = true;
+                        this.clear_manual_fields(w, cx);
+                        this.focus.focus(w, cx);
                         cx.notify();
-                    }
-                }))
-        }))
+                    })),
+            )
+    }
+
+    fn clear_manual_fields(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        {
+            self.form.remember = false;
+            self.form.vault_notice = false;
+        }
+        self.form.secret.update(cx, |field, cx| {
+            field.set_masked(true, w, cx);
+            field.set_value("", w, cx);
+        });
+        self.form
+            .key
+            .update(cx, |field, cx| field.set_value("", w, cx));
     }
 
     pub(crate) fn default_agent(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -166,11 +204,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(windows)]
-        {
-            self.form.remember = false;
-            self.form.vault_notice = false;
-        }
+        self.form.interactive = false;
         let previous = self
             .form
             .agent
@@ -178,13 +212,7 @@ impl Workspace {
             .filter(|picker| picker.provider == provider)
             .and_then(|picker| picker.fingerprint(cx))
             .cloned();
-        self.form.secret.update(cx, |field, cx| {
-            field.set_masked(true, w, cx);
-            field.set_value("", w, cx);
-        });
-        self.form
-            .key
-            .update(cx, |field, cx| field.set_value("", w, cx));
+        self.clear_manual_fields(w, cx);
         let request = Uuid::new_v4();
         self.form.agent = Some(Picker {
             provider,
