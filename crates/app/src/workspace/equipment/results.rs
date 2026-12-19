@@ -51,7 +51,48 @@ pub(super) struct Results {
     pub scroll: UniformListScrollHandle,
     pub indices: Vec<usize>,
     pub checked: usize,
-    pub eligible: bool,
+    pub eligible: usize,
+}
+
+impl Results {
+    fn update(&mut self, index: usize, previous: Status, state: Status) {
+        let was = self.filter.includes(previous);
+        let now = self.filter.includes(state);
+        self.checked -= usize::from(previous == Status::Checked);
+        self.checked += usize::from(state == Status::Checked);
+        self.eligible -= usize::from(was && previous.eligible());
+        self.eligible += usize::from(now && state.eligible());
+        if was == now {
+            return;
+        }
+        self.preserve_position(|r| match r.indices.binary_search(&index) {
+            Ok(slot) => {
+                r.indices.remove(slot);
+            }
+            Err(slot) => r.indices.insert(slot, index),
+        });
+    }
+
+    fn preserve_position(&mut self, edit: impl FnOnce(&mut Self)) {
+        let r = self;
+        let scroll = r.scroll.0.borrow().base_handle.clone();
+        let offset = (-f32::from(scroll.offset().y)).max(0.);
+        let first = (offset / ROW_HEIGHT) as usize;
+        let anchor = r.indices.get(first).copied();
+        edit(r);
+        // Keep the first visible device in place as rows enter or leave the filter.
+        if offset > 0.
+            && let Some(anchor) = anchor
+        {
+            let slot = r.indices.binary_search(&anchor).unwrap_or_else(|next| next);
+            let y = if r.indices.is_empty() {
+                0.
+            } else {
+                slot.min(r.indices.len() - 1) as f32 * ROW_HEIGHT + offset % ROW_HEIGHT
+            };
+            scroll.set_offset(point(px(0.), px(-y)));
+        }
+    }
 }
 
 impl Equipment {
@@ -67,32 +108,24 @@ impl Equipment {
 
     pub(super) fn refresh_filter(&mut self) {
         let r = &mut self.results;
-        let scroll = r.scroll.0.borrow().base_handle.clone();
-        let offset = (-f32::from(scroll.offset().y)).max(0.);
-        let first = (offset / ROW_HEIGHT) as usize;
-        let anchor = r.indices.get(first).copied();
-        r.indices.clear();
-        r.checked = 0;
-        r.eligible = false;
-        for (i, row) in self.rows.iter().enumerate() {
-            r.checked += usize::from(row.status == Status::Checked);
-            if r.filter.includes(row.status) {
-                r.indices.push(i);
-                r.eligible |= row.status.eligible();
+        r.preserve_position(|r| {
+            r.indices.clear();
+            r.checked = 0;
+            r.eligible = 0;
+            for (i, row) in self.rows.iter().enumerate() {
+                r.checked += usize::from(row.status == Status::Checked);
+                if r.filter.includes(row.status) {
+                    r.indices.push(i);
+                    r.eligible += usize::from(row.status.eligible());
+                }
             }
-        }
-        // Keep the first visible device in place as rows enter or leave the filter.
-        if offset > 0.
-            && let Some(anchor) = anchor
-        {
-            let slot = r.indices.binary_search(&anchor).unwrap_or_else(|next| next);
-            let y = if r.indices.is_empty() {
-                0.
-            } else {
-                slot.min(r.indices.len() - 1) as f32 * ROW_HEIGHT + offset % ROW_HEIGHT
-            };
-            scroll.set_offset(point(px(0.), px(-y)));
-        }
+        });
+    }
+
+    pub(super) fn record_live(&mut self, index: usize, state: Status) {
+        let previous = self.rows[index].status;
+        self.record(index, state);
+        self.results.update(index, previous, state);
     }
 
     pub(in crate::workspace) fn replace_devices(
@@ -200,6 +233,45 @@ mod tests {
         assert!(pass.next_round(now).is_none());
         assert_eq!((pass.checked, pass.total), (3, 3));
         assert!(!pass.blocked);
+    }
+
+    #[test]
+    fn updating_one_device_matches_rebuilding_each_filter() {
+        use Status::*;
+        let states = [
+            Pending,
+            Offline,
+            Connecting,
+            Executing(1),
+            Checked,
+            Uncertain(1),
+            AuthFailed,
+        ];
+        for (filter, _, _) in Filter::choices() {
+            let mut r = Results {
+                filter,
+                ..Default::default()
+            };
+            let mut rows = vec![Pending; 5000];
+            if filter.includes(Pending) {
+                r.indices.extend(0..rows.len());
+                r.eligible = rows.len();
+            }
+            for (i, state) in states.iter().cycle().copied().take(200).enumerate() {
+                let id = (i * 197) % 31;
+                r.update(id, rows[id], state);
+                rows[id] = state;
+                let visible: Vec<_> = (0..rows.len())
+                    .filter(|&j| filter.includes(rows[j]))
+                    .collect();
+                assert_eq!(r.indices, visible);
+                assert_eq!(r.checked, rows.iter().filter(|&&s| s == Checked).count());
+                assert_eq!(
+                    r.eligible,
+                    visible.iter().filter(|&&j| rows[j].eligible()).count()
+                );
+            }
+        }
     }
 
     #[test]

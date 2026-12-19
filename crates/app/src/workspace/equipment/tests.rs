@@ -85,7 +85,7 @@ fn last_check_restores_all_rows_without_reopening_a_connection(cx: &mut TestAppC
         assert_eq!(equipment.rows.len(), 5000);
         assert!(equipment.rows[0].updated.is_some());
         assert_eq!(equipment.rows[0].status, Status::ExecRejected(1));
-        assert!(!equipment.results.eligible && !equipment.running());
+        assert!(equipment.results.eligible == 0 && !equipment.running());
         assert!(equipment.commands.read(cx).value().is_empty());
         assert!(equipment.password.read(cx).value().is_empty());
         assert!(equipment.user.read(cx).value().is_empty());
@@ -251,7 +251,7 @@ fn filter_export_and_live_updates_keep_the_original_device_ids(cx: &mut TestAppC
             assert!(e.prepare_checks("test", &profiles).is_empty());
             assert_eq!(e.rows[3].status, Status::Uncertain(1));
             e.filter(Filter::Checked);
-            assert!(!e.results.eligible);
+            assert_eq!(e.results.eligible, 0);
         })
     });
 }

@@ -366,8 +366,7 @@ impl Workspace {
 
     fn device_update(&mut self, i: usize, state: Status, cx: &mut Context<Self>) {
         let e = &mut self.equipment;
-        e.record(i, state);
-        e.refresh_filter();
+        e.record_live(i, state);
         e.pass.observe(state, Instant::now());
         if let Some(deadline) = e.pass.deadline {
             cx.spawn(async move |view, cx| {
@@ -531,7 +530,7 @@ impl Workspace {
                                     .primary()
                                     .small()
                                     .label(tr::check())
-                                    .disabled(e.busy() || !e.results.eligible)
+                                    .disabled(e.busy() || e.results.eligible == 0)
                                     .on_click(
                                         cx.listener(|this, _, w, cx| this.confirm_checks(w, cx)),
                                     ),
