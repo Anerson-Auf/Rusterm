@@ -271,6 +271,35 @@ impl Workspace {
                     .overflow_y_scroll()
                     .gap_2()
                     .pb_3()
+                    .when(
+                        !tab.tunnels.presets.is_empty()
+                            && panel.review.is_none()
+                            && tab.tunnels.entries.len() < LIMIT,
+                        |d| {
+                            let session = panel.session;
+                            d.child(muted(cx).child(tr::workspace_tunnels())).children(
+                                tab.tunnels.presets.iter().enumerate().map(|(index, rule)| {
+                                    row()
+                                        .gap_2()
+                                        .flex_shrink_0()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(describe(rule, Phase::Starting)),
+                                        )
+                                        .child(
+                                            Button::new(("tunnel-preset", index))
+                                                .small()
+                                                .label(tr::tunnel_review())
+                                                .on_click(cx.listener(move |this, _, w, cx| {
+                                                    this.review_preset(session, index, w, cx)
+                                                })),
+                                        )
+                                }),
+                            )
+                        },
+                    )
                     .when_else(
                         tab.tunnels.entries.len() < LIMIT,
                         |d| d.child(panel.controls(cx)),

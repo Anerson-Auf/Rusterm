@@ -273,6 +273,7 @@ labels! {
     tunnel_denied: "The server refused the listening port.", "Сервер отклонил запрос на открытие порта.";
     tunnel_uncertain: "The server did not confirm closure. Disconnect SSH before reusing this port.", "Сервер не подтвердил закрытие. Заверши сеанс SSH перед повторным использованием порта.";
     tunnel_limit: "Eight tunnels per tab. Remove one to add another.", "В одной вкладке до восьми туннелей. Удали один, чтобы добавить следующий.";
+    workspace_tunnels: "Saved in this workspace", "Сохранено в рабочем пространстве";
     tunnel_review: "Review", "Проверить";
     tunnel_start: "Open tunnel", "Открыть туннель";
     tunnel_stopped: "Stopped", "Остановлен";

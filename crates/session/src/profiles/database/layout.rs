@@ -1,8 +1,8 @@
 mod portable;
-pub use portable::{SavedWindow, WorkspaceFile};
 use super::ProfileWriter;
 use crate::Profile;
 use anyhow::{Result, ensure};
+pub use portable::{SavedTunnel, SavedWindow, WorkspaceFile};
 use rusqlite::{Connection, OptionalExtension};
 use rusterm_i18n as tr;
 use serde::{Deserialize, Serialize};

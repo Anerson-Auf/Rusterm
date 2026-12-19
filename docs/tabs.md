@@ -68,6 +68,8 @@ Use Save workspace as a file in the command palette to save all nonempty windows
 
 Open workspace in new windows restores the saved tabs, pins, splits and SFTP views without touching current sessions. Windows that no longer fit a connected display use the default placement. Restored tabs stay disconnected. The file includes usernames, addresses and jump routes. It excludes passwords, keys, terminal output and pending jobs. Store it privately.
 
+The workspace includes tunnel destinations. Each SSH tab saves up to eight distinct rules, with listening tunnels first and previously saved rules next. Automatic local ports stay automatic. After reconnecting, open Port forwarding and select Review for a saved rule. Check the listener and destination, then choose Start. Back lets you edit the rule. Opening a workspace and reconnecting both leave the ports closed. If a port is busy, the listener reports a bind error.
+
 ## Save a startup layout
 
 Open the command palette and choose Save current layout for startup. Confirm to replace the saved layout. Rusterm remembers up to 100 tabs, the active tab, pins, 16 levels of splits, divider positions and the terminal or file view. Changes made later stay in this window until you save again. Each restored SSH tab uses its saved SFTP width until you drag the divider. New tabs use the last width you set.

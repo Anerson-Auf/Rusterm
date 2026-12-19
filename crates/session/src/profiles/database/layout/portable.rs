@@ -1,4 +1,5 @@
-use super::{Layout, tr};
+use super::{Layout, Tab, tr};
+use crate::forwarding::{Mode, Rule};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -8,7 +9,34 @@ const LIMIT: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[serde(remote = "Mode")]
+enum SavedMode {
+    Local { host: String, port: u16 },
+    Remote { port: u16 },
+    Socks5,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(remote = "Rule", deny_unknown_fields)]
+struct SavedRule {
+    listen: u16,
+    #[serde(with = "SavedMode")]
+    mode: Mode,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedTunnel {
+    pub tab: usize,
+    #[serde(with = "SavedRule")]
+    pub rule: Rule,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SavedWindow {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tunnels: Vec<SavedTunnel>,
     pub bounds: [f32; 4],
     pub layout: Layout,
 }
@@ -33,6 +61,21 @@ impl WorkspaceFile {
                 tr::bad_layout()
             );
             window.layout.check()?;
+            let mut counts = vec![0; window.layout.tabs.len()];
+            for saved in &window.tunnels {
+                ensure!(
+                    matches!(
+                        window.layout.tabs.get(saved.tab),
+                        Some(Tab::Ssh {
+                            file_only: false,
+                            ..
+                        })
+                    ) && saved.rule.valid(),
+                    tr::bad_layout()
+                );
+                counts[saved.tab] += 1;
+                ensure!(counts[saved.tab] <= 8, tr::bad_layout());
+            }
             total += window.layout.tabs.len();
         }
         ensure!(total <= 200, tr::bad_layout());
@@ -65,13 +108,59 @@ impl WorkspaceFile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::Tab;
+    #[test]
+    fn only_shell_tabs_can_restore_valid_tunnels() -> Result<()> {
+        let rule = Rule {
+            listen: 0,
+            mode: Mode::Socks5,
+        };
+        let mut file = WorkspaceFile {
+            windows: vec![SavedWindow {
+                tunnels: vec![SavedTunnel {
+                    tab: 0,
+                    rule: rule.clone(),
+                }],
+                bounds: [0., 0., 960., 640.],
+                layout: Layout {
+                    tabs: vec![Tab::Local],
+                    active: Some(0),
+                    pinned: 0,
+                    groups: vec![],
+                },
+            }],
+        };
+        assert!(file.check().is_err());
+        file.windows[0].layout.tabs[0] = Tab::ssh(
+            &crate::Profile {
+                host: "db.example".into(),
+                port: 22,
+                user: "ops".into(),
+                key: None,
+            },
+            None,
+            crate::layout::View::Terminal,
+            0.5,
+            vec![],
+            false,
+        );
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("db.json");
+        file.export(&path)?;
+        let mut saved = WorkspaceFile::import(&path)?;
+        assert_eq!(saved.windows[0].tunnels[0].rule, rule);
+        saved.windows[0].tunnels[0].rule.mode = Mode::Remote { port: 8080 };
+        assert!(saved.check().is_err());
+        saved.windows[0].tunnels[0].tab = usize::MAX;
+        assert!(saved.check().is_err());
+        Ok(())
+    }
 
     #[test]
     fn named_layouts_do_not_overwrite_files_or_accept_commands() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("night.json");
         let window = || SavedWindow {
+            tunnels: Vec::new(),
             bounds: [-1200., 0., 900., 650.],
             layout: Layout {
                 tabs: vec![Tab::Local],

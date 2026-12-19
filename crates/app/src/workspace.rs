@@ -450,7 +450,7 @@ impl Workspace {
             tab.save_password = save_password;
             tab.session = session;
             tab.metrics = Default::default();
-            tab.tunnels = Default::default();
+            tab.tunnels.clear();
             tab.state = SessionState::Connecting;
             tab.trust = None;
             tab.challenge = None;

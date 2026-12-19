@@ -110,7 +110,21 @@ fn review_and_stop_a_tunnel_without_sending_terminal_input(cx: &mut TestAppConte
         w.render_frame(cx);
         w.click(("tunnel-stop", 1usize), cx);
         assert_eq!(phase(view.read(cx)), None);
-        w.click("tunnel-socks", cx);
+        view.update(cx, |v, _| {
+            let list = &mut v.current_mut().unwrap().tunnels;
+            list.restore(super::Rule {
+                listen: 0,
+                mode: Mode::Socks5,
+            });
+            list.clear();
+            assert_eq!(list.active(), 0);
+        });
+        w.render_frame(cx);
+        w.click(("tunnel-preset", 0usize), cx);
+        w.render_frame(cx);
+        assert!(w.find("tunnel-start").visible());
+        assert_eq!(phase(view.read(cx)), None);
+        w.click("tunnel-back", cx);
         w.click("tunnel-review", cx);
         w.render_frame(cx);
         w.click("tunnel-start", cx);
@@ -131,6 +145,11 @@ fn review_and_stop_a_tunnel_without_sending_terminal_input(cx: &mut TestAppConte
                     .mode,
                 Mode::Socks5
             );
+            view.update(cx, |v, cx| {
+                let file = v.workspace_snapshot(w, cx).unwrap();
+                assert_eq!(file.windows[0].tunnels.len(), 1);
+                assert_eq!(file.windows[0].tunnels[0].rule.mode, Mode::Socks5);
+            });
             w.press("escape", cx);
             view.read(cx)
                 .current()
