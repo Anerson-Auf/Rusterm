@@ -4,6 +4,13 @@ pub(in crate::workspace::settings) fn actions(busy: bool, cx: &Context<Workspace
     row()
         .flex_wrap()
         .child(
+            Button::new("library-dav")
+                .small()
+                .label("WebDAV")
+                .disabled(busy)
+                .on_click(cx.listener(|v, _, w, cx| v.open_dav(w, cx))),
+        )
+        .child(
             Button::new("library-export")
                 .small()
                 .label(tr::bundle_export())
@@ -52,7 +59,7 @@ impl Panel {
                 IconName::Square
             }))
             .child(div().min_w_0().flex_1().truncate().child(name))
-            .when(!self.export, |d| {
+            .when(!self.export || self.remote.is_some(), |d| {
                 d.child(muted(cx).child(if self.plan.replaces(i) {
                     tr::bundle_replace()
                 } else {
@@ -66,7 +73,13 @@ impl Panel {
     pub(in crate::workspace::settings) fn view(&self, r: &Review, cx: &Context<Workspace>) -> Div {
         let view = cx.entity();
         let count = self.choices.iter().filter(|b| **b).count();
-        let title = if self.export {
+        let title = if self.remote.is_some() {
+            if self.export {
+                tr::dav_send()
+            } else {
+                tr::dav_receive()
+            }
+        } else if self.export {
             tr::bundle_export()
         } else {
             tr::bundle_import()
@@ -87,6 +100,9 @@ impl Panel {
             .p_3()
             .gap_2()
             .child(div().text_size(px(18.)).child(title))
+            .when_some(self.remote.as_ref(), |d, remote| {
+                d.child(muted(cx).child(remote.label.clone()))
+            })
             .child(muted(cx).child(tr::bundle_warning()))
             .child(
                 row()

@@ -829,6 +829,8 @@ impl Workspace {
         if self.settings.is_some() {
             if event.keystroke.key == "escape" {
                 self.exit_settings(w, cx);
+            } else if self.settings.as_ref().is_some_and(|r| r.dav.is_some()) {
+                return;
             } else {
                 self.library_key(event, cx);
             }

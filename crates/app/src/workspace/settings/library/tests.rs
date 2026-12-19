@@ -73,6 +73,36 @@ fn library_shows_changes_before_install_and_exports_only_checked_items(cx: &mut 
         w.input("settings import", cx);
         w.press("enter", cx);
         w.render_frame(cx);
+        w.click("library-dav", cx);
+        w.render_frame(cx);
+        w.input("http://invalid.example/lib.json", cx);
+        w.click("dav-user", cx);
+        w.input("local", cx);
+        w.click("dav-pass", cx);
+        w.input("sample", cx);
+        w.render_frame(cx);
+        assert_eq!(
+            view.read(cx)
+                .settings
+                .as_ref()
+                .unwrap()
+                .dav
+                .as_ref()
+                .unwrap()
+                .password
+                .read(cx)
+                .value()
+                .len(),
+            6
+        );
+        w.click("dav-write", cx);
+        w.render_frame(cx);
+        let r = view.read(cx).settings.as_ref().unwrap();
+        assert!(matches!(r.message, Some(Err(_))));
+        assert!(!r.busy && r.library.is_none());
+        assert!(r.dav.as_ref().unwrap().password.read(cx).value().is_empty());
+        w.press("escape", cx);
+        w.render_frame(cx);
         w.click("library-import", cx);
     })
     .unwrap();

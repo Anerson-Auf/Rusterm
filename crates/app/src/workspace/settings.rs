@@ -69,6 +69,7 @@ fn update_windows(peers: &[windows::Peer], before: &Settings, next: Settings, cx
 
 pub(super) struct Review {
     previous: Option<FocusHandle>,
+    pub(super) dav: Option<library::dav::Form>,
     library: Option<library::Panel>,
     pending: Option<(Settings, Settings)>,
     busy: bool,
@@ -131,6 +132,7 @@ impl Workspace {
         self.language.open = false;
         self.settings = Some(Review {
             previous: w.focused(cx),
+            dav: None,
             library: None,
             pending: None,
             busy: false,
@@ -144,7 +146,11 @@ impl Workspace {
         let Some(review) = self.settings.as_mut().filter(|review| !review.busy) else {
             return;
         };
-        if review.library.take().is_some() || review.pending.take().is_some() {
+        if review.dav.take().is_some()
+            || review.library.take().is_some()
+            || review.pending.take().is_some()
+        {
+            self.focus.focus(w, cx);
             review.message = None;
         } else if let Some(focus) = self.settings.take().and_then(|r| r.previous) {
             focus.focus(w, cx);
@@ -262,6 +268,9 @@ impl Workspace {
     }
 
     pub(super) fn settings_page(&self, review: &Review, cx: &Context<Self>) -> Div {
+        if let Some(form) = &review.dav {
+            return form.render(review, cx);
+        }
         if let Some(panel) = &review.library {
             return column()
                 .flex_1()
