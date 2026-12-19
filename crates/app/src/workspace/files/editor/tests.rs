@@ -154,6 +154,25 @@ fn concurrent_same_size_write_keeps_the_draft_and_allows_save_as(cx: &mut TestAp
         assert!(panel.modified(cx));
         assert_eq!(disk.0.lock().unwrap().files.len(), 2);
         w.render_frame(cx);
+        w.click("text-compare", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, settled);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        let diff = panel.diff.as_ref().unwrap();
+        assert_eq!(diff.line(0), "other\n");
+        assert_eq!(diff.line(1), "second\n");
+        assert_eq!(diff.line(2), "третья");
+        assert!(w.find("compare-back").visible());
+        w.press("ctrl-s", cx);
+        w.press("escape", cx);
+        w.render_frame(cx);
+        let panel = view.read(cx).text_editor.as_ref().unwrap();
+        assert_eq!(panel.original.as_ref().unwrap().text(), "first\n");
+        assert_eq!(panel.field.read(cx).value().as_ref(), "second\nтретья");
+        assert!(panel.diff.is_none() && panel.modified(cx));
         w.click("text-copy", cx);
         w.render_frame(cx);
         w.input("link", cx);

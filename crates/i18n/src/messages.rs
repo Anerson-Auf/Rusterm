@@ -193,10 +193,14 @@ labels! {
     text_edit: "Edit text", "Изменить текст";
     text_file_only: "Open a regular UTF-8 text file up to 256 KiB without control codes.", "Нужен обычный текстовый файл UTF-8 до 256 КиБ без управляющих кодов.";
     text_newlines: "This file mixes line endings. Editing could change untouched lines.", "В файле разные окончания строк. При сохранении могут измениться нетронутые строки.";
-    text_conflict: "The server file changed. Reload it or save your edits under a new name.", "Файл на сервере изменился. Загрузи его заново или сохрани правки под другим именем.";
+    text_conflict: "The server file changed. Compare the versions before reloading or saving a copy.", "Файл на сервере изменился. Сравни версии перед повторным открытием или сохранением копии.";
     text_permissions: "Could not preserve the owner and permissions. Save a separate copy.", "Не удалось сохранить владельца и права доступа. Сохрани отдельную копию.";
     text_save_copy: "The server does not support atomic replacement. Use Save as.", "Сервер не поддерживает атомарную замену. Выбери «Сохранить как».";
     text_save_as: "Save as", "Сохранить как";
+    text_compare: "Compare", "Сравнить";
+    text_diff_key: "− Server   + Draft", "− Сервер   + Черновик";
+    text_identical: "The text matches the server.", "Текст совпадает с файлом на сервере.";
+    text_no_newline: "No final newline", "Нет перевода строки в конце";
     text_reload: "Reload", "Перечитать";
     text_discard: "Discard edits", "Отменить правки";
     text_unsaved: "Discard unsaved changes?", "Отменить несохранённые изменения?";

@@ -3,6 +3,7 @@ use gpui_kit::component::input::{InputEvent, TextareaState};
 use rusterm_session::SessionId;
 use rusterm_sftp_engine::editor::{Document, Edit};
 
+mod compare;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -13,6 +14,7 @@ enum Mode {
     Name,
     Discard,
     Reload,
+    Compare,
 }
 
 pub(in crate::workspace) struct Editor {
@@ -27,6 +29,8 @@ pub(in crate::workspace) struct Editor {
     busy: bool,
     refresh: bool,
     saved: bool,
+    diff: Option<compare::Comparison>,
+    diff_scroll: UniformListScrollHandle,
     error: Option<String>,
 }
 
@@ -80,13 +84,15 @@ impl Workspace {
             busy: false,
             refresh: false,
             saved: false,
+            diff: None,
+            diff_scroll: Default::default(),
             error: None,
         });
         self.focus.focus(w, cx);
-        self.send_edit(Edit::Open(entry), w, cx);
+        self.send_edit(Edit::Open(entry), false, w, cx);
     }
 
-    fn send_edit(&mut self, edit: Edit, w: &mut Window, cx: &mut Context<Self>) {
+    fn send_edit(&mut self, edit: Edit, compare: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.current().filter(|t| t.state.ready()) else {
             return;
         };
@@ -99,6 +105,12 @@ impl Workspace {
         else {
             return;
         };
+        let draft = compare.then(|| panel.field.read(cx).value());
+        if draft.as_ref().is_some_and(|s| s.len() > 256 * 1024) {
+            panel.error = Some(tr::text_file_only().into());
+            cx.notify();
+            return;
+        }
         let saving = matches!(edit, Edit::Save { .. });
         let (reply, rx) = tokio::sync::oneshot::channel();
         let job = Job {
@@ -117,17 +129,42 @@ impl Workspace {
             return;
         }
         panel.mode = Mode::Editing;
+        panel.diff = None;
         panel.busy = true;
         panel.refresh |= saving;
+        let executor = cx.background_executor().clone();
         cx.spawn_in(w, async move |view, cx| {
             let result = rx
                 .await
                 .unwrap_or_else(|_| Err(anyhow::anyhow!(tr::text_disconnected())));
+            let diff = if let (Ok(server), Some(draft)) = (&result, draft) {
+                let current = server.text().to_owned();
+                let ending = server.line_ending();
+                Some(
+                    executor
+                        .spawn(async move { compare::Comparison::new(&current, &draft, ending) })
+                        .await,
+                )
+            } else {
+                None
+            };
             let _ = view.update_in(cx, |this, w, cx| {
                 let Some(panel) = this.text_editor.as_mut().filter(|p| p.session == id) else {
                     return;
                 };
                 panel.busy = false;
+                if let Some(diff) = diff {
+                    panel.diff_scroll = Default::default();
+                    panel.diff_scroll.scroll_to_item(
+                        diff.first.unwrap_or(0).saturating_sub(3),
+                        ScrollStrategy::Top,
+                    );
+                    panel.diff = Some(diff);
+                    panel.mode = Mode::Compare;
+                    this.focus.focus(w, cx);
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(doc) => {
                         panel.name = doc.name().to_owned();
@@ -194,6 +231,7 @@ impl Workspace {
                 text,
                 copy,
             },
+            false,
             w,
             cx,
         );
@@ -204,6 +242,7 @@ impl Workspace {
             return;
         };
         panel.mode = mode;
+        panel.diff = None;
         match mode {
             Mode::Name => panel.filename.update(cx, |input, cx| {
                 input.set_value("", w, cx);
@@ -225,7 +264,7 @@ impl Workspace {
         if !discard && panel.modified(cx) {
             self.text_mode(Mode::Reload, w, cx);
         } else {
-            self.send_edit(Edit::Reload(doc), w, cx);
+            self.send_edit(Edit::Reload(doc), false, w, cx);
         }
     }
 
