@@ -5,6 +5,7 @@ mod broadcast;
 mod challenge;
 mod commands;
 mod connect;
+mod diagnostics;
 mod equipment;
 mod file_layout;
 mod files;
@@ -80,6 +81,7 @@ struct Tab {
     route: windows::Route,
     screen: terminal::Worker,
     terminal: terminal::FrameCache,
+    metrics: diagnostics::Metrics,
     state: SessionState,
     had_shell: bool,
     saving: bool,
@@ -113,6 +115,7 @@ impl Tab {
             options: Default::default(),
             save_password: None,
             terminal: terminal::FrameCache::default(),
+            metrics: Default::default(),
             screen: terminal::Worker::new(screen),
             had_shell: false,
             saving: false,
@@ -164,6 +167,7 @@ pub struct Workspace {
     broadcast: Option<broadcast::Composer>,
     text_editor: Option<files::editor::Editor>,
     settings: Option<settings::Review>,
+    diagnostics: Option<diagnostics::Panel>,
     shortcuts: Option<shortcuts::Editor>,
     startup: startup::Startup,
     form: connect::Form,
@@ -243,6 +247,7 @@ impl Workspace {
             text_editor: None,
             shortcuts: None,
             settings: None,
+            diagnostics: None,
             startup: Default::default(),
             runtime,
             form: connect::Form::new(&profiles, window, cx),
@@ -412,6 +417,7 @@ impl Workspace {
             tab.options = options;
             tab.save_password = save_password;
             tab.session = session;
+            tab.metrics = Default::default();
             tab.tunnels = Default::default();
             tab.state = SessionState::Connecting;
             tab.trust = None;
@@ -508,10 +514,12 @@ impl Workspace {
                                 || events.try_recv().ok(),
                                 &mut pending,
                             );
-                            parse = Some(
-                                cx.background_executor()
-                                    .spawn(async move { screen.parse(packets, visible) }),
-                            );
+                            parse = Some(cx.background_executor().spawn(async move {
+                                let count = packets.iter().map(|p| p.len() as u64).sum::<u64>();
+                                let start = std::time::Instant::now();
+                                let reply = screen.parse(packets, visible);
+                                (reply, count, start.elapsed())
+                            }));
                             return true;
                         }
                         Event::FilePage(page) => tab.files.page(page),
@@ -543,13 +551,14 @@ impl Workspace {
                     break;
                 }
                 if let Some(task) = parse {
-                    let reply = task.await;
+                    let (reply, count, duration) = task.await;
                     let (view, id) = route.owner();
                     let exists = view.update(cx, |this, cx| {
                         let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == attempt)
                         else {
                             return false;
                         };
+                        tab.metrics.parsed(count, duration);
                         tab.send(reply);
                         if this.pane_visible(id) {
                             cx.notify();
@@ -708,6 +717,10 @@ impl Workspace {
             }
             return;
         }
+        if self.diagnostics.is_some() {
+            self.diagnostic_key(event, w, cx);
+            return;
+        }
         if self.settings.is_some() {
             if event.keystroke.key == "escape" {
                 self.exit_settings(w, cx);
@@ -824,6 +837,8 @@ impl Render for Workspace {
             self.snippet_page(library, cx).into_any_element()
         } else if let Some(panel) = &self.forwarding {
             self.tunnel_page(panel, cx).into_any_element()
+        } else if let Some(panel) = &self.diagnostics {
+            self.diagnostic_page(panel, cx).into_any_element()
         } else if let Some(review) = &self.settings {
             self.settings_page(review, cx).into_any_element()
         } else if let Some(editor) = &self.shortcuts {

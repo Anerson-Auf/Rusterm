@@ -28,7 +28,7 @@ impl List {
         self.entries.clear();
     }
 
-    fn active(&self) -> usize {
+    pub(super) fn active(&self) -> usize {
         self.entries
             .iter()
             .filter(|e| {

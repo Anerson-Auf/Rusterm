@@ -16,6 +16,7 @@ enum Action {
     Appearance,
     Shortcuts,
     Settings,
+    Diagnostics,
     SaveLayout,
     ClearLayout,
     NewWindow,
@@ -49,6 +50,7 @@ impl Action {
             Self::Language => tr::switch_language(),
             Self::Shortcuts => tr::shortcuts(),
             Self::Settings => tr::portable_settings(),
+            Self::Diagnostics => tr::diagnostics(),
             Self::SaveLayout => tr::save_layout(),
             Self::ClearLayout => tr::clear_layout(),
             Self::Find => tr::open_find(),
@@ -81,6 +83,11 @@ impl Action {
             Self::Broadcast => ("broadcast рассылка", SquareTerminal, None),
             Self::Jump => ("proxyjump bastion промежуточный", Globe, None),
             Self::Appearance => ("font theme color", Palette, None),
+            Self::Diagnostics => (
+                "diagnostics performance latency stats метрики задержки",
+                SquareTerminal,
+                None,
+            ),
             Self::Settings => (
                 "settings import export настройки импорт экспорт",
                 Settings2,
@@ -117,6 +124,7 @@ impl Workspace {
             && self.text_editor.is_none()
             && self.shortcuts.is_none()
             && self.settings.is_none()
+            && self.diagnostics.is_none()
     }
 
     pub(super) fn commands_allowed(&self) -> bool {
@@ -208,6 +216,7 @@ impl Workspace {
                 Action::Appearance,
                 Action::Shortcuts,
                 Action::Settings,
+                Action::Diagnostics,
                 Action::Language,
             ] {
                 add(action);
@@ -337,6 +346,7 @@ impl Workspace {
             Action::Appearance => self.open_colors(w, cx),
             Action::Shortcuts => self.open_shortcuts(w, cx),
             Action::Settings => self.open_settings(w, cx),
+            Action::Diagnostics => self.open_diagnostics(w, cx),
             Action::SaveLayout => self.request_layout(true, cx),
             Action::ClearLayout => self.request_layout(false, cx),
             Action::Equipment => self.show_equipment(w, cx),

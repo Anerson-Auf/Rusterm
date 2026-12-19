@@ -18,8 +18,7 @@ impl Workspace {
         let Some(active) = self.current() else {
             return false;
         };
-        if self.editor.is_some()
-            || self.shortcuts.is_some()
+        if !self.in_workspace()
             || self.paste.is_some()
             || active.files.layout == files::Layout::Files
             || !(active.state.ready() || active.state.closed())
