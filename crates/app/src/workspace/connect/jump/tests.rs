@@ -57,6 +57,63 @@ fn through(
 }
 
 #[gpui_kit::test]
+fn import_previews_each_hop_and_keeps_the_route_when_only_the_target_is_selected(
+    cx: &mut TestAppContext,
+) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    std::fs::write(
+        &config,
+        "Host app\n User db\n ProxyJump jump,ops@inner:2201\nHost jump\n User dev\n HostName entry.example\n",
+    ).unwrap();
+    let (view, handle) = first(
+        cx,
+        Profiles::open_with_store(dir.path(), None).unwrap(),
+        &rt,
+    );
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("import-servers", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.simulate_path_prompt_response(|_| Some(vec![config.clone()]));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let row = w.find(("import-server", 0usize));
+        assert!(row.visible());
+        assert_eq!(
+            row.label(),
+            Some("app, dev@[entry.example]:22 → ops@[inner]:2201 → db@[app]:22, OpenSSH")
+        );
+        assert!(view.read(cx).profiles.saved.is_empty());
+        w.press("down", cx);
+        w.press("space", cx);
+        w.render_frame(cx);
+        w.click("confirm-import", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, |v| v.profiles.saved.len() == 1);
+    cx.update_window(handle, |_, w, cx| {
+        let v = view.read(cx);
+        assert!(v.tabs.is_empty());
+        assert!(v.profiles.recent.is_empty());
+        let target = &v.profiles.saved[0].server;
+        assert_eq!(target.name, "app");
+        assert_eq!(target.options.via.len(), 2);
+        w.remove_window();
+    })
+    .unwrap();
+    drop(view);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
 fn two_jumps_check_each_host_and_do_not_reconnect_directly(cx: &mut TestAppContext) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

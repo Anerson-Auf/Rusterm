@@ -3,11 +3,14 @@ use anyhow::{Result, ensure};
 use rusterm_i18n as tr;
 use std::collections::BTreeMap;
 
+mod jump;
+
 #[derive(Default)]
 struct Login {
     host: Option<String>,
     user: Option<String>,
     port: Option<u16>,
+    route: Option<jump::Route>,
 }
 
 impl Login {
@@ -19,6 +22,9 @@ impl Login {
             self.user.clone_from(&defaults.user);
         }
         self.port = self.port.or(defaults.port);
+        if self.route.is_none() {
+            self.route.clone_from(&defaults.route);
+        }
     }
 
     fn set(&mut self, key: &str, value: &str, line: usize) -> Result<()> {
@@ -28,6 +34,9 @@ impl Login {
             }
             "user" => {
                 self.user.get_or_insert_with(|| value.to_owned());
+            }
+            "proxyjump" => {
+                self.route.get_or_insert(jump::Route::parse(value, line)?);
             }
             "port" => {
                 let port = value
@@ -123,7 +132,7 @@ pub(super) fn parse(text: &str, default_user: &str) -> Result<Vec<Server>> {
                 }
             }
             "identityfile" | "identitiesonly" => continue,
-            "hostname" | "port" | "user" => {
+            "hostname" | "port" | "user" | "proxyjump" => {
                 ensure!(
                     args.len() == 1
                         && args[0].len() <= 1024
@@ -136,15 +145,21 @@ pub(super) fn parse(text: &str, default_user: &str) -> Result<Vec<Server>> {
         }
     }
     finish_block(&mut hosts, &mut defaults, &mut current, &mut block)?;
-    let mut entries = vec![];
-    for (alias, mut login) in hosts {
+    for login in hosts.values_mut() {
         login.inherit(&defaults);
-        let user = login.user.unwrap_or_else(|| default_user.to_owned());
+    }
+    let routes = jump::Routes::new(&hosts, &defaults, default_user);
+    let mut entries = Vec::with_capacity(hosts.len());
+    for (alias, login) in &hosts {
+        let user = login
+            .user
+            .clone()
+            .unwrap_or_else(|| default_user.to_owned());
         ensure!(!user.is_empty(), tr::server_user_missing());
         let entry = Entry {
             via: vec![],
-            host: login.host.unwrap_or_else(|| alias.clone()),
-            name: alias,
+            host: login.host.clone().unwrap_or_else(|| alias.clone()),
+            name: alias.clone(),
             user,
             port: login.port.unwrap_or(22),
             folder: "OpenSSH".into(),
@@ -152,7 +167,9 @@ pub(super) fn parse(text: &str, default_user: &str) -> Result<Vec<Server>> {
             color: None,
             favorite: false,
         };
-        entries.push(entry.into());
+        let mut server = Server::from(entry);
+        server.options.via = routes.resolve(login, &server.profile)?;
+        entries.push(server);
     }
     Ok(entries)
 }

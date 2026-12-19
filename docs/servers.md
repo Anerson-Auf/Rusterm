@@ -65,10 +65,16 @@ Changes apply on the next connection. Reopen uses the latest settings for the sa
 
 Use the down arrow beside Servers to open a UTF-8 OpenSSH config or a JSON file exported by Rusterm. Review the addresses first. Use the arrow keys to move and Space to toggle a row. Import saves the selected rows together without connecting. Esc cancels the import.
 
-The OpenSSH reader accepts literal `Host` aliases, `Host *` defaults, `HostName`, `User` and `Port`. The first value for each field wins. An alias without `HostName` becomes the address. The default port is 22. For a missing `User`, enter a username in the SSH form before opening the file.
+The OpenSSH reader accepts literal `Host` aliases, `Host *` defaults, `HostName`, `User`, `Port` and a subset of [`ProxyJump`](https://man.openbsd.org/ssh_config.5#ProxyJump). The first value for each field wins. An alias without `HostName` becomes the address. The default port is 22. For a missing `User`, enter a username in the SSH form before opening the file.
 
-Rusterm puts these entries in the OpenSSH folder. It skips `IdentityFile` and `IdentitiesOnly`. Configure authentication in Rusterm after importing. Unsupported directives, including `Include`, `Match`, `ProxyCommand` and `ProxyJump`, stop the import at the indicated line. No command runs and no other file is opened by the parser.
+Use `ProxyJump ops@edge:2222,bridge` to reach a host through two gateways. The preview shows the resolved accounts, addresses and ports in connection order. Scroll the address line horizontally to read a long route. Selecting only the destination keeps its full route. Open the [jump hosts](#jump-hosts) in order before connecting.
+
+- Separate up to four hosts with commas. Put IPv6 addresses in brackets, as in `ops@[2001:db8::1]:2201`.
+- An explicit user or port overrides the gateway's own `Host` entry. Rusterm also follows a gateway's own `ProxyJump` when it agrees with the listed route. A gateway without a user uses the shared default or the username from the form.
+- To keep a gateway out of a catch-all route, set `ProxyJump none` in its `Host` block before `Host *`. Cycles, ambiguous aliases, conflicting routes and SSH URIs stop the import.
+
+Rusterm puts these entries in the OpenSSH folder. It skips `IdentityFile` and `IdentitiesOnly`. Configure authentication in Rusterm after importing. Unsupported directives, including `Include`, `Match` and `ProxyCommand`, stop the import at the indicated line. The parser runs no commands and opens no other files.
 
 Use the up arrow to save all saved servers to a new JSON file. The file contains names, groups, tags, colors, favorites, addresses, ports and usernames, including the addresses and accounts in jump routes. Keep it private. The export excludes authentication methods, paths to key files, SSH agent identities, passwords, trusted fingerprints and login history.
 
-Each file can contain up to 5,000 servers and 8 MiB. Rusterm skips a duplicate when the folder, name, address, port and username all match an existing entry. It leaves the original labels and login method intact.
+Each file can contain up to 5,000 servers and 8 MiB. Rusterm skips a duplicate when the folder, name, address, port, username and route all match an existing entry. It leaves the original labels and login method intact.
