@@ -56,7 +56,7 @@ async fn connect(
     Login {
         via,
         profile,
-        secret,
+        mut secret,
         password,
         pin,
         keepalive,
@@ -72,47 +72,44 @@ async fn connect(
         .as_ref()
         .map(|jump| jump.connect(&profile))
         .transpose()?;
-    let config = |fingerprint| Config {
-        host: profile.host.clone(),
-        port: profile.port,
-        username: profile.user.clone(),
-        fingerprint,
-        connect_timeout: Duration::from_secs(12),
-        auth_timeout: Duration::from_secs(25),
-        keep_alive_cfg: KeepAliveConfig {
-            interval: Duration::from_secs(u64::from(keepalive)),
-            max_attempts: 3,
-        },
-        auth: match (&profile.key, password.as_ref()) {
-            (None, Some(login)) => {
-                let login = login.clone();
-                AuthMethod::SavedPassword(Box::new(move || login.read()))
-            }
-            (None, None) => AuthMethod::WithPassword {
-                password: secret.to_string(),
-            },
-            (Some(LoginKey::Agent { agent, fingerprint }), _) => AuthMethod::Agent {
-                agent: agent.agent(),
-                fingerprint: fingerprint.clone(),
-            },
-            (Some(LoginKey::Interactive { .. }), _) => AuthMethod::KeyboardInteractive,
-            (Some(LoginKey::File(path)), _) => AuthMethod::PrivateKey {
-                path: path.clone(),
-                passphrase: (!secret.is_empty()).then(|| secret.to_string()),
-            },
-        },
-    };
     let authenticating = || async {
         let _ = tx.send(Event::State(SessionState::Authenticating)).await;
     };
     let ask = |challenge| tx.try_send(Event::Challenge(challenge)).is_ok();
-    let open = |pin| {
-        SshSession::connect_with_prompts(
-            config(pin),
-            authenticating,
-            Some(&ask),
-            gateway.as_deref(),
-        )
+    let mut credentials = || match (&profile.key, password.as_ref()) {
+        (None, Some(login)) => {
+            let login = login.clone();
+            AuthMethod::SavedPassword(Box::new(move || login.read()))
+        }
+        (None, None) => AuthMethod::WithPassword {
+            password: std::mem::take(&mut *secret),
+        },
+        (Some(LoginKey::Agent { agent, fingerprint }), _) => AuthMethod::Agent {
+            agent: agent.agent(),
+            fingerprint: fingerprint.clone(),
+        },
+        (Some(LoginKey::Interactive { .. }), _) => AuthMethod::KeyboardInteractive,
+        (Some(LoginKey::File(path)), _) => AuthMethod::PrivateKey {
+            path: path.clone(),
+            passphrase: (!secret.is_empty()).then(|| std::mem::take(&mut *secret)),
+        },
+    };
+    let mut open = async |fingerprint| {
+        let config = Config {
+            host: profile.host.clone(),
+            port: profile.port,
+            username: profile.user.clone(),
+            fingerprint,
+            connect_timeout: Duration::from_secs(12),
+            auth_timeout: Duration::from_secs(25),
+            keep_alive_cfg: KeepAliveConfig {
+                interval: Duration::from_secs(u64::from(keepalive)),
+                max_attempts: 3,
+            },
+            auth: &mut credentials,
+        };
+        SshSession::connect_with_prompts(config, authenticating, Some(&ask), gateway.as_deref())
+            .await
     };
     match open(pin).await {
         Err(SshError::UnknownHost(key)) if password.is_none() => {

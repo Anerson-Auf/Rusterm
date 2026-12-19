@@ -4,6 +4,7 @@ use russh::{
     client::Handle,
     keys::{PrivateKeyWithHashAlg, load_secret_key},
 };
+use zeroize::Zeroizing;
 
 use crate::{errors::SshError, handler::SshHandler};
 
@@ -29,6 +30,12 @@ pub enum AuthMethod {
     },
 }
 
+impl<F: FnOnce() -> AuthMethod> From<F> for AuthMethod {
+    fn from(load: F) -> Self {
+        load()
+    }
+}
+
 pub(crate) enum Next {
     Accepted,
     Prompt,
@@ -48,13 +55,13 @@ impl AuthMethod {
                 .map_err(SshError::AuthenticationFailed)?,
 
             Self::SavedPassword(read) => {
-                let password = tokio::task::spawn_blocking(read)
+                let mut password = tokio::task::spawn_blocking(move || read().map(Zeroizing::new))
                     .await
                     .ok()
                     .flatten()
                     .ok_or(SshError::PasswordUnavailable)?;
                 handle
-                    .authenticate_password(username, password)
+                    .authenticate_password(username, std::mem::take(&mut *password))
                     .await
                     .map_err(SshError::AuthenticationFailed)?
             }
@@ -64,9 +71,10 @@ impl AuthMethod {
             }
 
             Self::PrivateKey { path, passphrase } => {
+                let passphrase = passphrase.map(Zeroizing::new);
                 let key = Arc::new(
                     tokio::task::spawn_blocking(move || {
-                        load_secret_key(path, passphrase.as_deref())
+                        load_secret_key(path, passphrase.as_deref().map(String::as_str))
                     })
                     .await
                     .map_err(|_| SshError::KeyReaderStopped)?

@@ -29,19 +29,19 @@ pub struct SshSession {
 }
 
 impl SshSession {
-    pub async fn connect(cfg: Config) -> Result<Self, SshError> {
+    pub async fn connect(cfg: Config<impl Into<crate::AuthMethod>>) -> Result<Self, SshError> {
         Self::connect_with(cfg, || async {}).await
     }
 
     pub async fn connect_with<F: Future<Output = ()>>(
-        cfg: Config,
+        cfg: Config<impl Into<crate::AuthMethod>>,
         authenticating: impl FnOnce() -> F,
     ) -> Result<Self, SshError> {
         Self::connect_with_prompts(cfg, authenticating, None, None).await
     }
 
     pub async fn connect_with_prompts<F: Future<Output = ()>>(
-        cfg: Config,
+        cfg: Config<impl Into<crate::AuthMethod>>,
         authenticating: impl FnOnce() -> F,
         ask: Option<&(dyn Fn(crate::Challenge) -> bool + Sync)>,
         via: Option<&Self>,
@@ -93,7 +93,7 @@ impl SshSession {
         authenticating().await;
         let next = timeout(
             cfg.auth_timeout,
-            cfg.auth.authenticate(&mut handle, &cfg.username),
+            cfg.auth.into().authenticate(&mut handle, &cfg.username),
         )
         .await
         .map_err(|_| SshError::AuthenticationTimeout)??;
