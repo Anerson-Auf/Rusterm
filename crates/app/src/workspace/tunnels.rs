@@ -96,7 +96,7 @@ impl Workspace {
         }
         let Some(tab) = self
             .current()
-            .filter(|t| t.state.ready() && t.profile.is_some())
+            .filter(|t| t.shell_ready() && t.profile.is_some())
         else {
             return;
         };

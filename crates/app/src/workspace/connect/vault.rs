@@ -16,28 +16,30 @@ impl Workspace {
         let enabled = !self.form.vault_busy && self.storage_error.is_none() && !self.shutting_down;
         row()
             .gap_1()
-            .child(
-                Button::new("remember-password")
-                    .ghost()
-                    .xsmall()
-                    .icon(if remember {
-                        IconName::Check
-                    } else {
-                        IconName::Plus
-                    })
-                    .label(tr::vault_save())
-                    .tooltip(tr::vault_save_hint())
-                    .aria_selected(remember)
-                    .when(remember, |b| b.bg(rgb(colors(cx).selection)))
-                    .disabled(!enabled)
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        if !v.form.account_password_allowed(cx) {
-                            return;
-                        }
-                        v.form.remember = !remember;
-                        cx.notify();
-                    })),
-            )
+            .when(!self.form.file_only, |r| {
+                r.child(
+                    Button::new("remember-password")
+                        .ghost()
+                        .xsmall()
+                        .icon(if remember {
+                            IconName::Check
+                        } else {
+                            IconName::Plus
+                        })
+                        .label(tr::vault_save())
+                        .tooltip(tr::vault_save_hint())
+                        .aria_selected(remember)
+                        .when(remember, |b| b.bg(rgb(colors(cx).selection)))
+                        .disabled(!enabled)
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            if v.form.file_only || !v.form.account_password_allowed(cx) {
+                                return;
+                            }
+                            v.form.remember = !remember;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(div().flex_1())
             .child(
                 Button::new("use-account-password")

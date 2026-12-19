@@ -84,7 +84,7 @@ impl Equipment {
     pub(super) fn background_progress(&self) -> Option<String> {
         (self.running() && !self.visible).then(|| {
             format!(
-                "{} · {}",
+                "{}, {}",
                 tr::equipment(),
                 tr::device_progress(self.pass.checked, self.pass.total)
             )

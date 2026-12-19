@@ -5,6 +5,7 @@ use gpui_kit::{base::TestSupportExt as _, component::input::InputEvent};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Ssh,
+    Sftp,
     Library,
     Recent(usize),
     Local,
@@ -38,6 +39,7 @@ impl Action {
             Self::Detach => tr::detach_window(),
             Self::MoveWindow(_) => tr::move_window(),
             Self::Ssh => tr::new_server(),
+            Self::Sftp => tr::sftp_dedicated(),
             Self::Library => tr::servers(),
             Self::Recent(_) => tr::recent(),
             Self::Local => tr::local(),
@@ -71,6 +73,7 @@ impl Action {
             Self::Detach => ("detach отделить", PanelRight, None),
             Self::MoveWindow(_) => ("move перенос", PanelRight, None),
             Self::Ssh => ("SSH", Plus, Some(Binding::New)),
+            Self::Sftp => ("SFTP dedicated transfer файлы передача", FolderOpen, None),
             Self::SaveLayout => ("startup save layout сохранить раскладку", PanelRight, None),
             Self::ClearLayout => ("startup forget layout забыть раскладку", PanelRight, None),
             Self::Library => ("hosts", HardDrive, None),
@@ -228,7 +231,7 @@ impl Workspace {
             if self
                 .tabs
                 .iter()
-                .any(|t| t.profile.is_some() && t.state.ready())
+                .any(|t| t.profile.is_some() && t.shell_ready())
             {
                 add(Action::Broadcast);
             }
@@ -248,7 +251,8 @@ impl Workspace {
             }
             if let Some(tab) = self.current() {
                 add(Action::Pin);
-                if tab.files.layout != files::Layout::Files
+                if !tab.file_only
+                    && tab.files.layout != files::Layout::Files
                     && (tab.state.ready() || tab.state.closed())
                 {
                     add(Action::Find);
@@ -256,7 +260,8 @@ impl Workspace {
                         add(Action::Zoom);
                     }
                 }
-                if tab.profile.is_some() && tab.state.ready() {
+                if tab.profile.is_some() && tab.shell_ready() {
+                    add(Action::Sftp);
                     add(Action::Tunnels);
                     if tab.session.gateway().is_some() {
                         add(Action::Jump);
@@ -342,7 +347,11 @@ impl Workspace {
                     self.move_session(tab.session.id, number, w, cx);
                 }
             }
-            Action::Ssh => self.switch(None, w, cx),
+            Action::Ssh => {
+                self.form.file_only = false;
+                self.switch(None, w, cx);
+            }
+            Action::Sftp => self.separate_sftp(w, cx),
             Action::Local => self.start(Target::Local, w, cx),
             Action::Appearance => self.open_colors(w, cx),
             Action::Shortcuts => self.open_shortcuts(w, cx),

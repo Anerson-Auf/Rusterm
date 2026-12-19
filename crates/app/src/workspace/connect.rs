@@ -3,6 +3,7 @@ mod jump;
 mod library;
 pub(super) use jump::Route as JumpRoute;
 mod passwords;
+mod sftp;
 use passwords::LoginAction;
 #[cfg(windows)]
 mod vault;
@@ -26,6 +27,7 @@ pub(super) struct Form {
     agent: Option<agent::Picker>,
     interactive: bool,
     pub(super) via: JumpRoute,
+    pub(super) file_only: bool,
     #[cfg(windows)]
     remember: bool,
     #[cfg(windows)]
@@ -51,6 +53,7 @@ impl Form {
             agent: None,
             interactive: false,
             via: JumpRoute::default(),
+            file_only: false,
             #[cfg(windows)]
             remember: false,
             #[cfg(windows)]
@@ -283,13 +286,7 @@ impl Workspace {
             .gap_3()
             .child(
                 row()
-                    .child(Icon::new(IconName::Globe).text_color(rgb(colors(cx).palette.accent)))
-                    .child(
-                        div()
-                            .text_size(px(19.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr::ssh_connection()),
-                    )
+                    .child(self.connection_modes(cx))
                     .child(div().flex_1())
                     .when(!wide, |bar| {
                         bar.child(
@@ -298,6 +295,9 @@ impl Workspace {
                         )
                     }),
             )
+            .when(self.form.file_only, |d| {
+                d.child(muted(cx).child(tr::sftp_no_shell()))
+            })
             .children(self.jump_path(cx))
             .child(
                 row()
@@ -367,7 +367,8 @@ impl Workspace {
                     .profile(cx)
                     .ok()
                     .and_then(|p| self.server_for(&p))
-                    .and_then(|s| s.server.options.tmux.as_ref()),
+                    .and_then(|s| s.server.options.tmux.as_ref())
+                    .filter(|_| !self.form.file_only),
                 |form, tmux| {
                     form.child(muted(cx).truncate().child(format!(
                         "{}    {}",

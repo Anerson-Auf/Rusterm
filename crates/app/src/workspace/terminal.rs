@@ -472,9 +472,13 @@ impl Workspace {
             .border_b_1()
             .border_color(rgb(colors(cx).border))
             .child(
-                Icon::new(IconName::SquareTerminal)
-                    .small()
-                    .text_color(rgb(colors(cx).palette.accent)),
+                Icon::new(if tab.file_only {
+                    IconName::FolderOpen
+                } else {
+                    IconName::SquareTerminal
+                })
+                .small()
+                .text_color(rgb(colors(cx).palette.accent)),
             )
             .child(div().flex_1().min_w_0().truncate().child(tab.label()))
             .when(tab.state.closed(), |r| {
@@ -494,7 +498,7 @@ impl Workspace {
                 });
         }
         if active
-            && tab.state.ready()
+            && tab.shell_ready()
             && tab.files.layout == files::Layout::Terminal
             && !self.has_split(id)
         {
@@ -505,10 +509,14 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, w, cx| this.switch(Some(id), w, cx))),
             );
         }
-        if active && self.pair.is_none() && tab.files.layout != files::Layout::Files {
+        if active
+            && !tab.file_only
+            && self.pair.is_none()
+            && tab.files.layout != files::Layout::Files
+        {
             top = top.child(self.pane_controls(tab, cx));
         }
-        if active && tab.files.layout != files::Layout::Files {
+        if active && !tab.file_only && tab.files.layout != files::Layout::Files {
             top = top.child(
                 icon("terminal-find", IconName::Search, tr::open_find())
                     .tooltip(format!("{} ({})", tr::open_find(), Binding::Find.hint(cx)))
@@ -522,9 +530,9 @@ impl Workspace {
                         Button::new("review-host-key")
                             .small()
                             .label(tr::review_host_key())
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                this.review_host_key(id, w, cx)
-                            })),
+                            .on_click(
+                                cx.listener(move |this, _, w, cx| this.review_host_key(id, w, cx)),
+                            ),
                     );
                 }
                 let detail = error.detail.clone();
@@ -547,6 +555,7 @@ impl Workspace {
             let profile = tab.profile.clone();
             let server_id = tab.server_id;
             let via = tab.options.via.clone();
+            let file_only = tab.file_only;
             top = top.child(
                 Button::new("retry")
                     .small()
@@ -558,6 +567,7 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if let Some(p) = &profile {
                             this.load_profile(p, w, cx);
+                            this.form.file_only = file_only;
                             this.form.via = connect::JumpRoute::saved(via.clone());
                             this.restore_server(server_id, p);
                             this.retry = Some(id);
@@ -574,7 +584,14 @@ impl Workspace {
             .gap_0()
             .items_stretch()
             .on_drag_move(cx.listener(Self::resize_files));
-        if tab.files.layout != files::Layout::Files {
+        if tab.file_only && tab.state.closed() {
+            body = body.child(
+                column()
+                    .flex_1()
+                    .child(top)
+                    .child(muted(cx).p_3().child(tr::session_closed())),
+            );
+        } else if !tab.file_only && tab.files.layout != files::Layout::Files {
             let header = if let Some(pick) = self.pane_prompt(cx) {
                 pick
             } else if let Some(find) = self.find.as_ref().filter(|_| active) {

@@ -359,7 +359,9 @@ impl Workspace {
                             if let Some(p) = tab.profile.clone() {
                                 let via = tab.options.via.clone();
                                 let server = tab.server_id;
+                                let file_only = tab.file_only;
                                 v.load_profile(&p, w, cx);
+                                v.form.file_only = file_only;
                                 v.form.via = connect::JumpRoute::saved(via);
                                 v.restore_server(server, &p);
                             } else {

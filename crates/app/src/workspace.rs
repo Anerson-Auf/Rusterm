@@ -91,6 +91,7 @@ struct Tab {
     challenge: Option<challenge::Form>,
     tunnels: tunnels::List,
     files: files::Browser,
+    file_only: bool,
     restore_files: Option<(files::Layout, f32)>,
 }
 
@@ -125,11 +126,18 @@ impl Tab {
             challenge: None,
             tunnels: Default::default(),
             files: files::Browser::new(window, cx),
+            file_only: false,
             restore_files: None,
         }
     }
 
+    fn shell_ready(&self) -> bool {
+        !self.file_only && self.state.ready()
+    }
     fn label(&self) -> String {
+        if self.file_only && let Some(p) = &self.profile {
+            return format!("SFTP  {}", p.label());
+        }
         self.profile
             .as_ref()
             .map(Profile::label)
@@ -142,7 +150,7 @@ impl Tab {
             })
     }
     fn send(&mut self, data: Vec<u8>) {
-        if self.state.ready() && !data.is_empty() && self.session.write(data).is_err() {
+        if self.shell_ready() && !data.is_empty() && self.session.write(data).is_err() {
             self.error = Some(tr::input_stopped().into());
         }
     }
@@ -387,6 +395,7 @@ impl Workspace {
             Target::Saved(login) => Some(login.profile().clone()),
             Target::Ssh { profile, .. } => Some(profile.clone()),
         };
+        let file_only = profile.is_some() && std::mem::take(&mut self.form.file_only);
         let (server_id, mut options) = profile
             .as_ref()
             .and_then(|p| self.server_for(p))
@@ -400,6 +409,7 @@ impl Workspace {
             self.tabs.iter_mut().find(|t| {
                 t.id == id
                     && t.state.closed()
+                    && t.file_only == file_only
                     && t.profile == profile
                     && t.options.via == options.via
             })
@@ -410,7 +420,11 @@ impl Workspace {
             size,
             options.keepalive,
             gateway,
-            options.tmux.clone(),
+            if file_only {
+                rusterm_session::RemoteProgram::Sftp
+            } else {
+                rusterm_session::RemoteProgram::Shell(options.tmux.clone())
+            },
         );
         let attempt = session.id;
         let id;
@@ -432,6 +446,7 @@ impl Workspace {
             id = self.next_id;
             self.next_id += 1;
             let mut tab = Tab::new(id, profile, session, SessionState::Connecting, window, cx);
+            tab.file_only = file_only;
             tab.server_id = server_id;
             tab.options = options;
             tab.save_password = save_password;
@@ -485,7 +500,7 @@ impl Workspace {
                             {
                                 this.paste = None;
                             }
-                            if state.ready() {
+                            if state.ready() && !tab.file_only {
                                 if tab.had_shell {
                                     tab.screen.with(Screen::new_shell);
                                 }
@@ -503,11 +518,13 @@ impl Workspace {
                                 tab.files.cancel();
                             }
                             tab.state = state;
-                            if tab.state.ready()
-                                && let Some((layout, width)) = tab.restore_files.take()
-                            {
-                                tab.files.restored_split = Some(width);
-                                this.apply_file_layout(attempt, layout, cx);
+                            if tab.state.ready() {
+                                if let Some((layout, width)) = tab.restore_files.take() {
+                                    tab.files.restored_split = Some(width);
+                                    this.apply_file_layout(attempt, layout, cx);
+                                } else if tab.file_only {
+                                    this.apply_file_layout(attempt, files::Layout::Files, cx);
+                                }
                             }
                         }
                         Event::Output(bytes) => {
@@ -692,7 +709,7 @@ impl Workspace {
             )
             .when_some(
                 self.current()
-                    .filter(|t| t.profile.is_some() && t.state.ready()),
+                    .filter(|t| t.profile.is_some() && t.shell_ready()),
                 |r, t| r.child(self.file_modes(t, w, cx)),
             )
     }
@@ -795,7 +812,7 @@ impl Workspace {
             && (self.pair.is_some() || self.neighbor().is_some())
             && self
                 .current()
-                .is_some_and(|t| t.state.ready() && t.files.layout == files::Layout::Terminal)
+                .is_some_and(|t| t.shell_ready() && t.files.layout == files::Layout::Terminal)
         {
             self.toggle_pair(w, cx);
         } else if self.paste.is_none()
@@ -820,9 +837,9 @@ impl Workspace {
         {
             self.cancel(tab.id, w, cx);
         } else if k.key == "escape"
-            && self
-                .current()
-                .is_some_and(|t| t.files.layout == files::Layout::Files && !t.files.editing())
+            && self.current().is_some_and(|t| {
+                !t.file_only && t.files.layout == files::Layout::Files && !t.files.editing()
+            })
         {
             self.set_layout(files::Layout::Together, w, cx);
         } else if k.key == "escape" && self.equipment.visible {

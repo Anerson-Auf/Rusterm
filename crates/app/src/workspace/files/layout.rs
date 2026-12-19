@@ -40,6 +40,9 @@ impl Workspace {
         else {
             return;
         };
+        if tab.file_only && layout != Layout::Files {
+            return;
+        }
         if layout != Layout::Terminal && self.pair.is_some_and(|pair| pair.contains(&tab.id)) {
             self.pair = None;
         }

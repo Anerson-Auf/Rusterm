@@ -375,6 +375,10 @@ labels! {
     connecting: "Connecting", "Подключение";
     verifying_host: "Checking host key", "Проверка ключа";
     authenticating: "Authenticating", "Аутентификация";
+    opening_sftp: "Opening SFTP", "Открываю SFTP";
+    sftp_dedicated: "Open a separate SFTP connection", "Отдельное подключение SFTP";
+    sftp_only: "SFTP only", "Только SFTP";
+    sftp_no_shell: "Browse and transfer files without starting a shell or tmux.", "Просмотр и передача файлов без запуска оболочки и tmux.";
     opening_shell: "Opening shell", "Запуск терминала";
     ready: "Connected", "Подключён";
     disconnecting: "Disconnecting", "Завершение сеанса";
@@ -632,7 +636,7 @@ messages! {
     invalid_device_name(row: usize): "Row {row}, enter a name of 1 to 200 characters", "Строка {row}, укажи имя от 1 до 200 символов";
     duplicate_ip(row: usize, ip: std::net::IpAddr): "Row {row}, IP {ip} is already in the list", "Строка {row}, IP {ip} уже есть в списке";
     command_number(index: usize): "Command {index}…", "Команда {index}…";
-    command_failed(index: usize, code: u32): "Command {index} · exit {code}", "Команда {index} · код {code}";
+    command_failed(index: usize, code: u32): "Command {index}, exit {code}", "Команда {index}, код {code}";
     command_rejected(index: usize): "Exec {index} rejected", "Exec {index} отклонён";
     check_command(index: usize): "Check command {index}", "Проверь команду {index}";
     download_version(version: &str): "Download v{version}", "Скачать v{version}";

@@ -24,13 +24,13 @@ impl Workspace {
                 !self.has_split(t.id)
                     && !self.has_split(id)
                     && t.id != id
-                    && t.state.ready()
+                    && t.shell_ready()
                     && t.files.layout == files::Layout::Terminal
             })
             && self
                 .tabs
                 .iter()
-                .any(|t| t.id == id && t.state.ready() && t.files.layout == files::Layout::Terminal)
+                .any(|t| t.id == id && t.shell_ready() && t.files.layout == files::Layout::Terminal)
     }
 
     pub(in crate::workspace) fn pair_with(
@@ -48,7 +48,10 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn neighbor(&self) -> Option<usize> {
-        let active = self.active?;
+        let active = self
+            .current()
+            .filter(|t| t.shell_ready() && t.files.layout == files::Layout::Terminal)?
+            .id;
         if self.has_split(active) || self.choosing_pane() {
             return None;
         }
@@ -57,7 +60,7 @@ impl Workspace {
             .iter()
             .chain(&self.tabs[..i])
             .find(|t| {
-                t.state.ready()
+                t.shell_ready()
                     && t.files.layout == files::Layout::Terminal
                     && !self.has_split(t.id)
             })

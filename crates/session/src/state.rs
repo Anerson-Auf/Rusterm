@@ -24,6 +24,7 @@ pub enum Failure {
     AgentKeyMissing,
     AgentSigningFailed,
     Shell,
+    Sftp,
     Tmux,
     Local,
     InputOverflow,
@@ -86,6 +87,7 @@ impl SessionError {
                 | SshError::AuthenticationTimeout
                 | SshError::ChannelOpenTimeout,
             ) => Failure::Timeout,
+            Some(SshError::RequestRejected("sftp")) => Failure::Sftp,
             Some(SshError::RequestRejected("tmux")) => Failure::Tmux,
             Some(
                 SshError::RequestRejected(_)
@@ -110,6 +112,7 @@ pub enum SessionState {
     VerifyingHost,
     Authenticating,
     OpeningShell,
+    OpeningSftp,
     Ready,
     Disconnecting,
     Disconnected(DisconnectReason),
@@ -133,6 +136,7 @@ impl SessionState {
             Self::VerifyingHost => tr::verifying_host(),
             Self::Authenticating => tr::authenticating(),
             Self::OpeningShell => tr::opening_shell(),
+            Self::OpeningSftp => tr::opening_sftp(),
             Self::Ready => tr::ready(),
             Self::Disconnecting => tr::disconnecting(),
             Self::Disconnected(DisconnectReason::User | DisconnectReason::HostKeyReplaced) => {
@@ -162,6 +166,7 @@ impl SessionState {
                 Failure::AgentKeyMissing => tr::agent_missing(),
                 Failure::AgentSigningFailed => tr::agent_declined(),
                 Failure::Shell => tr::shell_error(),
+                Failure::Sftp => tr::sftp_unavailable(),
                 Failure::Tmux => tr::tmux_failed(),
                 Failure::Local => tr::local_error(),
                 Failure::InputOverflow => tr::input_overflow(),

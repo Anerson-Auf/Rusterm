@@ -184,7 +184,13 @@ impl Workspace {
                         let id = tab.id;
                         let name = tr::diag_tab(index + 1);
                         let status = tab.state.label();
-                        let protocol = if tab.profile.is_some() { "SSH" } else { "PTY" };
+                        let protocol = if tab.file_only {
+                            "SFTP"
+                        } else if tab.profile.is_some() {
+                            "SSH"
+                        } else {
+                            "PTY"
+                        };
                         Some(
                             column()
                                 .id(("diagnostic-tab", id))

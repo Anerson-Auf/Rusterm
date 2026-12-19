@@ -514,8 +514,13 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
         view.update(cx, |v, cx| v.remove(v.tabs[0].id, w, cx));
         w.render_frame(cx);
         assert!(!view.read(cx).form.remember);
+        w.click("login-sftp", cx);
+        w.render_frame(cx);
+        assert!(w.find_all("remember-password").is_empty());
         w.click("use-account-password", cx);
-        assert!(view.read(cx).current().unwrap().save_password.is_none());
+        let tab = view.read(cx).current().unwrap();
+        assert!(tab.file_only);
+        assert!(tab.save_password.is_none());
         view.update(cx, |v, cx| v.remove(v.tabs[0].id, w, cx));
     })
     .unwrap();
