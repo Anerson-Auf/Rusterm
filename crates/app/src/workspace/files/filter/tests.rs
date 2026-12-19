@@ -27,15 +27,117 @@ fn folders_stay_first_and_equal_sizes_use_names() {
         entry("c", 44, false),
         entry("копия", 3, false),
     ];
+    let names = super::Names::default();
     let mut options = Options::default();
-    assert_eq!(options.rows(&entries, "КОП"), [6]);
+    assert_eq!(names.search(&entries, options, "КОП", None).rows, [6]);
     options.reverse = true;
-    assert_eq!(options.rows(&entries, ""), [1, 0, 6, 5, 4, 3, 2]);
+    assert_eq!(
+        names.search(&entries, options, "", None).rows,
+        [1, 0, 6, 5, 4, 3, 2]
+    );
     options.hide = true;
     options.by_size = true;
-    assert_eq!(options.rows(&entries, ""), [0, 1, 5, 3, 4, 6]);
+    assert_eq!(
+        names.search(&entries, options, "", None).rows,
+        [0, 1, 5, 3, 4, 6]
+    );
     options.reverse = false;
-    assert_eq!(options.rows(&entries, ""), [0, 1, 6, 3, 4, 5]);
+    assert_eq!(
+        names.search(&entries, options, "", None).rows,
+        [0, 1, 6, 3, 4, 5]
+    );
+}
+
+#[test]
+fn refining_and_broadening_queries_respect_sort_and_hidden_entries() {
+    let entries = [
+        entry("logs", 0, true),
+        entry(".LOG", 9, false),
+        entry("LOG-A", 2, false),
+        entry("log-b", 3, false),
+        entry("ЛОГ", 4, false),
+        entry("İstanbul", 5, false),
+    ];
+    let names = super::Names::default();
+    let mut options = Options {
+        by_size: true,
+        reverse: true,
+        hide: true,
+    };
+    let first = names.search(&entries, options, "LO", None);
+    assert_eq!(first.rows, [0, 3, 2]);
+    let second = names.search(&entries, options, "log-a", Some(&first));
+    assert_eq!(second.rows, [2]);
+    let third = names.search(&entries, options, " LOG ", Some(&second));
+    assert_eq!(third.rows, first.rows);
+    options.hide = false;
+    let shown = names.search(&entries, options, "LOG", Some(&third));
+    assert_eq!(shown.rows, [0, 1, 3, 2]);
+    assert_eq!(
+        names.search(&entries, options, "лог", Some(&shown)).rows,
+        [4]
+    );
+    assert_eq!(names.search(&entries, options, "i\u{307}", None).rows, [5]);
+}
+
+#[test]
+fn very_large_listings_keep_unicode_matching_without_a_name_index() {
+    let entries = [
+        entry(&"a".repeat(super::INDEX_BYTES), 0, false),
+        entry("ЛОГ", 0, false),
+        entry("Log-1", 0, false),
+    ];
+    let names = super::Names::default();
+    let found = names.search(&entries, Options::default(), "лог", None);
+    assert_eq!(found.rows, [1]);
+    assert!(matches!(names.0.get(), Some(None)));
+    assert_eq!(
+        names
+            .search(&entries, Options::default(), "log", Some(&found))
+            .rows,
+        [2]
+    );
+}
+
+#[test]
+#[ignore = "measures repeated searches across 100,000 names"]
+fn measure_folder_search() {
+    use std::{hint::black_box, time::Instant};
+    for prefix in ["File", "Копия"] {
+        let entries: Vec<_> = (0..100_000)
+            .map(|i| entry(&format!("{prefix}-{i:06}"), i, false))
+            .collect();
+        let queries = ["0", "09", "099", "0999", "09999", "099999"];
+        let start = Instant::now();
+        let expected: Vec<Vec<_>> = queries
+            .iter()
+            .map(|q| {
+                entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, e)| e.name.to_lowercase().contains(q).then_some(i))
+                    .collect()
+            })
+            .collect();
+        let baseline = start.elapsed();
+        let start = Instant::now();
+        let names = super::Names::default();
+        let mut previous = None;
+        for (q, expected) in queries.into_iter().zip(&expected) {
+            let next = names.search(
+                &entries,
+                Options::default(),
+                black_box(q),
+                previous.as_ref(),
+            );
+            assert_eq!(&next.rows, expected);
+            previous = Some(next);
+        }
+        eprintln!(
+            "{prefix} full scans {baseline:?}, indexed {:?}",
+            start.elapsed()
+        );
+    }
 }
 
 #[gpui_kit::test]
@@ -163,6 +265,24 @@ fn both_panes_filter_large_folders_without_retargeting_selected_files(cx: &mut T
         assert!(w.find("local-query").visible());
         assert_eq!(view.read(cx).current().unwrap().files.layout, Layout::Files);
         assert!(w.find(remote(0)).visible());
+        view.update(cx, |v, cx| {
+            let tab = v.current_mut().unwrap();
+            tab.files.local.entries = Arc::new(vec![
+                entry("other", 0, false),
+                entry("Копия-000-new", 2, false),
+            ]);
+            tab.update_filter(Side::Local, true, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        let files = &view.read(cx).current().unwrap().files;
+        assert_eq!(files.count(Side::Local, 2), 1);
+        assert_eq!(files.row_index(Side::Local, 0), Some(1));
+        assert!(files.contains_visible(Side::Local, "Копия-000-new", false));
+        assert!(!files.contains_visible(Side::Local, "other", false));
     })
     .unwrap();
 }
