@@ -4,7 +4,13 @@ On Windows the data directory is `%LOCALAPPDATA%\Rusterm`. Close Rusterm before 
 
 ## Saved servers
 
-[Saved servers](servers.md) keep names, folders, tags, favorites and login methods independently of the 20 most recent connections. Opening Rusterm upgrades the profile database to schema version 4. Older builds that support only an earlier schema cannot use the upgraded database.
+[Saved servers](servers.md) keep names, folders, tags, favorites and login methods independently of the 20 most recent connections. A newer build can change the database format on first launch. Keep a copy of the data directory before switching builds. An older version may no longer be able to open the upgraded database.
+
+## During an in-app update
+
+Rusterm opens the existing database and prepares any schema changes in a transaction. The first window signals that it is ready. The profile writer waits for the updater to exit before committing the new format and processing queued writes.
+
+If the new process exits before confirmation, the previous executable can still open the old database. A failed migration stops the candidate before it signals readiness. If the final commit fails after the updater has exited, Rusterm reports the storage error and leaves SSH login disabled. The local terminal stays available.
 
 ## Moving from profiles.json
 

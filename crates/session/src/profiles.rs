@@ -187,11 +187,18 @@ impl Profiles {
         }
     }
 
-    pub fn load() -> Result<Self> {
-        let root = dirs::config_local_dir()
+    fn directory() -> Result<PathBuf> {
+        Ok(dirs::config_local_dir()
             .context(tr::config_missing())?
-            .join("Rusterm");
-        Self::open(&root)
+            .join("Rusterm"))
+    }
+
+    pub fn load() -> Result<Self> {
+        Self::open(&Self::directory()?)
+    }
+
+    pub fn load_for_update() -> Result<Self> {
+        Self::open_for_update(&Self::directory()?)
     }
 
     pub fn fingerprint(&self, profile: &Profile) -> Option<String> {

@@ -269,7 +269,7 @@ pub fn run_update_helper() -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn window_ready() -> Option<(String, bool)> {
+pub(crate) fn window_ready(confirm: Option<tokio::sync::oneshot::Sender<()>>) -> Option<String> {
     let mut args = env::args_os().skip(1);
     let mode = args.next()?;
     if mode != "--updated" && mode != "--rollback" {
@@ -280,20 +280,37 @@ pub(crate) fn window_ready() -> Option<(String, bool)> {
     let exe = env::current_exe().ok()?;
     let dir = staging_dir(exe.parent()?, id);
     let rollback = mode == "--rollback";
+    report_launch(id, pid, dir, rollback, confirm).ok()?;
+    Some(if rollback {
+        tr::rollback(CURRENT)
+    } else {
+        tr::updated(CURRENT)
+    })
+}
+
+fn report_launch(
+    id: Uuid,
+    pid: u32,
+    dir: PathBuf,
+    rollback: bool,
+    confirm: Option<tokio::sync::oneshot::Sender<()>>,
+) -> io::Result<()> {
     if !rollback {
-        let ready = ready_event(id).ok()?;
-        unsafe { SetEvent(ready.as_raw_handle()) };
+        let ready = ready_event(id)?;
+        if unsafe { SetEvent(ready.as_raw_handle()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
     }
     thread::spawn(move || {
         if wait_for_exit(pid).is_ok() {
+            // A timeout can still kill the candidate until the helper exits.
+            if !rollback && let Some(confirm) = confirm {
+                let _ = confirm.send(());
+            }
             cleanup(&dir);
         }
     });
-    Some(if rollback {
-        (tr::rollback(CURRENT), true)
-    } else {
-        (tr::updated(CURRENT), false)
-    })
+    Ok(())
 }
 
 #[cfg(test)]
