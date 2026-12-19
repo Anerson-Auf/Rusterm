@@ -450,11 +450,35 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                 } else {
                     assert!(w.find("transfer-speed").visible());
                     assert!(w.find("transfer-speed").bounds().right() <= px(width));
+                    let pause = view
+                        .read(cx)
+                        .current()
+                        .unwrap()
+                        .files
+                        .pause
+                        .clone()
+                        .unwrap();
+                    w.click("pause-transfer", cx);
+                    assert!(pause.requested());
+                    view.update(cx, |this, cx| {
+                        this.current_mut().unwrap().files.progress =
+                            Some(super::Progress::Paused {
+                                done: 16_384,
+                                total: 524_288,
+                            });
+                        cx.notify();
+                    });
+                    w.render_frame(cx);
+                    assert!(w.find_all("transfer-speed").is_empty());
+                    assert!(w.find("stop").bounds().right() <= px(width));
+                    w.click("pause-transfer", cx);
+                    assert!(!pause.requested());
                 }
             }
             w.click("toggle-transfers", cx);
             w.render_frame(cx);
             assert!(view.read(cx).file_layout.collapsed());
+            assert!(w.find("pause-transfer").bounds().right() <= w.find("stop").bounds().left());
             w.click("stop", cx);
             assert!(
                 view.read(cx)

@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use rusterm_i18n as tr;
 use rusterm_sftp_engine::{DirectoryReader, Files, Listing};
 use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshError, SshSession};
-use rusterm_transfer::{Meter, TransferManager};
+use rusterm_transfer::{Meter, Permit, TransferManager};
 use std::{sync::LazyLock, time::Duration};
 
 static TRANSFERS: LazyLock<TransferManager> = LazyLock::new(TransferManager::default);
@@ -170,6 +170,49 @@ pub(super) async fn run(
     Ok(reason)
 }
 
+struct Monitor<'a> {
+    permit: Option<Permit<'static>>,
+    meter: Meter,
+    key: &'a str,
+    tx: &'a Sender<Event>,
+    cancel: &'a CancellationToken,
+    pause: Option<&'a Pause>,
+}
+
+impl rusterm_sftp_engine::Monitor for Monitor<'_> {
+    fn report(&mut self, done: u64, total: u64) {
+        let _ = self
+            .tx
+            .try_send(Event::Progress(self.meter.update(done, total)));
+    }
+
+    fn pause_requested(&self) -> bool {
+        self.pause.is_some_and(Pause::requested)
+    }
+
+    async fn wait(&mut self, done: u64, total: u64) -> Result<()> {
+        let Some(pause) = self.pause else {
+            return Ok(());
+        };
+        self.permit = None;
+        self.tx
+            .send(Event::Progress(Progress::Paused { done, total }))
+            .await
+            .map_err(|_| anyhow::anyhow!(tr::tab_closed()))?;
+        pause.until_resumed().await;
+        self.permit = Some(
+            TRANSFERS
+                .acquire(self.key, self.cancel, || {
+                    let _ = self.tx.try_send(Event::Progress(Progress::Waiting));
+                })
+                .await
+                .context(tr::transfer_cancelled())?,
+        );
+        self.meter = Meter::default();
+        Ok(())
+    }
+}
+
 async fn file_worker(
     session: &SshSession,
     (jobs, queries): (Receiver<Job>, Receiver<FolderQuery>),
@@ -209,7 +252,8 @@ async fn file_worker(
                 continue;
             }
         };
-        let permit = if matches!(job.action, FileAction::Upload(_) | FileAction::Download(..)) {
+        let transferring = matches!(job.action, FileAction::Upload(_) | FileAction::Download(..));
+        let permit = if transferring {
             let slot = tokio::select! {
                 biased;
                 _=stop.cancelled()=>return,
@@ -263,9 +307,13 @@ async fn file_worker(
                     files = Some(Files::connect(session).await?);
                 }
                 let fs = files.as_ref().unwrap();
-                let mut meter = Meter::default();
-                let progress = |n, total| {
-                    let _ = tx.try_send(Event::Progress(meter.update(n, total)));
+                let progress = Monitor {
+                    permit,
+                    meter: Meter::default(),
+                    key: session.host_fingerprint(),
+                    tx,
+                    cancel: &job.cancel,
+                    pause: job.pause.as_ref(),
                 };
                 let path = &job.directory;
                 match job.action {
@@ -288,7 +336,6 @@ async fn file_worker(
                             .map_err(|error| anyhow::anyhow!("{} {error}", tr::changed_refresh()));
                     }
                 }
-                drop(permit);
                 if stop.is_cancelled() {
                     anyhow::bail!(tr::session_closed());
                 }
@@ -310,7 +357,11 @@ async fn file_worker(
             Err(error) => {
                 files = None;
                 reader = None;
-                Event::FileError(format!("{error:#}"))
+                if transferring && job.cancel.is_cancelled() {
+                    Event::TransferCancelled
+                } else {
+                    Event::FileError(format!("{error:#}"))
+                }
             }
         };
         if tx.send(event).await.is_err() {

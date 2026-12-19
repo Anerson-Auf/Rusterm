@@ -17,7 +17,7 @@ use transfer::{Queue, Side};
 use super::*;
 use gpui_kit::base::TestSupportExt as _;
 use history::{History, Navigation};
-use rusterm_session::{Job, Progress};
+use rusterm_session::{Job, Pause, Progress};
 use rusterm_sftp_engine::{Change, Entry, Listing, UploadSource, join};
 use tokio_util::sync::CancellationToken;
 
@@ -49,6 +49,7 @@ pub(super) struct Browser {
     navigation: Navigation,
     pub progress: Option<Progress>,
     pending: Option<CancellationToken>,
+    pause: Option<Pause>,
     status: Option<Notice>,
     transfer: bool,
     draft: Option<actions::Draft>,
@@ -111,6 +112,7 @@ impl Browser {
             history: History::default(),
             navigation: Navigation::Open,
             pending: None,
+            pause: None,
             progress: None,
             status: None,
             transfer: false,
@@ -279,6 +281,7 @@ impl Browser {
         self.list = Some(Arc::new(list));
         self.progress = None;
         self.pending = None;
+        self.pause = None;
     }
     pub fn failed(&mut self, error: String) {
         self.end_request(Notice::Error(error));
@@ -303,6 +306,7 @@ impl Browser {
         self.status = Some(status);
         self.progress = None;
         self.pending = None;
+        self.pause = None;
     }
 }
 
@@ -346,12 +350,14 @@ impl Tab {
         self.files.status = None;
         self.files.progress = None;
         self.files.pending = Some(cancel.clone());
+        self.files.pause = self.files.transfer.then(Pause::default);
         if self
             .session
             .files
             .try_send(Job {
                 directory,
                 action,
+                pause: self.files.pause.clone(),
                 cancel,
             })
             .is_err()

@@ -32,6 +32,8 @@ During a transfer the progress bar shows the byte count. Speed and remaining tim
 
 Each pane shows the number and combined size of selected files. The Transfers panel shows progress, speed over the last five seconds, estimated time remaining and pending files. Remove a waiting item with its close button or stop the whole queue from the panel header, even when collapsed. The sidebar shortcut opens the transfer panel. History keeps the last 100 results for this connection in memory.
 
+Pause stops at a block boundary and frees a slot for another tab. The open file and its temporary copy stay with the SSH session. Resume waits for a slot, checks the source size and modification time and continues from the same offset. A changed or missing timestamp stops the copy. A replacement with the same size and timestamp can go undetected. Stop also works while paused. After a disconnect, restart the transfer.
+
 Uploads go to a temporary file. Rusterm checks the destination name with `LSTAT` before writing and again before renaming. An existing file or link, including a dangling link, stops the upload. A server that cannot check the name also stops the upload. The final [SFTP rename](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-6.5) relies on the server rejecting an occupied name. A lost connection can leave a `.rusterm-*.part` file on the server.
 
 Directories open for browsing. Directory trees and symbolic links are excluded from drag and drop.

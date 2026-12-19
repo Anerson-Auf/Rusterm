@@ -161,6 +161,26 @@ impl Workspace {
                             })),
                     )
                     .child(div().min_w_0().flex_1())
+                    .when_some(files.pause.as_ref().filter(|_| {
+                        matches!(files.progress,
+                            Some(Progress::Running { done, total, .. } | Progress::Paused { done, total })
+                                if done < total
+                        ) && files.pending.as_ref().is_some_and(|token| !token.is_cancelled())
+                    }), |d, pause| {
+                        let pause = pause.clone();
+                        let requested = pause.requested();
+                        let (symbol, hint) = if requested {
+                            (IconName::Play, tr::resume_transfer())
+                        } else {
+                            (IconName::Pause, tr::pause_transfer())
+                        };
+                        d.child(icon("pause-transfer", symbol, hint).on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                pause.set(!requested);
+                                cx.notify();
+                            }),
+                        ))
+                    })
                     .when(files.transferring(), |r| {
                         r.child(icon("stop", IconName::Close, tr::stop_queue()).on_click(
                             cx.listener(|this, _, _, cx| {
@@ -232,7 +252,9 @@ impl Workspace {
             return panel;
         };
         let running = match files.progress {
-            Some(Progress::Running { done, total, .. }) => Some((done, total)),
+            Some(Progress::Running { done, total, .. } | Progress::Paused { done, total }) => {
+                Some((done, total))
+            }
             _ => None,
         };
         let mut current = column()
@@ -258,9 +280,18 @@ impl Workspace {
                     .when_some(running, |r, (n, total)| {
                         let percent =
                             (n as f64 / total.max(1) as f64 * 100.).clamp(0., 100.) as u32;
-                        r.when(!compact, |r| {
-                            r.child(muted(cx).child(format!("{} / {}", pretty(n), pretty(total))))
-                        })
+                        r.when(
+                            !compact || matches!(files.progress, Some(Progress::Paused { .. })),
+                            |r| {
+                                let label =
+                                    if matches!(files.progress, Some(Progress::Paused { .. })) {
+                                        tr::paused_at(pretty(n), pretty(total))
+                                    } else {
+                                        format!("{} / {}", pretty(n), pretty(total))
+                                    };
+                                r.child(muted(cx).min_w_0().truncate().child(label))
+                            },
+                        )
                         .child(format!("{percent}%"))
                     }),
             )

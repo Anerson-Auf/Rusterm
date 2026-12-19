@@ -63,9 +63,10 @@ pub struct Job {
     pub directory: String,
     pub action: FileAction,
     pub cancel: CancellationToken,
+    pub pause: Option<Pause>,
 }
 
-pub use rusterm_transfer::Progress;
+pub use rusterm_transfer::{Pause, Progress};
 
 pub enum Event {
     Verify(String, oneshot::Sender<()>),

@@ -84,6 +84,10 @@ impl TransferManager {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
     Waiting,
+    Paused {
+        done: u64,
+        total: u64,
+    },
     Running {
         done: u64,
         total: u64,
@@ -105,6 +109,29 @@ impl Progress {
             return None;
         }
         Some(Duration::from_secs((total - done).div_ceil(rate)))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Pause(tokio::sync::watch::Sender<bool>);
+
+impl Default for Pause {
+    fn default() -> Self {
+        Self(tokio::sync::watch::channel(false).0)
+    }
+}
+
+impl Pause {
+    pub fn set(&self, paused: bool) {
+        self.0.send_replace(paused);
+    }
+
+    pub fn requested(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    pub async fn until_resumed(&self) {
+        let _ = self.0.subscribe().wait_for(|paused| !paused).await;
     }
 }
 
