@@ -20,6 +20,8 @@ mod servers;
 pub use servers::{SavedServer, Server, ServerChange, ServerOptions};
 
 #[cfg(test)]
+mod measure;
+#[cfg(test)]
 mod tests;
 
 const APPLICATION: i32 = i32::from_be_bytes(*b"RSTM");
@@ -29,6 +31,7 @@ pub struct ProfileWriter {
     db: Connection,
     vault: Option<Arc<dyn CredentialStore>>,
     saved: Arc<[SavedServer]>,
+    logins: Logins,
 }
 
 impl Profiles {
@@ -114,6 +117,7 @@ impl Profiles {
             tx.pragma_update(None, "user_version", VERSION)?;
         }
         let mut profiles = snapshot(&tx, &vault)?;
+        let logins = Logins::capture(&tx, &profiles)?;
         profiles.saved = servers::read(&tx)?;
         profiles.startup = layout::read(&tx).transpose();
         profiles.settings = settings::read(&tx).transpose();
@@ -129,6 +133,7 @@ impl Profiles {
             db,
             vault,
             saved: profiles.saved.clone(),
+            logins,
         });
         Ok(profiles)
     }
@@ -173,10 +178,10 @@ fn import_json(root: &Path, db: &Connection) -> Result<()> {
         Err(error) => return Err(error.into()),
     };
     let legacy: Profiles = serde_json::from_slice(&bytes)?;
-    for (endpoint, pin) in legacy.known {
+    for (endpoint, pin) in legacy.known.iter() {
         db.execute("INSERT INTO known_hosts VALUES (?1, ?2)", (endpoint, pin))?;
     }
-    for (endpoint, username) in legacy.accounts {
+    for (endpoint, username) in legacy.accounts.iter() {
         db.execute(
             "INSERT INTO verified_accounts VALUES (?1, ?2)",
             (endpoint, username),
@@ -216,13 +221,9 @@ fn record_visit(db: &Connection, profile: &Profile) -> Result<()> {
     Ok(())
 }
 
-fn snapshot(db: &Connection, vault: &Option<Arc<dyn CredentialStore>>) -> Result<Profiles> {
-    let mut profiles = Profiles {
-        vault: vault.clone(),
-        passwords: passwords::references(db)?,
-        ..Default::default()
-    };
-    let mut statement = db.prepare(
+fn recent(db: &Connection) -> Result<Vec<Profile>> {
+    let mut recent = Vec::with_capacity(20);
+    let mut statement = db.prepare_cached(
         "SELECT host, port, username, login_key FROM profiles ORDER BY last_used DESC LIMIT 20",
     )?;
     let mut rows = statement.query(())?;
@@ -234,17 +235,71 @@ fn snapshot(db: &Connection, vault: &Option<Arc<dyn CredentialStore>>) -> Result
             key: serde_json::from_str(row.get_ref(3)?.as_str()?)?,
         };
         profile.validate()?;
-        profiles.recent.push(profile);
+        recent.push(profile);
     }
-    profiles.known = db
+    Ok(recent)
+}
+
+fn snapshot(db: &Connection, vault: &Option<Arc<dyn CredentialStore>>) -> Result<Profiles> {
+    let known = db
         .prepare("SELECT endpoint, fingerprint FROM known_hosts")?
         .query_map((), |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    profiles.accounts = db
+        .collect::<rusqlite::Result<std::collections::BTreeMap<_, _>>>()?;
+    let accounts = db
         .prepare("SELECT endpoint, username FROM verified_accounts")?
         .query_map((), |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(profiles)
+        .collect::<rusqlite::Result<std::collections::BTreeSet<_>>>()?;
+    Ok(Profiles {
+        vault: vault.clone(),
+        passwords: Arc::new(passwords::references(db)?),
+        recent: recent(db)?,
+        known: Arc::new(known),
+        accounts: Arc::new(accounts),
+        ..Default::default()
+    })
+}
+
+struct Logins {
+    version: i64,
+    changes: u64,
+    known: super::KnownHosts,
+    accounts: super::VerifiedAccounts,
+    passwords: super::PasswordRefs,
+}
+
+impl Logins {
+    fn capture(db: &Connection, profiles: &Profiles) -> Result<Self> {
+        Ok(Self {
+            version: db.pragma_query_value(None, "data_version", |row| row.get(0))?,
+            changes: db.total_changes(),
+            known: profiles.known.clone(),
+            accounts: profiles.accounts.clone(),
+            passwords: profiles.passwords.clone(),
+        })
+    }
+
+    // data_version detects other connections. total_changes detects writes by
+    // this connection, including edits and failed transactions since capture.
+    fn current(&self, db: &Connection) -> Result<bool> {
+        Ok(self.changes == db.total_changes()
+            && self.version
+                == db.pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0))?)
+    }
+
+    fn with_recent(
+        &self,
+        db: &Connection,
+        vault: &Option<Arc<dyn CredentialStore>>,
+    ) -> Result<Profiles> {
+        Ok(Profiles {
+            recent: recent(db)?,
+            vault: vault.clone(),
+            known: self.known.clone(),
+            accounts: self.accounts.clone(),
+            passwords: self.passwords.clone(),
+            ..Default::default()
+        })
+    }
 }
 
 impl ProfileWriter {
@@ -263,7 +318,9 @@ impl ProfileWriter {
             next.fingerprint(profile).as_deref() == Some(fingerprint),
             tr::host_changed()
         );
+        let logins = Logins::capture(&tx, &next)?;
         tx.commit()?;
+        self.logins = logins;
         Ok(next)
     }
 
@@ -276,6 +333,7 @@ impl ProfileWriter {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let reuse = password.is_none() && self.logins.current(&tx)?;
         let current: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM known_hosts WHERE endpoint=?1 AND fingerprint=?2)",
             (profile.endpoint(), verified),
@@ -283,13 +341,12 @@ impl ProfileWriter {
         )?;
         ensure!(current, tr::host_changed());
         record_visit(&tx, profile)?;
-        if profile.key.is_none() {
-            tx.execute(
+        let added = profile.key.is_none()
+            && tx.execute(
                 "INSERT INTO verified_accounts VALUES (?1, ?2) ON CONFLICT DO NOTHING",
                 (profile.endpoint(), &profile.user),
-            )?;
-        }
-        tx.execute(
+            )? == 1;
+        let removed = tx.execute(
             "DELETE FROM profiles WHERE id IN
              (SELECT id FROM profiles ORDER BY last_used DESC LIMIT -1 OFFSET 20)",
             (),
@@ -297,13 +354,26 @@ impl ProfileWriter {
         let write = password
             .map(|p| p.prepare(&tx, profile, self.vault.as_deref()))
             .transpose()?;
-        let mut next = snapshot(&tx, &self.vault)?;
+        let expected = 1 + u64::from(added) + removed as u64;
+        let mut next =
+            if reuse && tx.total_changes().checked_sub(self.logins.changes) == Some(expected) {
+                let mut profiles = self.logins.with_recent(&tx, &self.vault)?;
+                if added {
+                    Arc::make_mut(&mut profiles.accounts)
+                        .insert((profile.endpoint(), profile.user.clone()));
+                }
+                profiles
+            } else {
+                snapshot(&tx, &self.vault)?
+            };
         next.saved = self.saved.clone();
+        let logins = Logins::capture(&tx, &next)?;
         if let Some(write) = write {
             write.save_and_commit(tx)?;
         } else {
             tx.commit()?;
         }
+        self.logins = logins;
         Ok(next)
     }
 }
