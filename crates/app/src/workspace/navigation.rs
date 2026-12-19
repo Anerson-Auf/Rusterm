@@ -7,7 +7,9 @@ pub(super) const RAIL: f32 = 44.;
 enum Action {
     Tab(usize),
     Profile(Profile),
+    Saved(i64),
     Connect,
+    Library,
     Local,
     Equipment,
     Appearance,
@@ -25,6 +27,7 @@ pub(super) struct Search {
     input: Entity<InputState>,
     cursor: usize,
     profiles_only: bool,
+    matches: Vec<usize>,
     previous: Option<FocusHandle>,
     _subscription: Subscription,
 }
@@ -44,7 +47,10 @@ impl Workspace {
         let query = search.input.read(cx).value().trim().to_lowercase();
         let mut choices = Vec::new();
         let mut add = |text: String, detail: String, glyph: IconName, action: Action| {
-            if text.to_lowercase().contains(&query) || detail.to_lowercase().contains(&query) {
+            if matches!(action, Action::Saved(_))
+                || text.to_lowercase().contains(&query)
+                || detail.to_lowercase().contains(&query)
+            {
                 choices.push(Choice {
                     text,
                     detail,
@@ -57,22 +63,54 @@ impl Workspace {
             for t in &self.tabs {
                 add(
                     t.label(),
-                    format!("{} · {}", tr::open_tab(), t.state.label()),
+                    format!("{}, {}", tr::open_tab(), t.state.label()),
                     IconName::SquareTerminal,
                     Action::Tab(t.id),
                 );
             }
         }
+        for entry in search
+            .matches
+            .iter()
+            .filter_map(|&i| self.profiles.saved.get(i))
+        {
+            let s = &entry.server;
+            let login = format!("{}:{}", s.profile.label(), s.profile.port);
+            let detail = if s.folder.is_empty() {
+                login
+            } else {
+                format!("{} · {login}", s.folder)
+            };
+            add(
+                s.name.clone(),
+                detail,
+                if s.favorite {
+                    IconName::StarFill
+                } else {
+                    IconName::HardDrive
+                },
+                Action::Saved(entry.id),
+            );
+        }
         for p in &self.profiles.recent {
+            if search.matches.iter().any(|&i| {
+                self.profiles
+                    .saved
+                    .get(i)
+                    .is_some_and(|s| s.server.profile == *p)
+            }) {
+                continue;
+            }
             add(
                 p.label(),
-                format!("SSH · {}", p.port),
+                format!("{} {}", tr::port(), p.port),
                 IconName::HardDrive,
                 Action::Profile(p.clone()),
             );
         }
         for (text, glyph, action) in [
             (tr::new_connection(), IconName::Plus, Action::Connect),
+            (tr::servers(), IconName::HardDrive, Action::Library),
             (tr::local_shell(), IconName::SquareTerminal, Action::Local),
             (tr::equipment(), IconName::Network, Action::Equipment),
             (tr::appearance(), IconName::Palette, Action::Appearance),
@@ -102,6 +140,15 @@ impl Workspace {
         choices
     }
 
+    pub(super) fn refresh_search(&mut self, cx: &App) {
+        let Some(search) = &self.search else { return };
+        let matches = self.matching_servers(&search.input.read(cx).value().trim().to_lowercase());
+        if let Some(search) = &mut self.search {
+            search.cursor = 0;
+            search.matches = matches;
+        }
+    }
+
     pub(super) fn open_search(
         &mut self,
         profiles_only: bool,
@@ -116,16 +163,14 @@ impl Workspace {
             w,
             cx,
             if profiles_only {
-                tr::recent()
+                tr::server_search()
             } else {
                 tr::find_server()
             },
         );
         let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change)
-                && let Some(search) = &mut this.search
-            {
-                search.cursor = 0;
+            if matches!(event, InputEvent::Change) {
+                this.refresh_search(cx);
                 cx.notify();
             }
         });
@@ -135,6 +180,7 @@ impl Workspace {
             input,
             cursor: 0,
             profiles_only,
+            matches: self.matching_servers(""),
             previous,
             _subscription: subscription,
         });
@@ -155,8 +201,10 @@ impl Workspace {
         self.dismiss_search(w, cx);
         match action {
             Action::Tab(id) => self.switch(Some(id), w, cx),
+            Action::Saved(id) => self.choose_server(id, w, cx),
             Action::Profile(p) => self.load_profile(&p, w, cx),
             Action::Connect => self.switch(None, w, cx),
+            Action::Library => self.open_library(w, cx),
             Action::Local => self.start(Target::Local, w, cx),
             Action::Equipment => self.show_equipment(w, cx),
             Action::Appearance => self.open_colors(w, cx),
@@ -422,7 +470,7 @@ impl Workspace {
                     tr::servers(),
                     self.active.is_none() && !self.equipment.visible,
                 )
-                .on_click(cx.listener(|this, _, w, cx| this.open_search(true, w, cx))),
+                .on_click(cx.listener(|this, _, w, cx| this.open_library(w, cx))),
             )
             .child(
                 rail_button(

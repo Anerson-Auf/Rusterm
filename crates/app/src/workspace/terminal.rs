@@ -8,6 +8,7 @@ pub(super) mod find;
 mod tests;
 
 mod metrics;
+mod panes;
 mod worker;
 use metrics::Metrics;
 use rusterm_terminal::CursorShape;
@@ -238,10 +239,10 @@ impl Workspace {
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) {
-        let offset = position - self.origin;
         let Some(tab) = self.current_mut() else {
             return;
         };
+        let offset = position - tab.origin;
         let metrics = &tab.terminal.metrics;
         let col = f32::from(offset.x).max(0.) / metrics.cell.max(1.);
         let row = (f32::from(offset.y).max(0.) / metrics.line.max(1.)) as usize;
@@ -327,18 +328,22 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let view = cx.entity();
         let id = tab.id;
+        let active = self.active == Some(id);
         let surface = canvas(
             |_, _, _| (),
             move |bounds, _, w, cx| {
                 view.update(cx, |this, cx| {
-                    this.origin = bounds.origin;
-                    let focused = this.focus.is_focused(w);
-                    let Some(tab) = this.current_mut().filter(|t| t.id == id) else {
+                    let focused = this.active == Some(id) && this.focus.is_focused(w);
+                    let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) else {
                         return;
                     };
+                    tab.origin = bounds.origin;
                     let size = tab.terminal.configure(
                         &tab.screen,
-                        appearance::typography(cx),
+                        tab.options
+                            .typography
+                            .as_ref()
+                            .unwrap_or_else(|| appearance::typography(cx)),
                         bounds.size,
                         w,
                     );
@@ -372,13 +377,26 @@ impl Workspace {
             .overflow_hidden()
             .bg(rgb(tab.screen.colors().background))
             .p_2()
-            .track_focus(&self.focus)
-            .key_context("Terminal")
+            .when(active, |d| {
+                d.track_focus(&self.focus)
+                    .key_context("Terminal")
+                    .on_key_down(cx.listener(Self::key))
+            })
             .cursor_text()
-            .on_key_down(cx.listener(Self::key))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, w, cx| {
+                    if this.active != Some(id) {
+                        this.switch(Some(id), w, cx);
+                    }
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                    if this.active != Some(id) {
+                        this.switch(Some(id), w, cx);
+                    }
                     this.find = None;
                     this.focus.focus(w, cx);
                     this.mouse(e.position, Mouse::Press, e.click_count, e.modifiers, cx);
@@ -386,22 +404,32 @@ impl Workspace {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, e: &MouseUpEvent, _, cx| {
+                cx.listener(move |this, e: &MouseUpEvent, _, cx| {
+                    if this.active != Some(id) {
+                        return;
+                    }
                     this.mouse(e.position, Mouse::Release, 0, e.modifiers, cx);
                 }),
             )
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                if e.pressed_button == Some(MouseButton::Left) {
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                if this.active == Some(id) && e.pressed_button == Some(MouseButton::Left) {
                     this.mouse(e.position, Mouse::Drag, 0, e.modifiers, cx);
                 }
             }))
-            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
-                let Some(tab) = this.current() else { return };
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+                let Some(tab) = this.tabs.iter().find(|t| t.id == id) else {
+                    return;
+                };
                 let line = tab.terminal.metrics.line.max(1.);
                 let delta = f32::from(e.delta.pixel_delta(px(line)).y) / line;
                 if delta != 0. {
                     let lines = (delta.abs().ceil() * delta.signum()) as i32;
-                    this.mouse(e.position, Mouse::Wheel(lines), 0, e.modifiers, cx);
+                    if this.active == Some(id) {
+                        this.mouse(e.position, Mouse::Wheel(lines), 0, e.modifiers, cx);
+                    } else {
+                        tab.screen.with(|screen| screen.scroll(lines));
+                        cx.notify();
+                    }
                 }
                 cx.stop_propagation();
             }))
@@ -440,7 +468,28 @@ impl Workspace {
             .when(tab.state.closed(), |r| {
                 r.child(muted(cx).child(tab.state.label()))
             });
-        if tab.files.layout != files::Layout::Files {
+        if self.pair.is_some() {
+            top = top
+                .when(active, |r| {
+                    r.bg(rgb(colors(cx).selection))
+                        .border_color(rgb(colors(cx).palette.accent))
+                })
+                .when(!active, |r| {
+                    r.cursor_pointer().on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, w, cx| this.switch(Some(id), w, cx)),
+                    )
+                });
+        }
+        if active && tab.state.ready() && tab.files.layout == files::Layout::Terminal {
+            top = top.child(self.pane_control(cx));
+        } else if !active {
+            top = top.child(
+                icon(("focus-pane", id), IconName::PanelRight, tr::focus_pane())
+                    .on_click(cx.listener(move |this, _, w, cx| this.switch(Some(id), w, cx))),
+            );
+        }
+        if active && tab.files.layout != files::Layout::Files {
             top = top.child(
                 icon("terminal-find", IconName::Search, tr::open_find())
                     .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
@@ -466,10 +515,12 @@ impl Workspace {
                 );
             }
             let profile = tab.profile.clone();
+            let server_id = tab.server_id;
             top = top.child(Button::new("retry").small().label(tr::reopen()).on_click(
                 cx.listener(move |this, _, w, cx| {
                     if let Some(p) = &profile {
                         this.load_profile(p, w, cx);
+                        this.restore_server(server_id, p);
                         this.retry = Some(id);
                     } else {
                         this.retry = Some(id);
@@ -485,7 +536,7 @@ impl Workspace {
             .items_stretch()
             .on_drag_move(cx.listener(Self::resize_files));
         if tab.files.layout != files::Layout::Files {
-            let header = match &self.find {
+            let header = match self.find.as_ref().filter(|_| active) {
                 Some(find) => find.render(cx),
                 None => top,
             };
@@ -511,9 +562,9 @@ impl Workspace {
                                 .child(e),
                         )
                         .child(
-                            icon("dismiss", IconName::Close, tr::dismiss_error()).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    if let Some(t) = this.current_mut() {
+                            icon(("dismiss", id), IconName::Close, tr::dismiss_error()).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(t) = this.tabs.iter_mut().find(|t| t.id == id) {
                                         t.error = None;
                                     }
                                     cx.notify();
