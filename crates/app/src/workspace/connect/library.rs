@@ -58,9 +58,7 @@ impl Library {
     }
 
     pub fn showing_form(&self, w: &Window) -> bool {
-        self.review.is_none()
-            && self.editor.is_none()
-            && (!self.compact || wide_form(w))
+        self.review.is_none() && self.editor.is_none() && (!self.compact || wide_form(w))
     }
 
     pub(super) fn selected_id(&self) -> Option<i64> {
@@ -108,6 +106,21 @@ impl Library {
 }
 
 impl Workspace {
+    pub(in crate::workspace) fn matching_servers(&self, query: &str) -> Vec<usize> {
+        self.form.library.index.quick_matches(&self.profiles, query)
+    }
+
+    pub(in crate::workspace) fn choose_server(
+        &mut self,
+        id: i64,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(i) = self.profiles.saved.iter().position(|s| s.id == id) {
+            self.open_server(&Item::Saved(i, id), false, w, cx);
+        }
+    }
+
     fn matching_server(
         &self,
         id: Option<i64>,
@@ -148,6 +161,9 @@ impl Workspace {
             list.filter(&profiles, cx, true);
         }
         self.profiles = profiles;
+        if updated {
+            self.refresh_search(cx);
+        }
     }
 
     fn browse_servers(
@@ -169,7 +185,10 @@ impl Workspace {
     }
 
     fn open_server(&mut self, item: &Item, connect: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.form.library.busy || self.form.library.editor.is_some() {
+        if self.form.library.busy
+            || self.form.library.editor.is_some()
+            || self.form.library.review.is_some()
+        {
             return;
         }
         let (profile, selected) = match item {

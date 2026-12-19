@@ -1,6 +1,6 @@
 # SSH soak test
 
-The session test holds 30 shells open across three in-process SSH servers. It uses ephemeral host keys and loopback sockets. No terminal emulator, desktop window or external host is involved.
+The `thirty_sessions` test holds 30 shells open across three in-process SSH servers. It uses ephemeral host keys and loopback sockets. No terminal emulator, desktop window or external host is involved.
 
 Run a ten-second check from the repository root.
 
@@ -25,3 +25,42 @@ Ten rounds share one session manager. Each round opens 30 shells on three fresh 
 On Windows, sample `Get-Process -Id <pid>` at the two checkpoints in each round. The test prints its PID and waits 250 ms at each checkpoint. Compare `HandleCount`, `WorkingSet64` and `PrivateMemorySize64` across rounds in the same process.
 
 In one unoptimized Windows x64 run on a Ryzen 9 9950X3D, each round went from 200 handles with 30 shells to 138 after closing them. Live session and task counts returned to zero ten times. Working set after closing ranged from 14.19 to 14.42 MiB, ending at 14.41 MiB. The process includes both SSH peers and excludes the desktop UI.
+
+## Idle memory and CPU
+
+Run this test alone in a fresh PowerShell session. It samples the test process before opening any sockets, then at the start and end of the idle interval. Each of the 30 connections holds an empty 100 by 30 terminal grid. Default SSH keepalives stay enabled. After the interval all 30 shells must echo their own session IDs with no queued or discarded input.
+
+```powershell
+$env:RUSTERM_IDLE_SECONDS = '60'
+$samples = @{}
+cargo test --locked -p rusterm-session --test soak idle_session_resources -- --exact --ignored --nocapture --test-threads=1 |
+    ForEach-Object {
+        if ($_ -match 'idle_window=(before|start|end) pid=(\d+) active=(\d+)') {
+            $p = Get-Process -Id $Matches[2]
+            $samples[$Matches[1]] = [pscustomobject]@{
+                Wall = [Diagnostics.Stopwatch]::GetTimestamp()
+                Cpu = $p.TotalProcessorTime.TotalSeconds
+                Working = $p.WorkingSet64
+                Private = $p.PrivateMemorySize64
+                Active = [int]$Matches[3]
+            }
+        }
+        $_
+    }
+if ($LASTEXITCODE -or $samples.Count -ne 3) { throw 'Incomplete idle run' }
+$elapsed = ($samples.end.Wall - $samples.start.Wall) / [Diagnostics.Stopwatch]::Frequency
+if ([math]::Abs($elapsed - [double]$env:RUSTERM_IDLE_SECONDS) -gt 1) { throw 'Delayed samples' }
+[pscustomobject]@{
+    Sessions = $samples.end.Active
+    Seconds = $elapsed
+    CpuPercentOfOneCore = 100 * ($samples.end.Cpu - $samples.start.Cpu) / $elapsed
+    WorkingMiBPerSession = ($samples.end.Working - $samples.before.Working) / 30 / 1MB
+    PrivateMiBPerSession = ($samples.end.Private - $samples.before.Private) / 30 / 1MB
+}
+```
+
+The interval defaults to one second for a smoke test. Use 1 to 600 seconds. The one-second warmup, handshakes and echo checks are outside the CPU interval. A reading of zero can mean the CPU time was shorter than the process timer resolution.
+
+The memory deltas include the client, the three in-process servers and their shared allocations. Dividing by 30 gives a per-session average. This test excludes GPUI, GPU resources and external shell processes.
+
+Across three 60-second runs on Windows x64 with a Ryzen 9 9950X3D, the median increase per session was 0.48 MiB of working set and 2.38 MiB of private bytes. The unoptimized test used the session and terminal code from `713d3be`. The process CPU counter did not advance during any of the three idle windows.
