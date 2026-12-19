@@ -8,9 +8,9 @@ The panel refreshes every second while open. It uses tab numbers and connection 
 
 Select a connected SSH shell and choose Monitor Linux server. The first reading shows memory and root filesystem usage. CPU and network rates need two samples. Usage bars flag values of 90% or more. Selecting another tab, hiding the window, closing diagnostics or disconnecting stops collection. Choose Monitor again to restart it.
 
-Each sample uses a separate SSH exec channel and runs `head -n 1 /proc/stat && cat /proc/meminfo /proc/net/dev && LC_ALL=C df -Pk /`. The command runs as the connected account. The interactive shell receives no input. Sampling waits three seconds between requests. A rejected request, an eight-second timeout, an invalid reply or more than 64 KiB of output stops sampling.
+Each sample uses a separate SSH exec channel and runs `head -n 1 /proc/stat && cat /proc/meminfo /proc/net/dev && LC_ALL=C df -Pk / && { printf 'uptime '; cat /proc/uptime; LC_ALL=C df -lPk 2>/dev/null | head -n 65; }`. The command runs as the connected account. The interactive shell receives no input. Sampling waits three seconds between requests. A rejected request, an eight-second timeout, an invalid reply or more than 64 KiB of output stops sampling.
 
-CPU excludes idle and I/O wait. Memory in use is total minus available. Root disk usage divides used blocks by total blocks. Network rates sum non-loopback interfaces. A counter reset or interface change can leave one interval blank. Interface names, device paths and command output stay out of the panel and reports.
+CPU excludes idle and I/O wait. Memory in use is total minus available. Root disk usage divides used blocks by total blocks. Network rates sum non-loopback interfaces. A counter reset or interface change can leave one interval blank. Uptime comes from `/proc/uptime`. Choose Mounts and interfaces to reveal individual mount points and interface names for this session. The list includes up to 64 local filesystem rows from `df`. Rates for a new interface appear after its second sample. The report excludes mount points, interface names and command output.
 
 ## Reading the numbers
 
