@@ -188,6 +188,7 @@ impl Workspace {
                 row()
                     .child(div().min_w_0().flex_1().truncate().child(tr::computer()))
                     .child(self.filter_button(&tab.files, Side::Local, cx))
+                    .child(self.bookmark_button(tab, Side::Local, cx))
                     .child(self.new_item_button(Side::Local, busy || local.path.is_none(), cx))
                     .child(
                         icon("pick-local", IconName::FolderOpen, tr::pick_local())

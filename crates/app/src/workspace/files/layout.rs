@@ -50,6 +50,7 @@ impl Workspace {
             tab.files.pause_follow();
         }
         tab.files.layout = layout;
+        tab.files.bookmarks = None;
         tab.files.draft = None;
         tab.files.drop_review = None;
         if tab.files.checking_drop.take().is_some() {
@@ -147,7 +148,9 @@ impl Workspace {
             });
         let mut panes = row().flex_1().items_stretch().min_h_0().gap_0();
         let width = if paired { space / 2. } else { space };
-        if let Some(review) = &files.drop_review {
+        if let Some(panel) = &files.bookmarks {
+            panes = panes.child(self.bookmark_panel(tab, panel, cx));
+        } else if let Some(review) = &files.drop_review {
             panes = panes.child(self.drop_panel(tab, review, cx));
         } else if let Some(draft) = &files.draft {
             panes = panes.child(self.change_panel(files, draft, cx));

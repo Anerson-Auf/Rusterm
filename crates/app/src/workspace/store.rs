@@ -1,4 +1,5 @@
 use super::*;
+use rusterm_session::bookmarks;
 use rusterm_session::{ProfileWriter, ServerChange, SessionId, snippets as library};
 
 enum Request {
@@ -15,6 +16,11 @@ enum Request {
     ),
     ReplaceHost(Profile, rusterm_session::HostKeyChange, String),
     Library(ServerChange),
+    Bookmarks(
+        bookmarks::Owner,
+        bookmarks::Change,
+        tokio::sync::oneshot::Sender<anyhow::Result<Vec<String>>>,
+    ),
     Snippets(library::Change),
     Startup(Option<rusterm_session::layout::Layout>),
 }
@@ -139,6 +145,10 @@ impl Store {
                                 let _ = reply.send(writer.save_settings(&settings));
                                 continue;
                             }
+                            Request::Bookmarks(owner, change, reply) => {
+                                let _ = reply.send(writer.bookmarks(owner, change));
+                                continue;
+                            }
                             Request::Snippets(change) => Update::Snippets(writer.snippets(change)),
                             Request::Library(change) => Update::Library(writer.edit(change)),
                             Request::Startup(layout) => Update::Startup(
@@ -235,6 +245,16 @@ impl Store {
 
     pub fn startup(&self, layout: Option<rusterm_session::layout::Layout>) -> bool {
         self.enqueue(Request::Startup(layout))
+    }
+
+    pub fn bookmarks(
+        &self,
+        owner: bookmarks::Owner,
+        change: bookmarks::Change,
+    ) -> tokio::sync::oneshot::Receiver<anyhow::Result<Vec<String>>> {
+        let (send, recv) = tokio::sync::oneshot::channel();
+        self.enqueue(Request::Bookmarks(owner, change, send));
+        recv
     }
 
     pub fn snippets(&self, change: library::Change) -> bool {

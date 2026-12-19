@@ -91,6 +91,12 @@ Returning to a recently opened remote folder shows the last listing while Ruster
 
 Each SSH tab keeps up to eight previous listings in memory with an 8 MiB limit on their entry and name buffers. Uploads and changes on the server clear the cache. Nothing is written to disk.
 
+## Folder bookmarks
+
+Click the star above either pane to bookmark the current folder. Click a saved path or use the arrow keys and Enter to open it. Escape closes the list. The filled star beside a path removes the bookmark and leaves the folder intact.
+
+Local folders belong to this Rusterm profile on the computer. Each remote list is private to the SSH host, port, account, jump route and verified host key. A different host key opens a separate list. Bookmarks stay in the local database and are excluded from server exports. Each list holds up to 512 paths.
+
 ## Folder history
 
 Each pane in each SSH tab has its own folder history. Back returns to the last folder you opened, even if it is in another part of the tree. Forward retraces that path. Up opens the parent directory.

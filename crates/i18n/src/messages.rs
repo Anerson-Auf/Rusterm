@@ -469,6 +469,12 @@ labels! {
     loading_folder: "Reading folder…", "Чтение папки…";
     path_controls: "Remove control characters from the path", "В пути есть управляющие символы";
     remote_root: "Enter an absolute server path, for example /var/log", "Укажи путь от корня сервера, например /var/log";
+    bookmark_invalid: "This folder path cannot be saved.", "Этот путь нельзя сохранить.";
+    bookmark_full: "Remove a bookmark before saving another one. The limit is 512.", "Сначала удали одну из 512 закладок.";
+    folder_bookmarks: "Folder bookmarks", "Закладки папок";
+    bookmark_add: "Bookmark this folder", "Сохранить папку";
+    bookmark_remove: "Remove bookmark", "Убрать закладку";
+    bookmark_empty: "No bookmarked folders yet", "Закладок пока нет";
     local_root: "Enter a full path on a local drive", "Укажи полный путь к папке на диске";
     open_local_path: "Open a local folder by path", "Открыть папку на компьютере по пути";
     terminal_folder: "Open terminal folder in SFTP", "Открыть папку терминала в SFTP";
