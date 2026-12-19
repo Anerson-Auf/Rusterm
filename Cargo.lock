@@ -7437,6 +7437,8 @@ dependencies = [
  "russh-sftp",
  "rusterm-i18n",
  "rusterm-ssh-engine",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "tokio-util",

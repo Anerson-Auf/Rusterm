@@ -1,7 +1,7 @@
 use super::*;
 use anyhow::{Context, Result};
 use rusterm_i18n as tr;
-use rusterm_sftp_engine::{DirectoryReader, Files, Listing};
+use rusterm_sftp_engine::{DirectoryReader, Files, Listing, recovery::Journal};
 use rusterm_ssh_engine::{AuthMethod, Config, Disconnect, KeepAliveConfig, SshError, SshSession};
 use rusterm_transfer::{Meter, Permit, TransferManager};
 use std::{sync::LazyLock, time::Duration};
@@ -14,6 +14,7 @@ pub(super) struct Login {
     profile: Profile,
     via: Option<Gateway>,
     program: RemoteProgram,
+    recovery: Option<PathBuf>,
     secret: zeroize::Zeroizing<String>,
     password: Option<SavedLogin>,
     pin: Option<String>,
@@ -21,7 +22,13 @@ pub(super) struct Login {
 }
 
 impl Login {
-    pub fn with_session(mut self, via: Option<Gateway>, program: RemoteProgram) -> Self {
+    pub fn with_session(
+        mut self,
+        via: Option<Gateway>,
+        program: RemoteProgram,
+        recovery: Option<PathBuf>,
+    ) -> Self {
+        self.recovery = recovery;
         self.program = program;
         self.via = via;
         self
@@ -31,6 +38,7 @@ impl Login {
         Self {
             via: None,
             program: RemoteProgram::Shell(None),
+            recovery: None,
             profile,
             secret: secret.into(),
             pin,
@@ -43,6 +51,7 @@ impl Login {
         Self {
             via: None,
             program: RemoteProgram::Shell(None),
+            recovery: None,
             profile: login.profile().clone(),
             pin: Some(login.pin().to_owned()),
             password: Some(login),
@@ -137,6 +146,7 @@ pub(super) async fn run(
     link: forwarding::Link,
 ) -> Result<DisconnectReason> {
     let interval = login.keepalive;
+    let recovery = login.recovery.take();
     let program = std::mem::replace(&mut login.program, RemoteProgram::Shell(None));
     let mut path = login
         .via
@@ -178,6 +188,15 @@ pub(super) async fn run(
         }
     };
     tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64, sftp_only=shell.is_none(),"ssh_ready");
+    let journal = if let Some(root) = recovery {
+        // Scope recovery to the verified host, port, account and complete jump route.
+        let scope = serde_json::to_vec(&(session.host_fingerprint(), &path))?;
+        let key = ring::digest::digest(&ring::digest::SHA256, &scope);
+        let folder: String = key.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        Some(Journal::new(root.join(folder), stop.clone()))
+    } else {
+        None
+    };
     let session = Arc::new(session);
     if shell.is_some() {
         link.attach(&session, path);
@@ -221,7 +240,7 @@ pub(super) async fn run(
         }
         DisconnectReason::User
     };
-    let files = file_worker(&session, reader, jobs, &tx, &stop);
+    let files = file_worker(&session, reader, jobs, &tx, &stop, journal.as_ref());
     tokio::pin!(files);
     let mut disconnected = session.subscribe();
     let (reason, finished) = tokio::select! {
@@ -257,9 +276,14 @@ struct Monitor<'a> {
     tx: &'a Sender<Event>,
     cancel: &'a CancellationToken,
     pause: Option<&'a Pause>,
+    journal: Option<&'a Journal>,
 }
 
 impl rusterm_sftp_engine::Monitor for Monitor<'_> {
+    fn journal(&self) -> Option<&Journal> {
+        self.journal
+    }
+
     fn report(&mut self, done: u64, total: u64) {
         let _ = self
             .tx
@@ -293,13 +317,24 @@ impl rusterm_sftp_engine::Monitor for Monitor<'_> {
     }
 }
 
+async fn interrupted(journal: Option<&Journal>, tx: &Sender<Event>, refresh: bool) {
+    if let Some(store) = journal
+        && let Ok(rows) = store.list().await
+        && (refresh || !rows.is_empty())
+    {
+        let _ = tx.send(Event::Interrupted(rows)).await;
+    }
+}
+
 async fn file_worker(
     session: &SshSession,
     mut reader: Option<DirectoryReader>,
     (jobs, queries): (Receiver<Job>, Receiver<FolderQuery>),
     tx: &Sender<Event>,
     stop: &CancellationToken,
+    journal: Option<&Journal>,
 ) {
+    interrupted(journal, tx, false).await;
     let mut files: Option<Files> = None;
     loop {
         let job = tokio::select! {
@@ -362,10 +397,47 @@ async fn file_worker(
             let _ = reply.send(result);
             continue;
         }
-        let transferring = matches!(
-            job.action,
-            FileAction::Upload(_) | FileAction::Download(..) | FileAction::CopyFolder(_)
-        );
+        if let FileAction::ReviewTransfer {
+            item,
+            forget,
+            reply,
+        } = job.action
+        {
+            let check = async {
+                let journal = journal.context(tr::sftp_unavailable())?;
+                if forget {
+                    journal.forget(&item).await?;
+                    return Ok(None);
+                }
+                reader = None;
+                if files.is_none() {
+                    files = Some(Files::connect(session).await?);
+                }
+                files
+                    .as_ref()
+                    .unwrap()
+                    .inspect(journal, &item)
+                    .await
+                    .map(Some)
+            };
+            let result = tokio::select! {
+                biased;
+                _=stop.cancelled()=>return,
+                _=job.cancel.cancelled()=>Err(anyhow::anyhow!(tr::transfer_cancelled())),
+                result=check=>result,
+            };
+            if result.is_err() {
+                files = None;
+            }
+            let _ = reply.send(result);
+            continue;
+        }
+        let resuming = matches!(job.action, FileAction::Resume(_));
+        let transferring = resuming
+            || matches!(
+                job.action,
+                FileAction::Upload(_) | FileAction::Download(..) | FileAction::CopyFolder(_)
+            );
         let permit = if transferring {
             let slot = tokio::select! {
                 biased;
@@ -433,11 +505,24 @@ async fn file_worker(
                     tx,
                     cancel: &job.cancel,
                     pause: job.pause.as_ref(),
+                    journal,
                 };
                 let path = &job.directory;
                 let outcome = match job.action {
-                    FileAction::List | FileAction::Refresh | FileAction::Text { .. } => {
+                    FileAction::List
+                    | FileAction::Refresh
+                    | FileAction::Text { .. }
+                    | FileAction::ReviewTransfer { .. } => {
                         unreachable!()
+                    }
+                    FileAction::Resume(item) => {
+                        fs.resume(
+                            journal.context(tr::sftp_unavailable())?,
+                            &item,
+                            &job.cancel,
+                            progress,
+                        )
+                        .await?
                     }
                     FileAction::Upload(source) => {
                         fs.upload(path, &source, &job.cancel, job.conflict, progress)
@@ -488,6 +573,9 @@ async fn file_worker(
             }
         };
         tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64, ok=result.is_ok(), "sftp_request");
+        if resuming || (transferring && result.is_err()) {
+            interrupted(journal, tx, true).await;
+        }
         let event = match result {
             Ok(list) => Event::Files(list),
             Err(error) => {

@@ -10,6 +10,7 @@ mod history;
 mod layout;
 mod local;
 mod location;
+mod recovery;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -48,6 +49,7 @@ pub(super) struct Browser {
     checking_drop: Option<Task<()>>,
     drop_review: Option<transfer::DropReview>,
     activity: activity::Activity,
+    recovery: recovery::Recovery,
     selected_bytes: [u64; 2],
     refresh_local: bool,
     pub list: Option<Arc<Listing>>,
@@ -123,6 +125,7 @@ impl Browser {
             checking_drop: None,
             drop_review: None,
             activity: Default::default(),
+            recovery: Default::default(),
             selected_bytes: [0; 2],
             refresh_local: false,
             list: None,
@@ -212,6 +215,8 @@ impl Browser {
                 ..
             }) => {}
             FileAction::Text { .. }
+            | FileAction::Resume(_)
+            | FileAction::ReviewTransfer { .. }
             | FileAction::Change(_)
             | FileAction::Upload(_)
             | FileAction::CopyFolder(_) => {
@@ -377,22 +382,29 @@ impl Tab {
             action
         };
         self.files.activity.begin(&directory, &action);
-        self.files.refresh_local = matches!(
-            action,
-            FileAction::Download(..)
-                | FileAction::CopyFolder(FolderCopy {
-                    direction: Direction::Download,
-                    ..
-                })
-        );
+        self.files.refresh_local = matches!(&action,FileAction::Resume(item) if !item.upload)
+            || matches!(
+                action,
+                FileAction::Download(..)
+                    | FileAction::CopyFolder(FolderCopy {
+                        direction: Direction::Download,
+                        ..
+                    })
+            );
         self.files.transfer = matches!(
             action,
-            FileAction::Upload(_) | FileAction::Download(..) | FileAction::CopyFolder(_)
+            FileAction::Resume(_)
+                | FileAction::Upload(_)
+                | FileAction::Download(..)
+                | FileAction::CopyFolder(_)
         );
         self.files.status = None;
         self.files.progress = None;
         self.files.pending = Some(cancel.clone());
         self.files.pause = self.files.transfer.then(Pause::default);
+        if self.files.transfer {
+            self.files.recovery.visible = false;
+        }
         if self
             .session
             .files

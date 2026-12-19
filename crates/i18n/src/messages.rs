@@ -440,6 +440,12 @@ labels! {
     conflict_both: "Keep both", "Сохранить оба";
     pause_transfer: "Pause transfer", "Приостановить передачу";
     resume_transfer: "Resume transfer", "Продолжить передачу";
+    partial_mismatch: "The partial file differs from the source. Both files were left in place.", "Частичная копия отличается от исходника. Оба файла сохранены.";
+    recovery_forget: "Forget record", "Убрать запись";
+    forget_transfer_note: "Remove the record only. Both files stay in place.", "Удалить только запись. Оба файла останутся на месте.";
+    recovery_missing: "absent", "нет";
+    recovery_changed: "Source changed or missing", "Исходник изменился или отсутствует";
+    recovery_ready: "Check contents and resume", "Сверить и продолжить";
     stop_queue: "Stop queue", "Остановить очередь";
     queue_stopped: "Queue stopped", "Очередь остановлена";
     download_to: "Download to folder", "Скачать в папку";
@@ -612,6 +618,8 @@ messages! {
     bytes(count: u64): "{count} B", "{count} Б";
     kib(count: f64): "{count:.1} KiB", "{count:.1} КиБ";
     mib(count: f64): "{count:.1} MiB", "{count:.1} МиБ";
+    interrupted_count(count: usize): "Interrupted ({count})", "Прервано ({count})";
+    recovery_status(part: impl Display, target: impl Display): "Partial file {part}, destination {target}", "Неполный файл {part}, итоговый {target}";
     skipped_remote(count: usize): "Skipped {count} links or special files", "Пропущено ссылок и особых файлов, {count}";
     skipped_local(count: usize): "Skipped items, {count}", "Пропущено объектов, {count}";
     copied_folder(name: &str, files: usize, omitted: usize): "{name}. Files copied {files}, entries skipped {omitted}", "{name}. Скопировано файлов {files}, пропущено объектов {omitted}";

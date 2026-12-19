@@ -17,6 +17,11 @@ use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 #[derive(Default)]
 pub(super) struct Upload {
     pub partial: Notify,
+    pub source: AtomicBool,
+    pub staged: std::sync::Mutex<Vec<u8>>,
+    pub resumed_at: OnceLock<usize>,
+    pub lose_rename: AtomicBool,
+    pub renamed: Notify,
     pub occupied: AtomicBool,
     pub changed: AtomicBool,
     pub cleaned: AtomicBool,
@@ -136,7 +141,7 @@ impl server::Handler for Host {
             Payload {
                 resume: self.resume.take(),
                 upload: self.upload.clone(),
-                staged: Vec::new(),
+                resumed: false,
                 reading: false,
                 index: 0,
             },
@@ -149,7 +154,7 @@ impl server::Handler for Host {
 struct Payload {
     resume: Option<Arc<Notify>>,
     upload: Arc<Upload>,
-    staged: Vec<u8>,
+    resumed: bool,
     reading: bool,
     index: usize,
 }
@@ -180,8 +185,23 @@ impl russh_sftp::server::Handler for Payload {
             attrs.set_dir(true);
             return Ok(Attrs { id, attrs });
         }
+        if path.to_str().unwrap().ends_with(".part") {
+            let size = self.upload.staged.lock().unwrap().len();
+            if size == 0 {
+                return Err(StatusCode::NoSuchFile);
+            }
+            let mut attrs = payload_attrs(false);
+            attrs.size = Some(size as u64);
+            return Ok(Attrs { id, attrs });
+        }
         assert_eq!(path.to_str().unwrap(), "/payload.bin");
-        if self.reading {
+        if self.upload.published.get().is_some() {
+            return Ok(Attrs {
+                id,
+                attrs: payload_attrs(false),
+            });
+        }
+        if self.reading || self.upload.source.load(Ordering::Acquire) {
             return Ok(Attrs {
                 id,
                 attrs: payload_attrs(self.upload.changed.load(Ordering::Acquire)),
@@ -199,7 +219,7 @@ impl russh_sftp::server::Handler for Payload {
     async fn remove(&mut self, id: u32, path: SftpString) -> Result<Status, StatusCode> {
         let path = path.to_str().unwrap();
         assert!(path.starts_with("/.rusterm-") && path.ends_with(".part"));
-        self.staged.clear();
+        self.upload.staged.lock().unwrap().clear();
         self.upload.cleaned.store(true, Ordering::Release);
         Ok(ok(id))
     }
@@ -217,7 +237,15 @@ impl russh_sftp::server::Handler for Payload {
     ) -> Result<Handle, StatusCode> {
         let name = path.to_str().unwrap();
         if flags.contains(OpenFlags::WRITE) {
-            assert!(flags.contains(OpenFlags::CREATE | OpenFlags::EXCLUDE));
+            if flags.contains(OpenFlags::READ) {
+                assert!(
+                    !flags.intersects(OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::TRUNCATE)
+                );
+                self.resumed = true;
+            } else {
+                assert!(flags.contains(OpenFlags::CREATE | OpenFlags::EXCLUDE));
+                self.upload.staged.lock().unwrap().clear();
+            }
             assert!(name.starts_with("/.rusterm-") && name.ends_with(".part"));
         } else {
             self.reading = true;
@@ -236,12 +264,19 @@ impl russh_sftp::server::Handler for Payload {
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, StatusCode> {
-        assert_eq!(offset as usize, self.staged.len());
-        self.staged.extend_from_slice(&data);
-        if self.staged.len() >= 128 * 1024
+        let size = {
+            let mut staged = self.upload.staged.lock().unwrap();
+            assert_eq!(offset as usize, staged.len());
+            if self.resumed {
+                let _ = self.upload.resumed_at.set(offset as usize);
+            }
+            staged.extend_from_slice(&data);
+            staged.len()
+        };
+        if size >= 128 * 1024
             && let Some(resume) = self.resume.take()
         {
-            assert!(self.staged.len() < SIZE);
+            assert!(size < SIZE);
             self.upload.partial.notify_one();
             resume.notified().await;
         }
@@ -259,26 +294,42 @@ impl russh_sftp::server::Handler for Payload {
         assert!(
             self.upload
                 .published
-                .set(std::mem::take(&mut self.staged))
+                .set(std::mem::take(&mut *self.upload.staged.lock().unwrap()))
                 .is_ok()
         );
+        if self.upload.lose_rename.load(Ordering::Acquire) {
+            self.upload.renamed.notify_one();
+            return std::future::pending().await;
+        }
         Ok(ok(id))
     }
 
-    async fn fstat(&mut self, id: u32, _: SftpHandle) -> Result<Attrs, StatusCode> {
-        Ok(Attrs {
-            id,
-            attrs: payload_attrs(false),
-        })
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, StatusCode> {
+        let mut attrs = payload_attrs(false);
+        if handle.as_bytes().ends_with(b".part") {
+            attrs.size = Some(self.upload.staged.lock().unwrap().len() as u64);
+        }
+        Ok(Attrs { id, attrs })
     }
 
     async fn read(
         &mut self,
         id: u32,
-        _: SftpHandle,
+        handle: SftpHandle,
         offset: u64,
         len: u32,
     ) -> Result<Data, StatusCode> {
+        if handle.as_bytes().ends_with(b".part") {
+            let staged = self.upload.staged.lock().unwrap();
+            let start = offset as usize;
+            if start >= staged.len() {
+                return Err(StatusCode::Eof);
+            }
+            return Ok(Data {
+                id,
+                data: staged[start..(start + len as usize).min(staged.len())].to_vec(),
+            });
+        }
         if offset >= SIZE as u64 {
             return Err(StatusCode::Eof);
         }

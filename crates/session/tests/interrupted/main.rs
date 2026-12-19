@@ -1,4 +1,5 @@
 mod host;
+mod recovery;
 
 use host::{Endpoint, bytes};
 use rusterm_session::{

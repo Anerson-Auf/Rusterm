@@ -46,7 +46,16 @@ During a transfer the progress bar shows the byte count. Speed and remaining tim
 
 Each pane shows the number and combined size of selected files. The Transfers panel shows progress, speed over the last five seconds, estimated time remaining and pending files. Remove a waiting item with its close button or stop the whole queue from the panel header, even when collapsed. The sidebar shortcut opens the transfer panel. History keeps the last 100 results for this connection in memory. It marks skipped items and shows the final name of each numbered copy.
 
-Pause stops at a block boundary and frees a slot for another tab. The open file and its temporary copy stay with the SSH session. Resume waits for a slot, checks the source size and modification time and continues from the same offset. A changed or missing timestamp stops the copy. A replacement with the same size and timestamp can go undetected. Stop also works while paused. After a disconnect, restart the transfer.
+Pause stops at a block boundary and frees a slot for another tab. The open file and its temporary copy stay with the SSH session. Resume waits for a slot, checks the source size and modification time and continues from the same offset. A changed or missing timestamp stops the copy. A replacement with the same size and timestamp can go undetected. Stop also works while paused. For a lost connection, see the recovery steps below.
+
+## Continue an interrupted transfer
+
+1. Reconnect with the same account, host key, address, port and jump route. Open Transfers and select Interrupted. A new connection never restarts a copy on its own.
+2. Choose Check to compare the source size and modification time and see the sizes of the partial file and the destination. If the destination exists, inspect it first. A server may have completed a rename just before the connection dropped. Rusterm leaves both paths alone.
+3. Choose Check contents and resume. Rusterm reads the saved prefix on both sides and compares it byte for byte before writing the remainder. This takes network time even when most of the file has arrived. A mismatch stops the copy. A second interruption keeps the record.
+4. To dismiss a record, use Forget record. This keeps both files. The temporary file has a name like `.rusterm-<id>.part` in the destination folder.
+
+Recovery covers the active file in a queue when the source reports a size and modification time. Folder copies and waiting items are not journaled. Records under `transfers` beside the profile database contain paths, size and time. Keep that directory private. A changed timestamp or a missing file can require starting over. A matching prefix cannot detect changes confined to the remaining bytes if the source timestamp and size were preserved.
 
 Uploads go to a temporary file. Rusterm checks the destination name with `LSTAT` before writing and again before renaming. An existing file or link, including a dangling link, counts as a conflict. A server that cannot check the name also stops the upload. The final [SFTP rename](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-6.5) relies on the server rejecting an occupied name. A lost connection can leave a `.rusterm-*.part` file on the server.
 
