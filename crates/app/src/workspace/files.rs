@@ -60,6 +60,8 @@ pub(super) struct Browser {
     recovery: recovery::Recovery,
     selected_bytes: [u64; 2],
     refresh_local: bool,
+    refresh_remote: bool,
+    after_copy: Option<Notice>,
     pub list: Option<Arc<Listing>>,
     remote_filter: Option<filter::Filter>,
     local_filter: Option<filter::Filter>,
@@ -147,6 +149,8 @@ impl Browser {
             recovery: Default::default(),
             selected_bytes: [0; 2],
             refresh_local: false,
+            refresh_remote: false,
+            after_copy: None,
             list: None,
             remote_filter: None,
             local_filter: None,
@@ -308,8 +312,8 @@ impl Browser {
             return;
         }
         self.reading = false;
-        self.status = if self.transfer {
-            Some(Notice::Complete)
+        self.status = if let Some(result) = self.after_copy.take() {
+            Some(result)
         } else if list.skipped > 0 {
             Some(Notice::Skipped(list.skipped))
         } else {
@@ -348,7 +352,12 @@ impl Browser {
         self.pause = None;
     }
     pub fn failed(&mut self, error: String) {
-        self.end_request(Notice::Error(error));
+        let status = match self.after_copy.take() {
+            Some(result @ (Notice::Stopped | Notice::Error(_))) => result,
+            Some(result) => Notice::RefreshNeeded(Box::new(result)),
+            None => Notice::Error(error),
+        };
+        self.end_request(status);
     }
 
     pub(super) fn cancelled(&mut self) {
@@ -423,6 +432,14 @@ impl Tab {
                         ..
                     })
             );
+        self.files.refresh_remote = matches!(
+            &action,
+            FileAction::Upload(_)
+                | FileAction::CopyFolder(FolderCopy {
+                    direction: Direction::Upload,
+                    ..
+                })
+        ) || matches!(&action, FileAction::Resume(item) if item.upload);
         self.files.transfer = matches!(
             action,
             FileAction::Resume(_)

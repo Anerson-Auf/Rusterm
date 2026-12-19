@@ -111,7 +111,7 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
             .await
             .unwrap();
         if retry {
-            assert!(matches!(next_event(&events).await?, Event::Files(_)));
+            assert!(matches!(next_event(&events).await?, Event::TransferOutcome(_)));
             let actual = if upload {
                 endpoint.upload.published.get().unwrap().clone()
             } else {
@@ -184,7 +184,7 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
                 }
                 let event = next_event(&events).await?;
                 if mode == Interruption::UploadPause {
-                    assert!(matches!(event, Event::Files(_)));
+                    assert!(matches!(event, Event::TransferOutcome(_)));
                     assert!(endpoint.upload.published.get().unwrap() == &bytes(0, SIZE));
                 } else {
                     if cancel.is_cancelled() {

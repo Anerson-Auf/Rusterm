@@ -171,7 +171,7 @@ async fn run(mode: Case) -> Result<()> {
                 first.get_or_insert(done);
             }
             Event::Interrupted(rows) => assert_eq!(rows.is_empty(), mode != Case::Damaged),
-            Event::Files(_) => break,
+            Event::TransferOutcome(_) => break,
             Event::FileError(error) if mode == Case::Damaged => {
                 assert_eq!(error, rusterm_i18n::partial_mismatch());
                 assert!(part.exists() && !local.exists());

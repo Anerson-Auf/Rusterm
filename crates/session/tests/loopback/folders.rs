@@ -97,9 +97,9 @@ async fn successful_upload_survives_a_denied_directory_refresh() -> anyhow::Resu
     let upload = || FileAction::Upload(rusterm_sftp_engine::UploadSource::chosen(local.clone()));
     send(upload()).await.unwrap();
     match next().await? {
-        Event::TransferRefreshFailed => {}
+        Event::TransferOutcome(CopyOutcome::Copied) => {}
         Event::FileError(error) => anyhow::bail!("copy failed: {error}"),
-        _ => anyhow::bail!("expected a refresh warning"),
+        _ => anyhow::bail!("expected a confirmed copy"),
     }
     send(FileAction::Refresh).await.unwrap();
     assert!(matches!(next().await?, Event::FileError(_)));
@@ -172,8 +172,7 @@ async fn exercise() -> anyhow::Result<()> {
             .await
             .unwrap();
         let mut count = 0;
-        let mut outcome = None;
-        loop {
+        let outcome = loop {
             match events.recv().await? {
                 Event::Progress(Progress::Running {
                     done,
@@ -184,12 +183,11 @@ async fn exercise() -> anyhow::Result<()> {
                     assert_eq!(expected, total);
                     count = done;
                 }
-                Event::Files(_) => break,
-                Event::TransferOutcome(result) => outcome = Some(result),
+                Event::TransferOutcome(result) => break result,
                 Event::FileError(error) => anyhow::bail!(error),
                 _ => anyhow::bail!("unexpected folder event"),
             }
-        }
+        };
         let expected = match conflict {
             Conflict::Stop => CopyOutcome::Folder {
                 name: "logs.v1".into(),
@@ -203,7 +201,7 @@ async fn exercise() -> anyhow::Result<()> {
                 omitted: 2,
             },
         };
-        assert_eq!(outcome, Some(expected));
+        assert_eq!(outcome, expected);
         assert_eq!(count, if conflict == Conflict::Skip { 0 } else { total });
         if direction == Direction::Upload {
             fs::write(root.join(".config"), b"updated locally")?;
