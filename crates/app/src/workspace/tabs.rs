@@ -232,6 +232,7 @@ impl Workspace {
         let scheme = colors(cx);
         let id = tab.id;
         let active = self.active == Some(id);
+        let can_pair = self.can_pair(id);
         let name = SharedString::from(tab.label());
         let hint = if pinned {
             tr::unpin_tab()
@@ -341,6 +342,7 @@ impl Workspace {
                 let pin = view.clone();
                 let duplicate = view.clone();
                 let close = view.clone();
+                let beside = view.clone();
                 menu.item(
                     PopupMenuItem::new(if pinned {
                         tr::unpin_tab()
@@ -364,6 +366,13 @@ impl Workspace {
                             }
                         });
                     }),
+                )
+                .item(
+                    PopupMenuItem::new(tr::show_beside())
+                        .disabled(!can_pair)
+                        .on_click(move |_, w, cx| {
+                            let _ = beside.update(cx, |v, cx| v.pair_with(id, w, cx));
+                        }),
                 )
                 .separator()
                 .item(
