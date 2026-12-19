@@ -150,8 +150,7 @@ impl Workspace {
             )
         } else {
             let path = browser
-                .list
-                .as_ref()
+                .displayed()
                 .map(|list| list.path.clone())
                 .unwrap_or_default();
             let parent = !path.is_empty() && path != "/";

@@ -249,6 +249,7 @@ labels! {
     toggle_transfers: "Toggle transfer details", "Свернуть или раскрыть передачи";
     remove_queued: "Remove from queue", "Убрать из очереди";
     transfer: "Transfer", "Передача";
+    cached_folder: "Cached folder, checking for changes", "Папка из кэша, проверяю изменения";
     reading_folder: "Reading folder", "Чтение папки";
     stop_queue: "Stop queue", "Остановить очередь";
     queue_stopped: "Queue stopped", "Очередь остановлена";
@@ -397,8 +398,8 @@ messages! {
     skipped_remote(count: usize): "Skipped {count} links or special files", "Пропущено ссылок и особых файлов, {count}";
     skipped_local(count: usize): "Skipped items, {count}", "Пропущено объектов, {count}";
     per_second(size: &str): "{size}/s", "{size}/с";
-    selected_files(count: usize, size: &str): "Selected {count} · {size}", "Выбрано {count} · {size}";
-    folder_items(count:usize): "Items · {count}", "Элементов · {count}";
+    selected_files(count: usize, size: &str): "Selected {count}, {size}", "Выбрано {count}, {size}";
+    folder_items(count:usize): "Items {count}", "Элементов {count}";
     queued(name: &str, left: usize): "{name}, {left} queued", "{name}, в очереди {left}";
     download(name: &str): "Download {name}", "Скачать {name}";
     folder_error(error: impl Display): "Could not open the folder. {error}", "Папка недоступна. {error}";
