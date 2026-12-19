@@ -18,6 +18,15 @@ enum Message {
 }
 
 impl Message {
+    fn history_error(error: anyhow::Error) -> Self {
+        use equipment::history::Conflict;
+        Self::Label(match error.downcast_ref::<Conflict>() {
+            Some(Conflict::Busy) => tr::device_history_busy,
+            Some(Conflict::Stale) => tr::device_history_stale,
+            None => tr::device_history_error,
+        })
+    }
+
     fn text(&self) -> SharedString {
         match self {
             Self::Label(label) => label().into(),
@@ -32,6 +41,7 @@ pub(super) struct Equipment {
     password: Entity<InputState>,
     commands: Entity<TextareaState>,
     rows: Vec<Row>,
+    revision: Option<String>,
     results: Results,
     pass: Pass,
     export: Export,
@@ -57,6 +67,7 @@ impl Equipment {
                     .placeholder(tr::commands_hint())
             }),
             rows: Vec::new(),
+            revision: None,
             results: Results::default(),
             pass: Pass::default(),
             export: Export::default(),
@@ -152,6 +163,67 @@ impl Equipment {
 }
 
 impl Workspace {
+    fn last_check(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let e = &mut self.equipment;
+        if e.busy() || e.export.saving() {
+            return;
+        }
+        let Some(history) = self.store.history.clone() else {
+            e.message = Message::Label(tr::device_history_error);
+            cx.notify();
+            return;
+        };
+        let prompt = (!e.rows.is_empty()
+            || !e.password.read(cx).value().is_empty()
+            || !e.commands.read(cx).value().is_empty()
+            || !e.user.read(cx).value().is_empty())
+        .then(|| {
+            w.prompt(
+                PromptLevel::Warning,
+                tr::device_history_open(),
+                None,
+                &[tr::cancel(), tr::device_history()],
+                cx,
+            )
+        });
+        e.importing = true;
+        cx.notify();
+        let executor = cx.background_executor().clone();
+        cx.spawn_in(w, async move |view, cx| {
+            let accepted = match prompt {
+                Some(answer) => matches!(answer.await, Ok(1)),
+                None => true,
+            };
+            let result = if accepted {
+                Some(executor.spawn(async move { history.last() }).await)
+            } else {
+                None
+            };
+            let _ = view.update_in(cx, |v, w, cx| {
+                let e = &mut v.equipment;
+                e.importing = false;
+                match result {
+                    Some(Ok(Some(snapshot))) => {
+                        e.rows = snapshot.rows;
+                        e.revision = snapshot.revision;
+                        e.results = Default::default();
+                        e.export = Default::default();
+                        e.refresh_filter();
+                        e.user.update(cx, |p, cx| p.set_value("", w, cx));
+                        e.password.update(cx, |p, cx| p.set_value("", w, cx));
+                        e.commands.update(cx, |p, cx| p.set_value("", w, cx));
+                        e.message = Message::Label(tr::device_history_loaded);
+                    }
+                    Some(Ok(None)) => e.message = Message::Label(tr::device_history_none),
+                    Some(Err(error)) => e.message = Message::history_error(error),
+                    None => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn import_devices(&mut self, cx: &mut Context<Self>) {
         if self.equipment.busy() || self.equipment.export.saving() {
             return;
@@ -219,7 +291,15 @@ impl Workspace {
             e.message = Message::Label(tr::no_eligible_devices);
             return;
         }
-        let detail = tr::run_summary(jobs.len(), e.rows.len(), &user, commands.len());
+        let Some(history) = self.store.history.clone() else {
+            e.message = Message::Label(tr::device_history_error);
+            return;
+        };
+        let detail = format!(
+            "{}\n{}",
+            tr::run_summary(jobs.len(), e.rows.len(), &user, commands.len()),
+            tr::device_history_replace()
+        );
         let answer = w.prompt(
             PromptLevel::Warning,
             tr::confirm_commands(),
@@ -248,9 +328,13 @@ impl Workspace {
                 e.stop = Some(stop.clone());
                 e.message = Message::Label(tr::check_schedule);
                 let (updates, mut recv) = tokio::sync::mpsc::channel(16);
-                let task = this
-                    .runtime
-                    .spawn(equipment::run(jobs, password, commands, updates, stop));
+                let snapshot = equipment::history::Snapshot {
+                    rows: e.rows.clone(),
+                    revision: e.revision.clone(),
+                };
+                let task = this.runtime.spawn(equipment::run_recorded(
+                    jobs, password, commands, updates, stop, history, snapshot,
+                ));
                 cx.spawn(async move |view, cx| {
                     while let Some((i, state)) = recv.recv().await {
                         if view
@@ -262,9 +346,15 @@ impl Workspace {
                             return;
                         }
                     }
-                    let failed = task.await.is_err();
+                    let result = task.await;
                     let _ = view.update(cx, |this, cx| {
-                        this.equipment.finish(failed);
+                        let e = &mut this.equipment;
+                        e.finish(!matches!(result, Ok(Ok(_))));
+                        match result {
+                            Ok(Ok(revision)) => e.revision = Some(revision),
+                            Ok(Err(error)) => e.message = Message::history_error(error),
+                            Err(_) => {}
+                        }
                         cx.notify();
                     });
                 })
@@ -383,6 +473,7 @@ impl Workspace {
             .gap_2()
             .child(
                 row()
+                    .flex_wrap()
                     .child(
                         Button::new("import")
                             .small()
@@ -393,6 +484,13 @@ impl Workspace {
                             })
                             .disabled(e.busy() || e.export.saving())
                             .on_click(cx.listener(|this, _, _, cx| this.import_devices(cx))),
+                    )
+                    .child(
+                        Button::new("last-check")
+                            .small()
+                            .label(tr::device_history())
+                            .disabled(e.busy() || e.export.saving() || self.store.history.is_none())
+                            .on_click(cx.listener(|this, _, w, cx| this.last_check(w, cx))),
                     )
                     .child(
                         Button::new("export-devices")

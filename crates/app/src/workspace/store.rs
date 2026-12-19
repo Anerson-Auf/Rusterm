@@ -28,6 +28,7 @@ enum Request {
 pub(super) struct Store {
     jobs: tokio::sync::mpsc::Sender<(usize, Request)>,
     pub(super) confirm_upgrade: Option<tokio::sync::oneshot::Sender<()>>,
+    pub(super) history: Option<rusterm_session::equipment::history::History>,
     window: usize,
     replacing: std::rc::Rc<std::cell::RefCell<Option<String>>>,
 }
@@ -95,6 +96,7 @@ impl Store {
     ) -> (Self, tokio::sync::mpsc::Receiver<(usize, Update)>) {
         let (send, mut jobs) = tokio::sync::mpsc::channel::<(usize, Request)>(64);
         let (updates, recv) = tokio::sync::mpsc::channel(64);
+        let history = writer.as_ref().and_then(ProfileWriter::device_history);
         let mut confirm_upgrade = None;
         if let Some(mut writer) = writer {
             let confirmation = writer.upgrade_pending().then(|| {
@@ -168,6 +170,7 @@ impl Store {
             Self {
                 jobs: send,
                 confirm_upgrade,
+                history,
                 window: 1,
                 replacing: Default::default(),
             },
@@ -179,6 +182,7 @@ impl Store {
         Self {
             jobs: self.jobs.clone(),
             confirm_upgrade: None,
+            history: self.history.clone(),
             window: number,
             replacing: self.replacing.clone(),
         }

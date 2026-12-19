@@ -1176,6 +1176,95 @@ async fn measure_input(
     Ok(())
 }
 
+#[tokio::test]
+async fn device_report_survives_reopen_without_replaying_an_unconfirmed_command()
+-> anyhow::Result<()> {
+    use rusterm_session::{
+        Profiles,
+        equipment::{
+            self, Check, Device, Status,
+            history::{Row, Snapshot},
+        },
+    };
+    use tokio_util::sync::CancellationToken;
+    let (port, pin, server) = loopback_server().await?;
+    let profile = profile(port);
+    let profiles = serde_json::from_value::<Profiles>(serde_json::json!({
+        "recent":[profile],"known":{(profile.endpoint()):pin},
+        "accounts":[[profile.endpoint(),profile.user]]
+    }))?;
+    let dir = tempfile::tempdir()?;
+    let open = || -> anyhow::Result<_> {
+        Ok(Profiles::open_with_store(dir.path(), None)?
+            .writer
+            .unwrap()
+            .device_history()
+            .unwrap())
+    };
+    let jobs = || vec![Check::new(0, profile.clone(), &profiles).unwrap()];
+    let device = Device {
+        ip: profile.host.parse()?,
+        name: "Router".into(),
+    };
+    let snapshot = Snapshot {
+        revision: None,
+        rows: vec![Row {
+            device,
+            status: Status::Pending,
+            updated: None,
+        }],
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let id = equipment::run_recorded(
+        jobs(),
+        "test".into(),
+        vec!["check".into(), "missing-status".into()],
+        tx,
+        CancellationToken::new(),
+        open()?,
+        snapshot,
+    )
+    .await?;
+    let mut states = Vec::new();
+    while let Some((_, s)) = rx.recv().await {
+        states.push(s)
+    }
+    assert_eq!(
+        states,
+        [
+            Status::Connecting,
+            Status::Executing(1),
+            Status::Executing(2),
+            Status::Uncertain(2)
+        ]
+    );
+    let restored = open()?.last()?.unwrap();
+    assert_eq!(restored.rows[0].status, Status::Uncertain(2));
+    assert_eq!(restored.revision.as_ref(), Some(&id));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    assert!(
+        equipment::run_recorded(
+            jobs(),
+            "test".into(),
+            vec!["check".into()],
+            tx,
+            CancellationToken::new(),
+            open()?,
+            restored
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(rx.recv().await, None);
+    assert!(
+        !std::fs::read(dir.path().join("devices.sqlite3"))?
+            .windows(b"missing-status".len())
+            .any(|s| s == b"missing-status")
+    );
+    server.abort();
+    Ok(())
+}
+
 async fn exercise_equipment(port: u16, pin: &str) -> anyhow::Result<()> {
     use rusterm_session::{
         Profiles,

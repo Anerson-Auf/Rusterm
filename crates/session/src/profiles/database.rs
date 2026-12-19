@@ -141,6 +141,12 @@ impl Profiles {
 }
 
 impl ProfileWriter {
+    pub fn device_history(&self) -> Option<crate::equipment::history::History> {
+        Some(crate::equipment::history::History(
+            Path::new(self.db.path()?).parent()?.join("devices.sqlite3"),
+        ))
+    }
+
     pub fn transfer_directory(&self) -> Option<std::path::PathBuf> {
         Some(Path::new(self.db.path()?).parent()?.join("transfers"))
     }

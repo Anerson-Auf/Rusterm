@@ -24,6 +24,14 @@ Rusterm waits two seconds between devices. At the end of a pass it waits 30 seco
 
 A rejected login, changed host key or SSH negotiation error stops the run. A failed command also stops the run. The list and the XLSX report show the command number and exit code when available. If the device rejects SSH exec or sends no exit status, Rusterm marks that command for review and skips it on subsequent runs. Check the affected device before starting again. Stopping a run cannot undo a command the server has already received.
 
+## Reopen the last check
+
+Choose Last check in Devices to load the previous report. Opening a report never starts a connection. Enter the login and commands again, select a filter and review the count before running another check. Verify that the commands match the task you want to finish. A fresh import starts with a new list.
+
+Rusterm saves the most recent confirmed check in `devices.sqlite3` in the profile directory. It records device names, IP addresses, status, command number, exit code when available and timestamps. It does not store logins, passwords, command text or output in the report. Export the report to XLSX before replacing it if you need to keep an older result.
+
+Only one window can run a check at a time. Rusterm records each command number before sending it. If the application exits before a result is saved, the device appears under Needs attention and stays out of retries. A connection interrupted before the first command returns to the queue. If saving fails, the run stops. Verify the last command on the device before starting a fresh check.
+
 ## Filter devices
 
 Choose All, In queue, Offline, Needs attention or Checked. Needs attention includes sign-in problems, changed host keys and commands with an uncertain result.
