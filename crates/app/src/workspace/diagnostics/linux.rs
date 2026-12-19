@@ -1,5 +1,5 @@
 use super::*;
-use rusterm_session::monitor::{Reading, Usage};
+use rusterm_session::monitor::{Detail, Reading, Usage};
 
 fn metric(
     id: &'static str,
@@ -86,6 +86,7 @@ pub(super) fn section(
                 return;
             }
             panel.monitor = None;
+            panel.show_devices = false;
             if !running
                 && w.is_visible()
                 && let Some(tab) = this
@@ -97,6 +98,7 @@ pub(super) fn section(
             }
             cx.notify();
         }));
+    let show_devices = panel.show_devices;
     let panel = column()
         .flex_shrink_0()
         .gap_1()
@@ -125,6 +127,21 @@ pub(super) fn section(
             .unwrap_or_else(|| tr::diag_no_sample().into())
     };
     panel
+        .when_some(stats.uptime, |d, seconds| {
+            d.child(metric(
+                "monitor-uptime",
+                tr::monitor_uptime(),
+                format!(
+                    "{} {:02}:{:02}:{:02}",
+                    tr::monitor_days(seconds / 86400),
+                    seconds / 3600 % 24,
+                    seconds / 60 % 60,
+                    seconds % 60
+                ),
+                None,
+                cx,
+            ))
+        })
         .child(metric(
             "monitor-cpu",
             "CPU",
@@ -163,4 +180,55 @@ pub(super) fn section(
             None,
             cx,
         ))
+        .when(!stats.details.is_empty(), |d| {
+            d.child(
+                Button::new("monitor-devices")
+                    .small()
+                    .label(tr::monitor_devices())
+                    .aria_selected(show_devices)
+                    .when(show_devices, |b| b.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(panel) = &mut this.diagnostics
+                            && panel.monitor.as_ref().is_some_and(|m| m.session == session)
+                        {
+                            panel.show_devices = !panel.show_devices;
+                            cx.notify();
+                        }
+                    })),
+            )
+        })
+        .when(show_devices && !stats.details.is_empty(), |d| {
+            let items = stats.details.clone();
+            let count = items.len();
+            d.child(
+                uniform_list("monitor-devices-list", count, move |range, _, cx| {
+                    items[range]
+                        .iter()
+                        .map(|entry| {
+                            let (name, value) = match entry {
+                                Detail::Mount(name, u) => (name, capacity(*u)),
+                                Detail::Interface(name, pair) => (
+                                    name,
+                                    format!(
+                                        "↓ {}  ↑ {}",
+                                        rate(pair.map(|p| p.0)),
+                                        rate(pair.map(|p| p.1))
+                                    ),
+                                ),
+                            };
+                            row()
+                                .id(SharedString::from(format!("monitor-device-{name}")))
+                                .role(Role::Status)
+                                .aria_label(format!("{name}  {value}"))
+                                .h(px(26.))
+                                .child(muted(cx).min_w_0().flex_1().truncate().child(name.clone()))
+                                .child(div().truncate().child(value))
+                                .test_support()
+                        })
+                        .collect()
+                })
+                .h(px(26. * count.min(5) as f32))
+                .flex_shrink_0(),
+            )
+        })
 }

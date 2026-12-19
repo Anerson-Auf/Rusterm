@@ -3,7 +3,7 @@ use crate::{Session, SessionId};
 use rusterm_ssh_engine::{SshSession, output::BufferedSink};
 use std::{
     collections::BTreeMap,
-    sync::Weak,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 #[cfg(test)]
 mod tests;
 
-const QUERY: &str = "head -n 1 /proc/stat && cat /proc/meminfo /proc/net/dev && LC_ALL=C df -Pk /";
+const QUERY: &str = "head -n 1 /proc/stat && cat /proc/meminfo /proc/net/dev && LC_ALL=C df -Pk / && { printf 'uptime '; cat /proc/uptime; LC_ALL=C df -lPk 2>/dev/null | head -n 65; }";
 const INTERVAL: Duration = Duration::from_secs(3);
 const TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_OUTPUT: usize = 64 * 1024;
@@ -29,15 +29,23 @@ impl Usage {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Detail {
+    Mount(String, Usage),
+    Interface(String, Option<(u64, u64)>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stats {
+    pub uptime: Option<u64>,
+    pub details: Arc<[Detail]>,
     pub cpu: Option<u8>,
     pub memory: Usage,
     pub root: Usage,
     pub network: Option<(u64, u64)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reading {
     Waiting,
     Live(Stats),
@@ -52,7 +60,7 @@ pub struct Monitor {
 
 impl Monitor {
     pub fn reading(&self) -> Reading {
-        *self.sample.borrow()
+        self.sample.borrow().clone()
     }
 }
 
@@ -137,10 +145,33 @@ struct Snapshot {
     memory: Usage,
     root: Usage,
     interfaces: BTreeMap<String, (u64, u64)>,
+    uptime: Option<u64>,
+    mounts: BTreeMap<String, Usage>,
 }
 
 fn kib(value: &str) -> Option<u64> {
     value.parse::<u64>().ok()?.checked_mul(1024)
+}
+
+fn safe_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 256
+        && !label
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+}
+
+fn mount(line: &str) -> Option<(String, Usage)> {
+    let (info, name) = line.split_once("% /")?;
+    if !safe_label(name) {
+        return None;
+    }
+    let mut fields = info.split_ascii_whitespace().rev();
+    fields.next()?.parse::<u64>().ok()?;
+    fields.next()?.parse::<i64>().ok()?;
+    let used = kib(fields.next()?)?;
+    let total = kib(fields.next()?)?;
+    (total > 0 && used <= total).then(|| (format!("/{name}"), Usage { used, total }))
 }
 
 impl Snapshot {
@@ -164,10 +195,22 @@ impl Snapshot {
         let mut available = None;
         let mut root = None;
         let mut interfaces = BTreeMap::new();
+        let mut uptime = None;
+        let mut mounts = BTreeMap::new();
+        let mut extra = false;
         let mut network = false;
         let mut header = false;
         for line in lines {
-            if let Some(value) = line.strip_prefix("MemTotal:") {
+            if let Some(value) = line.strip_prefix("uptime ") {
+                extra = true;
+                uptime = value.split('.').next().and_then(|s| s.parse().ok());
+            } else if extra {
+                if mounts.len() < 64
+                    && let Some((name, usage)) = mount(line)
+                {
+                    mounts.insert(name, usage);
+                }
+            } else if let Some(value) = line.strip_prefix("MemTotal:") {
                 memory = Some(kib(value.split_ascii_whitespace().next()?)?);
             } else if let Some(value) = line.strip_prefix("MemAvailable:") {
                 available = Some(kib(value.split_ascii_whitespace().next()?)?);
@@ -178,7 +221,7 @@ impl Snapshot {
                 network = false;
             } else if network {
                 if let Some((name, data)) = line.trim().rsplit_once(':') {
-                    if name == "lo" {
+                    if name == "lo" || !safe_label(name) {
                         continue;
                     }
                     let mut fields = data.split_ascii_whitespace();
@@ -217,6 +260,8 @@ impl Snapshot {
                 total: memory,
             },
             root: root?,
+            uptime,
+            mounts,
             interfaces,
         })
     }
@@ -245,7 +290,27 @@ impl Snapshot {
             let rate = |n: u64| u64::try_from(u128::from(n) * 1_000_000_000 / elapsed).ok();
             Some((rate(rx)?, rate(tx)?))
         });
+        let mounts = self
+            .mounts
+            .iter()
+            .map(|(name, u)| Detail::Mount(name.clone(), *u));
+        let links = self.interfaces.iter().map(|(name, (rx, tx))| {
+            let rates = before.and_then(|last| {
+                let elapsed = self.time.checked_duration_since(last.time)?.as_nanos();
+                let (old_rx, old_tx) = last.interfaces.get(name)?;
+                let rate = |n: u64| {
+                    u64::try_from((u128::from(n) * 1_000_000_000).checked_div(elapsed)?).ok()
+                };
+                Some((
+                    rate(rx.checked_sub(*old_rx)?)?,
+                    rate(tx.checked_sub(*old_tx)?)?,
+                ))
+            });
+            Detail::Interface(name.clone(), rates)
+        });
         Stats {
+            details: mounts.chain(links).collect(),
+            uptime: self.uptime,
             cpu,
             network,
             memory: self.memory,

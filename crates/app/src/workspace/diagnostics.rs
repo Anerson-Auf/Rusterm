@@ -59,12 +59,14 @@ pub(super) struct Panel {
     _refresh: Task<()>,
     _visibility: Subscription,
     monitor: Option<Monitor>,
+    show_devices: bool,
 }
 
 impl Panel {
     fn select(&mut self, id: usize) {
         if self.selected != Some(id) {
             self.monitor = None;
+            self.show_devices = false;
             self.selected = Some(id);
         }
     }
@@ -104,6 +106,7 @@ impl Workspace {
             _refresh: refresh,
             _visibility: visibility,
             monitor: None,
+            show_devices: false,
         });
         self.focus.focus(w, cx);
         cx.notify();

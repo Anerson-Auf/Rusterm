@@ -158,6 +158,22 @@ fn loopback_metrics_do_not_disclose_shell_text_or_host(cx: &mut TestAppContext) 
             "{ram}"
         );
         assert!(disk.contains("50%") && !disk.contains("private"), "{disk}");
+        assert!(
+            w.find("monitor-uptime")
+                .label()
+                .unwrap()
+                .contains("01:01:01")
+        );
+        assert!(w.try_find("monitor-device-private-interface").is_none());
+        w.click("monitor-devices", cx);
+        w.render_frame(cx);
+        assert!(
+            w.find("monitor-device-/data")
+                .label()
+                .unwrap()
+                .contains("50%")
+        );
+        assert!(w.find("monitor-device-private-interface").label().is_some());
         assert_eq!(view.read(cx).current().unwrap().metrics.output, 13);
         w.click("linux-monitor", cx);
         assert!(

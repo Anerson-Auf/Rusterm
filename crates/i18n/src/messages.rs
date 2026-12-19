@@ -331,6 +331,8 @@ labels! {
     monitor_note: "Read /proc and df on this server every 3 seconds over SSH.", "Читать /proc и df на этом сервере раз в 3 секунды через SSH.";
     monitor_unavailable: "No Linux metrics. Check that the server permits SSH exec and provides /proc and df.", "Нет метрик Linux. Проверь доступ к SSH exec, /proc и df.";
     monitor_pending: "Waiting for a sample…", "Ожидание замера…";
+    monitor_uptime: "Uptime", "Время работы";
+    monitor_devices: "Mounts and interfaces", "Диски и интерфейсы";
     monitor_ram: "Memory", "Память";
     monitor_disk: "Root disk", "Диск /";
     monitor_rx: "Received", "Приём";
@@ -702,6 +704,7 @@ messages! {
     broadcast_count(n: usize): "Broadcast, selected {n}", "Рассылка, выбрано {n}";
     broadcast_queued(n: usize): "Queued for {n} tabs. Check the output in each terminal.", "Команда в очереди у {n} вкладок. Проверь вывод в каждом терминале.";
     tunnel_counts(active: usize, failed: u64): "Active {active}, failed {failed}", "Активных {active}, ошибок {failed}";
+    monitor_days(days: u64): "{days} d", "{days} дн.";
     server_config_line(line: usize): "Invalid or unsupported OpenSSH directive on line {line}.", "В строке {line} ошибочная или неподдерживаемая директива OpenSSH.";
     server_import_count(count: usize): "Import ({count})", "Импорт ({count})";
     server_unsupported(count: usize): "Skipped invalid or unsupported bookmarks ({count})", "Пропущено ошибочных или неподдерживаемых закладок ({count})";

@@ -55,6 +55,34 @@ fn rates_use_elapsed_time_and_ignore_resets() {
 }
 
 #[test]
+fn mount_names_and_per_interface_rates_survive_a_change_of_links() {
+    let a = Snapshot::parse(SAMPLE).unwrap();
+    let extra = "uptime 90061.50 10000.25\n/dev/sda 1000 500 450 53% /media/data drive\n/dev/sdb 1000 500 400 56% /bad\u{202e}name\n";
+    let mut b = Snapshot::parse(&(SAMPLE.replace("eth0: 1000", "eth0: 2200") + extra)).unwrap();
+    b.time = a.time + Duration::from_secs(3);
+    b.interfaces.insert("vpn".into(), (500, 400));
+    let stats = b.stats(Some(&a));
+    assert_eq!(stats.uptime, Some(90061));
+    assert_eq!(stats.network, None);
+    assert_eq!(stats.details.len(), 3);
+    assert_eq!(
+        stats.details[0],
+        Detail::Mount(
+            "/media/data drive".into(),
+            Usage {
+                total: 1024000,
+                used: 512000
+            }
+        )
+    );
+    assert_eq!(
+        stats.details[1],
+        Detail::Interface("eth0".into(), Some((400, 0)))
+    );
+    assert_eq!(stats.details[2], Detail::Interface("vpn".into(), None));
+}
+
+#[test]
 fn refuse_partial_or_overflowing_samples() {
     for s in [
         SAMPLE.replace("MemAvailable:", "MemFree:"),
