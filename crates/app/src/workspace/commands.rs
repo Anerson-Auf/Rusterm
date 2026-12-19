@@ -12,6 +12,7 @@ enum Action {
     Recent(usize),
     Local,
     Equipment,
+    Modem,
     Tunnels,
     Snippets,
     Broadcast,
@@ -49,6 +50,7 @@ impl Action {
             Self::Recent(_) => tr::recent(),
             Self::Local => tr::local(),
             Self::Equipment => tr::equipment(),
+            Self::Modem => tr::modem_title(),
             Self::Tunnels => tr::port_forwarding(),
             Self::Snippets => tr::snippets(),
             Self::Broadcast => tr::broadcast(),
@@ -88,6 +90,7 @@ impl Action {
             Self::Shortcuts => ("hotkeys клавиши", Settings2, Some(Binding::Settings)),
             Self::Local => ("PowerShell PTY", SquareTerminal, None),
             Self::Equipment => ("devices", FolderClosed, None),
+            Self::Modem => ("rz sz ZMODEM transfer", HardDrive, None),
             Self::Tunnels => ("ssh tunnels socks5 туннели", Globe, None),
             Self::Snippets => ("snippets commands шаблоны команды", SquareTerminal, None),
             Self::Broadcast => ("broadcast рассылка", SquareTerminal, None),
@@ -137,6 +140,7 @@ impl Workspace {
             && self.shortcuts.is_none()
             && self.settings.is_none()
             && self.diagnostics.is_none()
+            && self.modem.is_none()
             && self.overview.is_none()
     }
 
@@ -284,6 +288,7 @@ impl Workspace {
                         add(Action::TerminalFolder);
                         add(Action::Follow(tab.files.following()));
                     }
+                    add(Action::Modem);
                     add(Action::Tunnels);
                     if tab.session.gateway().is_some() {
                         add(Action::Jump);
@@ -400,6 +405,7 @@ impl Workspace {
                 }
             }
             Action::Language => self.language.open = true,
+            Action::Modem => self.open_modem(w, cx),
             Action::Tunnels => self.open_tunnels(w, cx),
             Action::Snippets => self.open_snippets(w, cx),
             Action::Broadcast => self.open_broadcast(w, cx),

@@ -1,3 +1,4 @@
+mod exchange;
 use crate::{SshError, SshSession};
 use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, client::Msg};
 use tokio::{

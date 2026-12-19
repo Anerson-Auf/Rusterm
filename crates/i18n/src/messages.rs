@@ -256,6 +256,14 @@ labels! {
     need_terminal: "Open another terminal to split the view", "Для разделения открой ещё один терминал";
     show_beside: "Show beside current tab", "Показать рядом с текущей вкладкой";
     focus_pane: "Focus terminal (F6)", "Перейти в терминал (F6)";
+    modem_title: "Transfer a file with ZMODEM", "Передать файл через ZMODEM";
+    modem_info: "ZMODEM uses a separate SSH channel and requires rz or sz on the server. Choose a new destination. One file up to 1 GiB.", "Для ZMODEM нужен rz или sz на сервере. Передача идёт по отдельному каналу SSH. Укажи новый файл до 1 ГиБ.";
+    modem_remote: "Remote path including filename", "Путь на сервере с именем файла";
+    modem_local: "Choose local file", "Выбрать локальный файл";
+    modem_download: "Download file", "Скачать файл";
+    modem_starting: "Waiting for the server", "Ожидание сервера";
+    modem_invalid: "Use a simple remote path without options, quotes or parent components.", "Укажи путь без параметров, кавычек и переходов к родителю.";
+    modem_failed: "Transfer not confirmed. Check the paths, remote tool and any partial file before retrying.", "Передача не подтверждена. Проверь пути, утилиту на сервере и неполный файл перед повтором.";
     port_forwarding: "Port forwarding", "Проброс портов";
     tunnels: "Tunnels", "Туннели";
     tunnel_local: "Local", "Локальный";
