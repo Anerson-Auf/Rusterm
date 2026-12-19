@@ -160,6 +160,7 @@ impl Workspace {
     pub(super) fn local_panel(
         &self,
         tab: &Tab,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let id = tab.session.id;
@@ -183,7 +184,7 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, _, cx| this.pick_local(cx))),
                     ),
             )
-            .child(self.location_row(&tab.files, Side::Local, cx))
+            .child(self.location_row(&tab.files, Side::Local, width, cx))
             .when_some(
                 self.filter_bar(&tab.files, Side::Local, cx),
                 |panel, bar| panel.child(bar),

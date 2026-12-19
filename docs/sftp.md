@@ -6,7 +6,9 @@ The computer pane opens in Downloads or your home directory. Use the folder butt
 
 ## Open a folder by path
 
-Click the path in either pane to select it. Enter a full path such as `D:\Releases` on your computer or `/var/log` on the server. Press Enter to open it or Esc to cancel. The copy button copies the full path, even if the pane is narrow.
+Click a parent name in the path to jump to that folder. Click the current folder to select the full path and see every parent up to the root.
+
+Enter a full path such as `D:\Releases` on your computer or `/var/log` on the server. Press Enter to open it or Esc to cancel. The copy button copies the full path, even if the pane is narrow.
 
 Type part of an absolute folder path to see matching directories. Use the arrow keys to select a suggestion. Tab or a click completes the folder and lets you continue typing. Enter opens the selected folder or the exact path you typed. Esc cancels the edit. Windows drive paths match regardless of case, while server paths are case-sensitive.
 

@@ -23,7 +23,7 @@ fn local_listing_reads_file_lengths_and_orders_directories_first() -> anyhow::Re
     Ok(())
 }
 
-fn init(cx: &mut TestAppContext) {
+pub(super) fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::workspace::appearance::apply(crate::workspace::appearance::default_palette(), cx);
