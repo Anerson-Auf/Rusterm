@@ -13,6 +13,7 @@ mod files;
 mod host_key;
 pub(crate) use file_layout::FileLayout;
 pub(crate) mod language;
+mod modem;
 mod navigation;
 mod panes;
 mod paste;
@@ -187,6 +188,7 @@ pub struct Workspace {
     editor: Option<appearance::Editor>,
     commands: Option<commands::Palette>,
     forwarding: Option<tunnels::Panel>,
+    modem: Option<modem::Dialog>,
     host_review: Option<host_key::Review>,
     snippets: Option<snippets::Library>,
     broadcast: Option<broadcast::Composer>,
@@ -279,6 +281,7 @@ impl Workspace {
             editor: None,
             commands: None,
             forwarding: None,
+            modem: None,
             host_review: None,
             snippets: None,
             broadcast: None,
@@ -850,6 +853,14 @@ impl Workspace {
             self.snippet_keys(event, w, cx);
             return;
         }
+        if self.modem.is_some() {
+            if event.keystroke.key == "escape" {
+                self.exit_modem(w, cx);
+                cx.stop_propagation();
+                w.prevent_default();
+            }
+            return;
+        }
         if self.host_review.is_some() {
             if event.keystroke.key == "escape" {
                 self.cancel_host_review(w, cx);
@@ -1009,6 +1020,8 @@ impl Render for Workspace {
             self.broadcast_page(form, cx).into_any_element()
         } else if let Some(library) = &self.snippets {
             self.snippet_page(library, cx).into_any_element()
+        } else if let Some(dialog) = &self.modem {
+            dialog.page(cx).into_any_element()
         } else if let Some(review) = &self.host_review {
             self.host_key_page(review, cx).into_any_element()
         } else if let Some(form) = &self.console {

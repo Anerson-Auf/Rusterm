@@ -29,6 +29,7 @@ use std::{
 use tokio::sync::watch;
 use tokio_util::bytes::Bytes;
 
+pub mod modem;
 mod profiles;
 mod relay;
 pub use relay::{Relay, SftpPeer};
