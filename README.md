@@ -11,6 +11,7 @@ Under Assets, run the file ending in `-windows-x64-setup.exe`. It installs Ruste
 ## Features
 
 - Connect with a password, a private key file or an [SSH agent](docs/ssh-agent.md). Verify the server fingerprint on first use.
+- [Organize servers](docs/servers.md) in folders, add tags and color labels, and search across saved connections.
 - Switch between SSH sessions and local PowerShell tabs. Reconnect in the same tab and keep the previous output.
 - [Browse local and remote folders](docs/sftp.md) side by side. Drag files between panes and step back through each pane's history.
 - [Choose a color preset](docs/appearance.md) or set your own colors for the workspace and terminal.
@@ -26,7 +27,7 @@ Choose SSH, enter the host, port and username, then enter a password, pick a key
 
 Choose Split to keep the terminal beside the files. Choose Files to give both directories the full window. Use the download arrow next to a file to choose a local destination.
 
-Rusterm stores recent connections, key paths, agent fingerprints and trusted host keys in `%LOCALAPPDATA%\Rusterm\profiles.sqlite3`. Passwords and key passphrases stay out of the database.
+Rusterm stores recent connections, key paths, agent fingerprints and trusted host keys in `%LOCALAPPDATA%\Rusterm\profiles.sqlite3`. Passwords and key passphrases stay out of the database. On Windows you can [save a password](docs/servers.md#saved-passwords-on-windows) for a single server in Credential Manager.
 
 On first use Rusterm imports `profiles.json`, keeps the original and saves a [backup](docs/profile-storage.md).
 
@@ -37,7 +38,10 @@ On first use Rusterm imports `profiles.json`, keeps the original and saves a [ba
 | Find a server, tab or action | `Ctrl+K` |
 | Complete a folder path | `↑` / `↓` then `Tab` |
 | Open the connection form | `Ctrl+Shift+T` |
+| Search servers in the connection form | `Ctrl+F` |
 | Next or previous tab | `Ctrl+Tab` or `Ctrl+Shift+Tab` |
+| Show two open terminals or return to one | `Ctrl+Shift+E` |
+| Focus the other terminal pane | `F6` |
 | Close the active tab | `Ctrl+Shift+W` |
 | Copy the selection | `Ctrl+Shift+C` |
 | Paste | `Ctrl+Shift+V` or `Shift+Insert` |

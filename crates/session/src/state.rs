@@ -15,6 +15,7 @@ pub enum Failure {
     HostKeyChanged,
     Authentication,
     PrivateKey,
+    SavedPassword,
     AgentUnavailable,
     AgentKeyMissing,
     AgentSigningFailed,
@@ -37,6 +38,7 @@ impl SessionError {
             Some(SshError::AuthenticationRejected | SshError::AuthenticationFailed(_)) => {
                 Failure::Authentication
             }
+            Some(SshError::PasswordUnavailable) => Failure::SavedPassword,
             Some(SshError::AgentUnavailable) => Failure::AgentUnavailable,
             Some(SshError::AgentKeyMissing) => Failure::AgentKeyMissing,
             Some(SshError::AgentSigningFailed) => Failure::AgentSigningFailed,
@@ -106,6 +108,7 @@ impl SessionState {
                 Failure::HostKeyChanged => tr::host_key_changed(),
                 Failure::Authentication => tr::auth_error(),
                 Failure::PrivateKey => tr::key_error(),
+                Failure::SavedPassword => tr::password_unavailable(),
                 Failure::AgentUnavailable => tr::agent_unavailable(),
                 Failure::AgentKeyMissing => tr::agent_missing(),
                 Failure::AgentSigningFailed => tr::agent_declined(),

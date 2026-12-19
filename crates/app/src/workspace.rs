@@ -58,14 +58,17 @@ fn field(
 }
 
 struct Tab {
+    origin: Point<Pixels>,
     id: usize,
     profile: Option<Profile>,
+    server_id: Option<i64>,
+    options: rusterm_session::ServerOptions,
+    save_password: Option<rusterm_session::PasswordSave>,
     session: Session,
     screen: terminal::Worker,
     terminal: terminal::FrameCache,
     state: SessionState,
     had_shell: bool,
-    pinned: bool,
     saving: bool,
     error: Option<String>,
     trust: Option<(String, tokio::sync::oneshot::Sender<()>)>,
@@ -113,7 +116,8 @@ pub struct Workspace {
     active: Option<usize>,
     next_id: usize,
     focus: FocusHandle,
-    origin: Point<Pixels>,
+    pair: Option<[usize; 2]>,
+    pane_ratio: f32,
     update: updater::Update,
     installed: bool,
 }
@@ -133,7 +137,7 @@ impl Workspace {
         let this = Self {
             file_layout: FileLayout::default(),
             manager: SessionManager::new(runtime.clone()),
-            store: store::Store::new(&runtime, profiles.writer.take(), cx),
+            store: store::Store::new(profiles.writer.take(), window, cx),
             retry: None,
             paste: None,
             find: None,
@@ -142,16 +146,17 @@ impl Workspace {
             language,
             editor: None,
             runtime,
+            form: connect::Form::new(&profiles, window, cx),
             profiles,
             storage_error,
-            form: connect::Form::new(window, cx),
             tabs: vec![],
             strip: tabs::Strip::new(),
             search: None,
             active: None,
             next_id: 0,
             focus: cx.focus_handle(),
-            origin: point(px(0.), px(0.)),
+            pair: None,
+            pane_ratio: 0.5,
             update: Default::default(),
             installed: updates::directory().is_ok(),
         };
@@ -222,6 +227,9 @@ impl Workspace {
         self.find = None;
         self.equipment.visible = false;
         self.language.open = false;
+        self.pair = self
+            .pair
+            .filter(|pair| id.is_some_and(|id| pair.contains(&id)));
         self.active = id;
         self.reveal_active_tab();
         if id.is_none() {
@@ -235,24 +243,45 @@ impl Workspace {
     }
 
     fn start(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_login(target, None, window, cx);
+    }
+
+    fn start_login(
+        &mut self,
+        target: Target,
+        save_password: Option<rusterm_session::PasswordSave>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.shutting_down {
             return;
         }
         let profile = match &target {
             Target::Local => None,
+            Target::Saved(login) => Some(login.profile().clone()),
             Target::Ssh { profile, .. } => Some(profile.clone()),
         };
+        let (server_id, options) = profile
+            .as_ref()
+            .and_then(|p| self.server_for(p))
+            .map(|s| (Some(s.id), s.server.options.clone()))
+            .unwrap_or_default();
         let reuse = self.retry.take().and_then(|id| {
             self.tabs
                 .iter_mut()
                 .find(|t| t.id == id && t.state.closed() && t.profile == profile)
         });
         let size = reuse.as_ref().map(|t| t.screen.size()).unwrap_or_default();
-        let (session, events) = self.manager.start(target, size);
+        let (session, events) = self
+            .manager
+            .start_with_keepalive(target, size, options.keepalive);
         let attempt = session.id;
         let id;
         if let Some(tab) = reuse {
             id = tab.id;
+            tab.server_id = server_id;
+            tab.options = options;
+            tab.save_password = save_password;
             tab.session = session;
             tab.state = SessionState::Connecting;
             tab.trust = None;
@@ -263,8 +292,12 @@ impl Workspace {
             id = self.next_id;
             self.next_id += 1;
             self.tabs.push(Tab {
+                origin: point(px(0.), px(0.)),
                 id,
                 profile,
+                server_id,
+                options,
+                save_password,
                 session,
                 terminal: terminal::FrameCache::default(),
                 screen: {
@@ -274,7 +307,6 @@ impl Workspace {
                 },
                 state: SessionState::Connecting,
                 had_shell: false,
-                pinned: false,
                 saving: false,
                 error: None,
                 trust: None,
@@ -298,6 +330,7 @@ impl Workspace {
                         return false;
                     };
                     let redraw = this.active == Some(id)
+                        || this.pair.is_some_and(|p| p.contains(&id))
                         || matches!(event, Event::State(_) | Event::Verify(..));
                     let mut reload_local = false;
                     match event {
@@ -306,6 +339,9 @@ impl Workspace {
                             tab.trust = Some((key, answer));
                         }
                         Event::State(state) => {
+                            if !state.ready() {
+                                this.pair = this.pair.filter(|p| !p.contains(&id));
+                            }
                             if !state.ready()
                                 && this.paste.as_ref().is_some_and(|p| p.session == attempt)
                             {
@@ -320,6 +356,7 @@ impl Workspace {
                                     this.store.save(tab, None);
                                 }
                             } else if state.closed() {
+                                tab.save_password = None;
                                 tab.trust = None;
                                 tab.error = state.message().map(String::from);
                                 tab.files.layout = files::Layout::Terminal;
@@ -372,7 +409,9 @@ impl Workspace {
                             return false;
                         };
                         tab.send(reply);
-                        if this.active == Some(id) && tab.files.layout != files::Layout::Files {
+                        if (this.active == Some(id) || this.pair.is_some_and(|p| p.contains(&id)))
+                            && tab.files.layout != files::Layout::Files
+                        {
                             cx.notify();
                         }
                         true
@@ -393,10 +432,12 @@ impl Workspace {
                     .iter_mut()
                     .find(|t| t.session.id == attempt && !t.state.closed())
                 {
+                    this.pair = this.pair.filter(|p| !p.contains(&id));
                     tab.state = SessionState::Failed(rusterm_session::SessionError {
                         kind: rusterm_session::Failure::Worker,
                         detail: "Event stream closed".into(),
                     });
+                    tab.save_password = None;
                     tab.error = tab.state.message().map(String::from);
                     tab.trust = None;
                     tab.files.layout = files::Layout::Terminal;
@@ -446,9 +487,18 @@ impl Workspace {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
+        let partner = self
+            .pair
+            .filter(|p| p.contains(&id))
+            .and_then(|p| p.into_iter().find(|&other| other != id));
+        if partner.is_some() {
+            self.pair = None;
+        }
+        self.strip.remove(i);
         self.tabs.remove(i);
         if self.active == Some(id) {
-            let next = self.tabs.get(i).or_else(|| self.tabs.last()).map(|t| t.id);
+            let next =
+                partner.or_else(|| self.tabs.get(i).or_else(|| self.tabs.last()).map(|t| t.id));
             self.switch(next, w, cx);
         } else {
             self.reveal_active_tab();
@@ -508,6 +558,30 @@ impl Workspace {
             && let Some(id) = self.active
         {
             self.close(id, w, cx);
+        } else if self.paste.is_none()
+            && self.find.is_none()
+            && self.focus.is_focused(w)
+            && k.modifiers.control
+            && k.modifiers.shift
+            && !k.modifiers.alt
+            && k.key == "e"
+            && (self.pair.is_some() || self.neighbor().is_some())
+            && self
+                .current()
+                .is_some_and(|t| t.state.ready() && t.files.layout == files::Layout::Terminal)
+        {
+            self.toggle_pair(w, cx);
+        } else if self.paste.is_none()
+            && k.key == "f6"
+            && !k.modifiers.control
+            && !k.modifiers.alt
+            && let Some(partner) = self.beside()
+        {
+            self.switch(Some(partner), w, cx);
+        } else if self.tab_shortcut(k, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
         } else if k.modifiers.control && k.key == "tab" && !self.tabs.is_empty() {
             self.cycle(k.modifiers.shift, w, cx);
         } else if k.key == "escape"
@@ -573,7 +647,7 @@ impl Render for Workspace {
                             })),
                     )
                     .into_any_element(),
-                Some(tab) => self.terminal_page(tab, window, cx).into_any_element(),
+                Some(tab) => self.terminal_workspace(tab, window, cx),
             }
         };
         column()
