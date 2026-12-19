@@ -46,6 +46,9 @@ impl Workspace {
         if layout != Layout::Terminal && self.pair.is_some_and(|pair| pair.contains(&tab.id)) {
             self.pair = None;
         }
+        if layout == Layout::Terminal {
+            tab.files.pause_follow();
+        }
         tab.files.layout = layout;
         tab.files.draft = None;
         tab.files.drop_review = None;

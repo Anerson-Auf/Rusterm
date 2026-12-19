@@ -469,6 +469,9 @@ labels! {
     remote_root: "Enter an absolute server path, for example /var/log", "Укажи путь от корня сервера, например /var/log";
     local_root: "Enter a full path on a local drive", "Укажи полный путь к папке на диске";
     open_local_path: "Open a local folder by path", "Открыть папку на компьютере по пути";
+    terminal_folder: "Open terminal folder in SFTP", "Открыть папку терминала в SFTP";
+    follow_terminal: "Follow terminal folder", "Следить за папкой терминала";
+    stop_follow: "Stop following the terminal", "Перестать следить за терминалом";
     open_remote_path: "Open a server folder by path", "Открыть папку на сервере по пути";
     path: "Path…", "Путь…";
     back: "Back", "Назад";

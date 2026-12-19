@@ -6,6 +6,7 @@ mod crumbs;
 mod dedicated;
 pub(super) mod editor;
 mod filter;
+mod follow;
 mod history;
 mod layout;
 mod local;
@@ -34,6 +35,7 @@ struct Preview {
 }
 
 pub(super) struct Browser {
+    terminal: follow::TerminalFolder,
     cache: cache::Cache,
     cacheable: bool,
     reading: bool,
@@ -110,6 +112,7 @@ pub(super) fn pretty(n: u64) -> String {
 impl Browser {
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         Self {
+            terminal: Default::default(),
             cache: cache::Cache::default(),
             cacheable: false,
             reading: false,
@@ -160,6 +163,7 @@ impl Browser {
     }
 
     pub(super) fn close_location(&mut self) {
+        self.pause_follow();
         self.location = None;
     }
 
@@ -328,6 +332,7 @@ impl Browser {
     }
 
     fn end_request(&mut self, status: Notice) {
+        self.pause_follow();
         self.reading = false;
         self.preview = None;
         self.activity.end(
@@ -366,6 +371,9 @@ impl Tab {
     pub(super) fn request(&mut self, directory: String, action: FileAction) {
         if self.files.pending.is_some() || !self.state.ready() {
             return;
+        }
+        if matches!(action, FileAction::List) {
+            self.files.pause_follow();
         }
         self.files.location = None;
         let cancel = CancellationToken::new();
@@ -479,6 +487,7 @@ impl Workspace {
             .child(
                 row()
                     .child(div().min_w_0().flex_1().truncate().child(tr::server()))
+                    .children(self.follow_button(tab, cx))
                     .child(self.filter_button(browser, Side::Remote, cx))
                     .child(
                         Button::new("upload")

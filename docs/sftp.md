@@ -4,6 +4,12 @@ Use the controls above the shell to switch between the terminal, a split workspa
 
 The computer pane opens in Downloads or your home directory. Use the folder button to choose another location or drive. The server pane starts in the SSH account's working directory.
 
+## Open the terminal folder
+
+When the shell reports an absolute path using OSC 7 with the same host as the SSH profile, press `Ctrl+Shift+P` and choose Open terminal folder in SFTP. Choose Follow terminal folder or click the terminal icon above the remote pane to keep it in sync. Rusterm never enters commands in the shell. A shell that reports no path, an empty host or a different hostname will not offer these actions.
+
+Manual remote navigation, changing tabs, hiding SFTP and invalid reports stop following. Back returns to the previous folder. The local pane keeps its location. A nested SSH session reporting another host stops following. A shell that sends no notice of a nested connection cannot be distinguished from the outer shell. Use the toggle to stop following before entering such a session.
+
 ## Open a folder by path
 
 Click a parent name in the path to jump to that folder. Click the current folder to select the full path and see every parent up to the root.

@@ -8,6 +8,8 @@ pub(super) mod find;
 #[cfg(test)]
 mod tests;
 
+mod folders;
+pub(super) use folders::{Folders, Report};
 mod metrics;
 mod panes;
 mod worker;
