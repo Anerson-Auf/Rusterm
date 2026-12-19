@@ -35,7 +35,7 @@ pub use profiles::{
     SavedLogin, SavedServer, Server, ServerChange, ServerOptions,
 };
 use rusterm_sftp_engine::Listing;
-pub use rusterm_ssh_engine::{AgentKey, Challenge};
+pub use rusterm_ssh_engine::{AgentKey, Challenge, TmuxSession};
 use rusterm_terminal::Input;
 use std::path::PathBuf;
 use tokio::{runtime::Handle, sync::oneshot};
@@ -142,7 +142,7 @@ impl SessionManager {
         size: Size,
         keepalive: u16,
     ) -> (Session, SessionEvents) {
-        self.start_routed(target, size, keepalive, None)
+        self.start_routed(target, size, keepalive, None, None)
     }
 
     pub fn start_routed(
@@ -151,6 +151,7 @@ impl SessionManager {
         size: Size,
         keepalive: u16,
         via: Option<Gateway>,
+        tmux: Option<TmuxSession>,
     ) -> (Session, SessionEvents) {
         let id = SessionId::next();
         let stop = self.shutdown.child_token();
@@ -176,7 +177,7 @@ impl SessionManager {
                 Target::Local => local::run(rx, tx.clone(), cancel.clone()).await,
                 Target::Saved(login) => {
                     remote::run(
-                        remote::Login::saved(login, keepalive).through(via),
+                        remote::Login::saved(login, keepalive).with_session(via, tmux),
                         rx,
                         (jobs, queries),
                         tx.clone(),
@@ -192,7 +193,7 @@ impl SessionManager {
                     pin,
                 } => {
                     remote::run(
-                        remote::Login::manual(profile, secret, pin, keepalive).through(via),
+                        remote::Login::manual(profile, secret, pin, keepalive).with_session(via, tmux),
                         rx,
                         (jobs, queries),
                         tx.clone(),

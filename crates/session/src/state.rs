@@ -5,6 +5,7 @@ use rusterm_ssh_engine::SshError;
 pub enum DisconnectReason {
     User,
     ShellExited,
+    TmuxFailed,
     TransportLost,
 }
 
@@ -22,6 +23,7 @@ pub enum Failure {
     AgentKeyMissing,
     AgentSigningFailed,
     Shell,
+    Tmux,
     Local,
     InputOverflow,
     Worker,
@@ -54,6 +56,7 @@ impl SessionError {
                 | SshError::AuthenticationTimeout
                 | SshError::ChannelOpenTimeout,
             ) => Failure::Timeout,
+            Some(SshError::RequestRejected("tmux")) => Failure::Tmux,
             Some(
                 SshError::RequestRejected(_)
                 | SshError::ChannelOpenFailed(_)
@@ -103,6 +106,7 @@ impl SessionState {
             Self::Disconnecting => tr::disconnecting(),
             Self::Disconnected(DisconnectReason::User) => tr::disconnected(),
             Self::Disconnected(DisconnectReason::ShellExited) => tr::exited(),
+            Self::Disconnected(DisconnectReason::TmuxFailed) => tr::error(),
             Self::Disconnected(DisconnectReason::TransportLost) => tr::connection_lost(),
             Self::Failed(_) => tr::error(),
         }
@@ -111,6 +115,7 @@ impl SessionState {
     pub fn message(&self) -> Option<&'static str> {
         match self {
             Self::Disconnected(DisconnectReason::TransportLost) => Some(tr::lost_detail()),
+            Self::Disconnected(DisconnectReason::TmuxFailed) => Some(tr::tmux_failed()),
             Self::Failed(error) => Some(match error.kind {
                 Failure::Connect => tr::connect_error(),
                 Failure::Jump => tr::jump_failed(),
@@ -124,6 +129,7 @@ impl SessionState {
                 Failure::AgentKeyMissing => tr::agent_missing(),
                 Failure::AgentSigningFailed => tr::agent_declined(),
                 Failure::Shell => tr::shell_error(),
+                Failure::Tmux => tr::tmux_failed(),
                 Failure::Local => tr::local_error(),
                 Failure::InputOverflow => tr::input_overflow(),
                 Failure::Worker => tr::worker_error(),

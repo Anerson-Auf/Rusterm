@@ -18,4 +18,4 @@ pub use config::{Config, KeepAliveConfig};
 pub use errors::SshError;
 pub use russh::Disconnect;
 pub use session::{SessionState, SshSession};
-pub use shell::{Shell, ShellInput, ShellOutput};
+pub use shell::{Shell, ShellInput, ShellOutput, TmuxSession};

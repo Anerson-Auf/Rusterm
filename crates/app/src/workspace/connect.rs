@@ -357,6 +357,20 @@ impl Workspace {
                             .mask_toggle(),
                     )),
             })
+            .when_some(
+                self.form
+                    .profile(cx)
+                    .ok()
+                    .and_then(|p| self.server_for(&p))
+                    .and_then(|s| s.server.options.tmux.as_ref()),
+                |form, tmux| {
+                    form.child(muted(cx).truncate().child(format!(
+                        "{}    {}",
+                        tr::tmux_session(),
+                        tmux.name()
+                    )))
+                },
+            )
             .map(|form| {
                 #[cfg(windows)]
                 if self.form.account_password_allowed(cx) {

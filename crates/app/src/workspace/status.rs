@@ -40,7 +40,13 @@ impl Workspace {
 
     pub(super) fn session_status(&self, tab: &Tab, wide: bool, cx: &Context<Self>) -> Div {
         let grid = tab.screen.size();
-        let protocol = if tab.profile.is_some() { "SSH" } else { "PTY" };
+        let protocol = if tab.options.tmux.is_some() {
+            "SSH / tmux"
+        } else if tab.profile.is_some() {
+            "SSH"
+        } else {
+            "PTY"
+        };
         let label = tab.state.label();
         let ready = self.tabs.iter().filter(|t| t.state.ready()).count();
         let count = tr::online_count(ready, self.tabs.len());

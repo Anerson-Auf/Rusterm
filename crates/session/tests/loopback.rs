@@ -106,8 +106,16 @@ impl server::Handler for Server {
         command: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if command == b"reject" {
-            return session.channel_failure(id);
+        match command {
+            b"tmux new-session -A -s service-1" => {
+                self.0.insert(id, None);
+                session.channel_success(id)?;
+                return session.data(id, b"attached".to_vec());
+            }
+            b"tmux new-session -A -s denied" | b"reject" => {
+                return session.channel_failure(id);
+            }
+            _ => {}
         }
         session.channel_success(id)?;
         if command != b"missing-status" {
@@ -785,6 +793,74 @@ async fn exercise_transfers(files: &Files) -> anyhow::Result<()> {
     );
     assert_eq!(std::fs::read(&output)?, data);
     Ok(())
+}
+
+#[tokio::test]
+async fn tmux_exec_reconnect_and_refusal_do_not_fall_back_to_shell() -> anyhow::Result<()> {
+    use rusterm_session::{
+        DisconnectReason, Event, Failure, SessionManager, SessionState, Target, TmuxSession,
+    };
+    timeout(Duration::from_secs(15), async {
+        let (port, pin, server) = loopback_server().await?;
+        let manager = SessionManager::new(tokio::runtime::Handle::current());
+        let start = |name: &str| {
+            manager.start_routed(
+                Target::Ssh {
+                    profile: profile(port),
+                    secret: "test".into(),
+                    pin: Some(pin.clone()),
+                },
+                Default::default(),
+                0,
+                None,
+                Some(TmuxSession::new(name).unwrap()),
+            )
+        };
+        for _ in 0..2 {
+            let (session, events) = start("service-1");
+            loop {
+                match events.recv().await? {
+                    Event::State(SessionState::Ready) => break,
+                    Event::State(s) if !s.closed() => {}
+                    _ => anyhow::bail!("tmux PTY unavailable"),
+                }
+            }
+            assert!(
+                matches!(events.recv().await?,Event::Output(data) if data.as_ref()==b"attached")
+            );
+            assert_eq!(session.input_stats().peak_bytes, 0);
+            session.write(b"ping".to_vec()).unwrap();
+            assert!(matches!(events.recv().await?,Event::Output(data) if data.as_ref()==b"ping"));
+            session.disconnect();
+            while !matches!(events.recv().await?, Event::State(s) if s.closed()) {}
+        }
+        for name in ["denied", "missing"] {
+            let (_session, events) = start(name);
+            loop {
+                match events.recv().await? {
+                    Event::State(SessionState::Ready) if name == "denied" => {
+                        anyhow::bail!("unexpected shell")
+                    }
+                    Event::State(SessionState::Failed(e))
+                        if name == "denied" && e.kind == Failure::Tmux =>
+                    {
+                        break;
+                    }
+                    Event::State(SessionState::Disconnected(DisconnectReason::TmuxFailed))
+                        if name == "missing" =>
+                    {
+                        break;
+                    }
+                    Event::State(s) if !s.closed() => {}
+                    _ => anyhow::bail!("unexpected tmux state"),
+                }
+            }
+        }
+        manager.shutdown().await;
+        server.abort();
+        anyhow::Ok(())
+    })
+    .await?
 }
 
 async fn exercise_tab(port: u16, fingerprint: &str) -> anyhow::Result<()> {

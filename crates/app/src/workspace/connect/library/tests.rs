@@ -614,6 +614,17 @@ fn session_options_follow_only_the_selected_saved_login(cx: &mut TestAppContext)
         w.click("server-keepalive", cx);
         w.press("ctrl-a", cx);
         w.input("0", cx);
+        w.click("server-tmux", cx);
+        w.input("not valid", cx);
+        w.click("commit-server", cx);
+        w.render_frame(cx);
+        assert_eq!(
+            view.read(cx).form.error.as_deref(),
+            Some(rusterm_i18n::tmux_invalid())
+        );
+        w.click("server-tmux", cx);
+        w.press("ctrl-a", cx);
+        w.input("mail_1", cx);
         w.click("server-font-custom", cx);
         w.render_frame(cx);
         w.click(("increase", 1usize), cx);
@@ -632,6 +643,7 @@ fn session_options_follow_only_the_selected_saved_login(cx: &mut TestAppContext)
     let reopened = Profiles::open(tmp.path()).unwrap();
     let settings = &reopened.saved[0].server.options;
     assert_eq!(settings.keepalive, 0);
+    assert_eq!(settings.tmux.as_ref().unwrap().name(), "mail_1");
     let font = settings.typography.as_ref().unwrap();
     assert_eq!((font.size, font.cursor), (17, Cursor::Beam));
     cx.update_window(handle, |_, w, cx| {

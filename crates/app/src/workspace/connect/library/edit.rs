@@ -12,6 +12,7 @@ pub(super) struct Editor {
     confirm: bool,
     options_page: bool,
     keepalive: Entity<InputState>,
+    tmux: Entity<InputState>,
     custom_font: bool,
     font: Option<appearance::FontControls>,
 }
@@ -34,9 +35,19 @@ impl Editor {
             .trim()
             .parse::<u16>()
             .map_err(|_| anyhow::anyhow!(tr::invalid_keepalive()))?;
+        let tmux = self.tmux.read(cx).value();
+        let tmux = if tmux.is_empty() {
+            None
+        } else {
+            Some(
+                rusterm_session::TmuxSession::new(&tmux)
+                    .ok_or_else(|| anyhow::anyhow!(tr::tmux_invalid()))?,
+            )
+        };
         Ok(Server {
             options: ServerOptions {
                 keepalive,
+                tmux,
                 via: self.via.clone(),
                 typography: self
                     .font
@@ -283,6 +294,23 @@ impl Editor {
                     ),
             )
             .child(
+                column()
+                    .gap_1()
+                    .child(
+                        row()
+                            .child(div().min_w_0().flex_1().child(tr::tmux_session()))
+                            .child(
+                                Input::new(&self.tmux)
+                                    .id("server-tmux")
+                                    .aria_label(tr::tmux_session())
+                                    .disabled(busy)
+                                    .cleanable(true)
+                                    .w(px(180.)),
+                            ),
+                    )
+                    .child(muted(cx).child(tr::tmux_hint())),
+            )
+            .child(
                 row().children(
                     [
                         ("server-font-default", tr::server_use_default(), false),
@@ -413,6 +441,14 @@ impl Workspace {
             via: self.form.via.path.clone(),
             options_page: false,
             keepalive,
+            tmux: cx.new(|cx| {
+                InputState::new(w, cx).default_value(
+                    options
+                        .tmux
+                        .map(|t| t.name().to_owned())
+                        .unwrap_or_default(),
+                )
+            }),
             custom_font: options.typography.is_some(),
             font: options
                 .typography
