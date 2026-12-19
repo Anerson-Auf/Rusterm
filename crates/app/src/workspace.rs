@@ -596,22 +596,21 @@ impl Workspace {
                         Event::DirectoryChanged(path) => tab.relay_arrived(path),
                         Event::FilePage(page) => tab.files.page(page),
                         Event::Files(list) => {
-                            reload_local |= tab.finish_file(list);
+                            tab.files.loaded(list);
                             tab.refresh_remote_filter(cx);
                             tab.finish_follow();
                         }
-                        Event::TransferRefreshFailed => {
-                            reload_local |= tab.finish_file(None);
+                        Event::TransferOutcome(outcome) => {
+                            reload_local |= tab.finish_copy(outcome);
                         }
                         Event::TransferCancelled => {
                             reload_local |= tab.files.was_downloading();
-                            tab.files.cancelled();
+                            tab.stop_copy(None);
                         }
                         Event::Interrupted(rows) => tab.files.set_interrupted(rows),
-                        Event::TransferOutcome(outcome) => tab.files.record_outcome(outcome),
                         Event::FileError(error) => {
                             reload_local |= tab.files.was_downloading();
-                            tab.files.failed(error);
+                            tab.stop_copy(Some(error));
                         }
                         Event::Progress(progress) => tab.files.progress = Some(progress),
                     }

@@ -535,11 +535,7 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             if upload {
                 view.update(cx, |this, _| {
                     let tab = this.current_mut().unwrap();
-                    tab.finish_file(Listing {
-                        path: "/srv/agent/server-1".into(),
-                        entries: vec![],
-                        skipped: 0,
-                    });
+                    tab.finish_copy(rusterm_sftp_engine::CopyOutcome::Copied);
                     assert_eq!(tab.files.path(), "/srv/agent");
                     assert_eq!(tab.files.remaining(), 0);
                     assert!(!tab.files.transferring());

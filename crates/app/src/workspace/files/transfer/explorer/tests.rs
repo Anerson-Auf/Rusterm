@@ -163,21 +163,9 @@ fn drop_and_upload(cx: &mut TestAppContext, mixed: bool) {
                 view.update(cx, |this, cx| {
                     let tab = this.current_mut().unwrap();
                     assert_eq!(tab.files.remaining(), 1 + usize::from(mixed) - index);
-                    tab.files
-                        .record_outcome(rusterm_sftp_engine::CopyOutcome::Renamed(format!(
-                            "copy-{index}"
-                        )));
-                    if mixed && index == 0 {
-                        tab.finish_file(None);
-                        assert_eq!(tab.files.remaining(), 1);
-                        assert!(tab.files.transferring());
-                    } else {
-                        tab.finish_file(Listing {
-                            path: "/var/log".into(),
-                            entries: vec![],
-                            skipped: 0,
-                        });
-                    }
+                    tab.finish_copy(rusterm_sftp_engine::CopyOutcome::Renamed(format!(
+                        "copy-{index}"
+                    )));
                     assert_eq!(tab.files.path(), "/var");
                     if index == 1 && !mixed {
                         assert_eq!(
@@ -200,16 +188,10 @@ fn drop_and_upload(cx: &mut TestAppContext, mixed: bool) {
                 assert!(copy.item.stamp.is_some() && copy.item.directory);
                 view.update(cx, |v, _| {
                     let tab = v.current_mut().unwrap();
-                    tab.files
-                        .record_outcome(rusterm_sftp_engine::CopyOutcome::Folder {
-                            name: "bundle".into(),
-                            files: 3,
-                            omitted: 1,
-                        });
-                    tab.finish_file(Listing {
-                        path: "/var/log".into(),
-                        entries: vec![],
-                        skipped: 0,
+                    tab.finish_copy(rusterm_sftp_engine::CopyOutcome::Folder {
+                        name: "bundle".into(),
+                        files: 3,
+                        omitted: 1,
                     });
                     assert_eq!(tab.files.path(), "/var");
                     assert_eq!(

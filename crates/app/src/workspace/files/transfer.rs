@@ -3,6 +3,8 @@ use rusterm_session::SessionId;
 use std::collections::{BTreeSet, VecDeque};
 
 mod explorer;
+#[cfg(test)]
+mod refresh_tests;
 pub(super) use explorer::DropReview;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,6 +57,7 @@ pub(super) struct Queue {
     completed: usize,
     folders: usize,
     nested_files: usize,
+    changed: bool,
     omitted: usize,
 }
 
@@ -87,7 +90,7 @@ impl Queue {
 }
 
 impl Browser {
-    pub(in crate::workspace) fn record_outcome(&mut self, outcome: CopyOutcome) {
+    fn record_outcome(&mut self, outcome: CopyOutcome) {
         match outcome {
             CopyOutcome::Copied => {}
             CopyOutcome::Folder {
@@ -233,25 +236,36 @@ impl Tab {
         self.request(path, action);
     }
 
-    pub(in crate::workspace) fn finish_file(
-        &mut self,
-        listing: impl Into<Option<Listing>>,
-    ) -> bool {
-        let listing = listing.into();
-        let refresh_failed = listing.is_none();
+    fn refresh_destination(&mut self, changed: bool) {
+        if changed && self.state.ready() {
+            self.files.after_copy = self.files.status.take();
+            self.request(self.files.path(), FileAction::Refresh);
+        }
+    }
+
+    pub(in crate::workspace) fn stop_copy(&mut self, error: Option<String>) {
+        let changed = self.files.queue.changed;
+        if let Some(error) = error {
+            self.files.failed(error);
+        } else {
+            self.files.cancelled();
+        }
+        self.refresh_destination(changed);
+    }
+
+    pub(in crate::workspace) fn finish_copy(&mut self, outcome: CopyOutcome) -> bool {
         let files = &mut self.files;
         let stopped = files.pending.as_ref().is_some_and(|t| t.is_cancelled());
+        files.queue.changed |= files.refresh_remote
+            && files.queue.upload_folder.is_none()
+            && outcome != CopyOutcome::Skipped;
+        files.record_outcome(outcome);
         files.activity.end(true, stopped);
         let reload = files.refresh_local;
-        let nested = files.queue.upload_folder.is_some();
-        if let Some(listing) = listing.filter(|_| !nested) {
-            files.loaded(listing);
-        } else {
-            files.pending = None;
-            files.pause = None;
-            files.progress = None;
-            files.status = Some(Notice::Complete);
-        }
+        files.pending = None;
+        files.pause = None;
+        files.progress = None;
+        files.status = Some(Notice::Complete);
         if !stopped && files.transfer && files.queue.current.is_some() {
             files.queue.completed += 1;
         }
@@ -276,15 +290,11 @@ impl Tab {
             } else if files.queue.renamed + files.queue.skipped > 0 {
                 files.status = Some(Notice::CopyCounts(files.queue.skipped, files.queue.renamed));
             }
-            if refresh_failed && !stopped {
-                files.status = files
-                    .status
-                    .take()
-                    .map(|n| Notice::RefreshNeeded(Box::new(n)));
-            }
+            let changed = files.queue.changed;
             files.queue = Queue::default();
             files.selected_local.clear();
             files.selected_remote.clear();
+            self.refresh_destination(changed);
             return reload;
         }
         self.next_copy();

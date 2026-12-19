@@ -523,7 +523,6 @@ async fn file_worker(
             None
         };
         let started = Instant::now();
-        let mut transfer_finished = false;
         let result = {
             let request = async {
                 // Use a single SFTP channel. Keep the low-level reader across folder hops
@@ -552,7 +551,8 @@ async fn file_worker(
                                     .is_ok();
                             }
                         })
-                        .await;
+                        .await
+                        .map(Event::Files);
                 }
                 reader = None;
                 let plan = if let FileAction::CopyFolder(copy) = &job.action {
@@ -624,19 +624,14 @@ async fn file_worker(
                         return fs
                             .list(path)
                             .await
+                            .map(Event::Files)
                             .map_err(|error| anyhow::anyhow!("{} {error}", tr::changed_refresh()));
                     }
                 };
                 if stop.is_cancelled() {
                     anyhow::bail!(tr::session_closed());
                 }
-                if outcome != rusterm_sftp_engine::CopyOutcome::Copied {
-                    tx.send(Event::TransferOutcome(outcome))
-                        .await
-                        .map_err(|_| anyhow::anyhow!(tr::tab_closed()))?;
-                }
-                transfer_finished = true;
-                fs.list(path).await
+                Ok(Event::TransferOutcome(outcome))
             };
             tokio::pin!(request);
             tokio::select! {
@@ -649,17 +644,15 @@ async fn file_worker(
             }
         };
         tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64, ok=result.is_ok(), "sftp_request");
-        if resuming || (transferring && !transfer_finished && result.is_err()) {
+        if resuming || (transferring && result.is_err()) {
             interrupted(journal, tx, true).await;
         }
         let event = match result {
-            Ok(list) => Event::Files(list),
+            Ok(event) => event,
             Err(error) => {
                 files = None;
                 reader = None;
-                if transfer_finished {
-                    Event::TransferRefreshFailed
-                } else if transferring && job.cancel.is_cancelled() {
+                if transferring && job.cancel.is_cancelled() {
                     Event::TransferCancelled
                 } else {
                     Event::FileError(format!("{error:#}"))

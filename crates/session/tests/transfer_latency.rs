@@ -205,7 +205,7 @@ async fn echoes(
                     assert!(count >= done && count <= total);
                     done = count;
                 }
-                Event::Files(_) if transferring => complete = true,
+                Event::TransferOutcome(_) if transferring => complete = true,
                 Event::FileError(error) => anyhow::bail!("transfer failed: {error}"),
                 _ => anyhow::bail!("unexpected event during echo"),
             }

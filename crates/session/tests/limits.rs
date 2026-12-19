@@ -90,7 +90,7 @@ impl Client {
         self.resume.notify_one();
         loop {
             match self.events.recv().await? {
-                Event::Files(_) => break,
+                Event::TransferOutcome(_) => break,
                 Event::Progress(Progress::Running { .. }) => {}
                 Event::FileError(error) => anyhow::bail!(error),
                 _ => anyhow::bail!("unexpected event during transfer"),
