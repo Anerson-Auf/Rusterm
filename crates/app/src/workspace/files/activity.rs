@@ -4,11 +4,13 @@ use std::collections::VecDeque;
 #[derive(Default)]
 pub(super) struct Activity {
     current: Option<Transfer>,
+    serial: u64,
     log: VecDeque<(Transfer, Outcome)>,
     pub history: bool,
 }
 
 struct Transfer {
+    serial: u64,
     name: String,
     route: String,
     upload: bool,
@@ -16,6 +18,7 @@ struct Transfer {
 
 enum Outcome {
     Complete,
+    Skipped,
     Stopped,
     Failed,
 }
@@ -47,7 +50,9 @@ impl Activity {
             ),
             _ => return,
         };
+        self.serial += 1;
         self.current = Some(Transfer {
+            serial: self.serial,
             name,
             route,
             upload,
@@ -55,15 +60,28 @@ impl Activity {
         self.history = false;
     }
 
+    pub fn skipped(&mut self) {
+        self.finish(Outcome::Skipped);
+    }
+
+    pub fn saved_as(&mut self, name: &str) {
+        if let Some(item) = &mut self.current {
+            item.name = name.to_owned();
+        }
+    }
+
     pub fn end(&mut self, success: bool, cancelled: bool) {
+        self.finish(if success {
+            Outcome::Complete
+        } else if cancelled {
+            Outcome::Stopped
+        } else {
+            Outcome::Failed
+        });
+    }
+
+    fn finish(&mut self, outcome: Outcome) {
         if let Some(item) = self.current.take() {
-            let outcome = if success {
-                Outcome::Complete
-            } else if cancelled {
-                Outcome::Stopped
-            } else {
-                Outcome::Failed
-            };
             self.log.push_front((item, outcome));
             self.log.truncate(100);
         }
@@ -213,39 +231,66 @@ impl Workspace {
         }
         if history {
             let height = activity.log.len().min(if short { 1 } else { 4 }) as f32 * 28.;
+            let id = tab.session.id;
+            let view = cx.entity();
             return panel.child(
-                column()
-                    .id(("transfer-log", tab.id))
-                    .h(px(height))
-                    .overflow_y_scroll()
-                    .children(activity.log.iter().map(|(item, outcome)| {
-                        let (label, color) = match outcome {
-                            Outcome::Complete => (tr::transfer_done(), scheme.success),
-                            Outcome::Stopped => (tr::transfer_cancelled(), scheme.muted),
-                            Outcome::Failed => (tr::transfer_error(), scheme.error),
+                uniform_list(
+                    ("transfer-log", tab.id),
+                    activity.log.len(),
+                    move |range, _, cx| {
+                        let Some(tab) = view.read(cx).current().filter(|tab| tab.session.id == id)
+                        else {
+                            return Vec::new();
                         };
-                        row()
-                            .px_2()
-                            .flex_shrink_0()
-                            .h(px(28.))
-                            .text_size(px(12.))
-                            .child(
-                                Icon::new(if item.upload {
-                                    IconName::ArrowUp
-                                } else {
-                                    IconName::ArrowDown
-                                })
-                                .small(),
-                            )
-                            .child(div().min_w_0().flex_1().truncate().child(item.name.clone()))
-                            .child(
-                                muted(cx)
-                                    .max_w(relative(0.52))
-                                    .truncate()
-                                    .text_color(rgb(color))
-                                    .child(label),
-                            )
-                    })),
+                        let scheme = colors(cx);
+                        range
+                            .filter_map(|index| {
+                                let (item, outcome) = tab.files.activity.log.get(index)?;
+                                let (label, color) = match outcome {
+                                    Outcome::Complete => (tr::transfer_done(), scheme.success),
+                                    Outcome::Skipped => (tr::transfer_skipped(), scheme.muted),
+                                    Outcome::Stopped => (tr::transfer_cancelled(), scheme.muted),
+                                    Outcome::Failed => (tr::transfer_error(), scheme.error),
+                                };
+                                Some(
+                                    row()
+                                        .id(SharedString::from(format!(
+                                            "transfer-{}-{}",
+                                            id.0, item.serial
+                                        )))
+                                        .test_support()
+                                        .px_2()
+                                        .flex_shrink_0()
+                                        .h(px(28.))
+                                        .text_size(px(12.))
+                                        .child(
+                                            Icon::new(if item.upload {
+                                                IconName::ArrowUp
+                                            } else {
+                                                IconName::ArrowDown
+                                            })
+                                            .small(),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .truncate()
+                                                .child(item.name.clone()),
+                                        )
+                                        .child(
+                                            muted(cx)
+                                                .max_w(relative(0.52))
+                                                .truncate()
+                                                .text_color(rgb(color))
+                                                .child(label),
+                                        ),
+                                )
+                            })
+                            .collect()
+                    },
+                )
+                .h(px(height)),
             );
         }
         let Some(item) = &activity.current else {
@@ -402,5 +447,27 @@ impl Workspace {
             );
         }
         panel
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Activity, FileAction, Outcome};
+
+    #[test]
+    fn history_records_skips_and_the_actual_saved_name() {
+        let mut activity = Activity::default();
+        let file = FileAction::Download("notes".into(), "out".into());
+        activity.begin("/var", &file);
+        activity.skipped();
+        activity.end(true, false);
+        assert!(matches!(activity.log[0].1, Outcome::Skipped));
+        activity.begin("/var", &file);
+        activity.saved_as("notes (1)");
+        activity.end(true, false);
+        assert_eq!(activity.log.len(), 2);
+        assert_eq!(activity.log[0].0.name, "notes (1)");
+        assert!(matches!(activity.log[0].1, Outcome::Complete));
+        assert!(matches!(activity.log[1].1, Outcome::Skipped));
     }
 }

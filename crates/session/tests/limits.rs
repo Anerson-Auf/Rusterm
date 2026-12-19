@@ -50,6 +50,7 @@ impl Client {
         let dir = tempfile::tempdir()?;
         tab.files
             .send(Job {
+                conflict: Default::default(),
                 pause: Some(pause.clone()),
                 directory: "/".into(),
                 action: FileAction::Download("payload.bin".into(), dir.path().to_owned()),

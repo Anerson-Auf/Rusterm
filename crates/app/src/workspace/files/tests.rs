@@ -323,6 +323,7 @@ fn remote_writes_invalidate_previews_even_if_refresh_fails(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppContext) {
+    let _language = crate::workspace::tests::lock_language();
     init(cx);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -379,6 +380,20 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             w.click("together", cx);
             w.render_frame(cx);
             assert!(view.read(cx).current().unwrap().screen.size().cols < wide);
+            assert_eq!(
+                view.read(cx).current().unwrap().files.conflict,
+                super::Conflict::Stop
+            );
+            w.click("conflict-options", cx);
+            w.render_frame(cx);
+            assert!(w.find("conflict-both").bounds().right() <= px(width));
+            w.click("conflict-both", cx);
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx).current().unwrap().files.conflict,
+                super::Conflict::KeepBoth
+            );
+            assert!(w.find_all("conflict-both").is_empty());
             if width > 900. {
                 let before = w.find("local-pane").bounds();
                 let origin = w.find("files-divider").bounds().center();
@@ -397,6 +412,14 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
             assert_eq!(view.read(cx).current().unwrap().screen.size().cols, wide);
             w.click("files", cx);
             w.render_frame(cx);
+            w.click("conflict-options", cx);
+            w.render_frame(cx);
+            w.click("conflict-skip", cx);
+            w.render_frame(cx);
+            assert_eq!(
+                view.read(cx).current().unwrap().files.conflict,
+                super::Conflict::Skip
+            );
             let local = SharedString::from(format!("{id}-local-local-0"));
             let remote = SharedString::from(format!("{id}-remote-server-0"));
             if upload {
@@ -509,6 +532,29 @@ fn paired_panes_keep_both_paths_and_dispatch_dragged_files(cx: &mut TestAppConte
                 let files = &view.read(cx).current().unwrap().files;
                 assert!(!view.read(cx).file_layout.collapsed() && files.activity.history);
                 assert_eq!(files.path(), "/srv/agent");
+                view.update(cx, |this, cx| {
+                    let activity = &mut this.current_mut().unwrap().files.activity;
+                    for i in 0..110 {
+                        let file = super::FileAction::Download(format!("file-{i}"), "out".into());
+                        activity.begin("/var", &file);
+                        activity.skipped();
+                    }
+                    activity.history = true;
+                    cx.notify();
+                });
+                w.render_frame(cx);
+                let key = |n: usize| SharedString::from(format!("transfer-{id}-{n}"));
+                assert!(w.find(key(111)).visible());
+                assert!(w.find_all(key(12)).is_empty());
+                w.scroll(
+                    key(111),
+                    gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-4000.))),
+                    cx,
+                );
+                w.render_frame(cx);
+                assert!(w.find_all(key(111)).is_empty());
+                assert!(w.find(key(12)).visible());
+                assert!(w.find_all(key(11)).is_empty());
             } else {
                 view.update(cx, |this, _| {
                     let files = &mut this.current_mut().unwrap().files;

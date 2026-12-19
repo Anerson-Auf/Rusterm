@@ -121,7 +121,10 @@ impl Workspace {
             .min_w_0()
             .flex_1()
             .bg(rgb(colors(cx).palette.panel))
-            .when(paired, |d| d.child(self.transfer_buttons(files, cx)));
+            .child(self.transfer_buttons(files, paired, cx))
+            .when(files.choosing_conflict && !files.busy(), |d| {
+                d.child(self.conflict_buttons(files, cx))
+            });
         let mut panes = row().flex_1().items_stretch().min_h_0().gap_0();
         let width = if paired { space / 2. } else { space };
         if let Some(review) = &files.drop_review {

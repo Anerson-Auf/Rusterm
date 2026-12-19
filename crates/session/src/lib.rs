@@ -64,6 +64,7 @@ pub struct Job {
     pub action: FileAction,
     pub cancel: CancellationToken,
     pub pause: Option<Pause>,
+    pub conflict: rusterm_sftp_engine::Conflict,
 }
 
 pub use rusterm_transfer::{Pause, Progress};
@@ -76,6 +77,7 @@ pub enum Event {
     Files(Listing),
     Progress(Progress),
     TransferCancelled,
+    TransferOutcome(rusterm_sftp_engine::CopyOutcome),
     FileError(String),
 }
 

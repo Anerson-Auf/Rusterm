@@ -316,13 +316,14 @@ async fn file_worker(
                     pause: job.pause.as_ref(),
                 };
                 let path = &job.directory;
-                match job.action {
+                let outcome = match job.action {
                     FileAction::List | FileAction::Refresh => unreachable!(),
                     FileAction::Upload(source) => {
-                        fs.upload(path, &source, &job.cancel, progress).await?
+                        fs.upload(path, &source, &job.cancel, job.conflict, progress)
+                            .await?
                     }
                     FileAction::Download(name, dest) => {
-                        fs.download(path, &name, &dest, &job.cancel, progress)
+                        fs.download(path, &name, &dest, &job.cancel, job.conflict, progress)
                             .await?
                     }
                     FileAction::Change(action) => {
@@ -335,9 +336,14 @@ async fn file_worker(
                             .await
                             .map_err(|error| anyhow::anyhow!("{} {error}", tr::changed_refresh()));
                     }
-                }
+                };
                 if stop.is_cancelled() {
                     anyhow::bail!(tr::session_closed());
+                }
+                if outcome != rusterm_sftp_engine::CopyOutcome::Copied {
+                    tx.send(Event::TransferOutcome(outcome))
+                        .await
+                        .map_err(|_| anyhow::anyhow!(tr::tab_closed()))?;
                 }
                 fs.list(path).await
             };
