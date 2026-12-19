@@ -4,7 +4,7 @@ use gpui_kit::component::input::InputEvent;
 #[cfg(test)]
 mod tests;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
 struct Options {
     by_size: bool,
     reverse: bool,
@@ -25,19 +25,109 @@ impl Source {
     }
 }
 
+const INDEX_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Default)]
+struct Names(std::sync::OnceLock<Option<NameIndex>>);
+
+struct NameIndex {
+    text: String,
+    offsets: Vec<u32>,
+}
+
+impl NameIndex {
+    fn build(entries: &[Entry]) -> Option<Self> {
+        let count = entries.len() + 1;
+        let budget = INDEX_BYTES.checked_sub(count.checked_mul(size_of::<u32>())?)?;
+        let bytes = entries.iter().try_fold(0usize, |n, e| {
+            let next = n + e.name.len();
+            (next <= budget).then_some(next)
+        })?;
+        let mut text = String::with_capacity(bytes);
+        let mut offsets = Vec::with_capacity(count);
+        offsets.push(0);
+        for entry in entries {
+            if entry.name.is_ascii() {
+                let start = text.len();
+                text.push_str(&entry.name);
+                text[start..].make_ascii_lowercase();
+            } else {
+                text.push_str(&entry.name.to_lowercase());
+            }
+            if text.capacity() > budget {
+                return None;
+            }
+            offsets.push(text.len() as u32);
+        }
+        Some(Self { text, offsets })
+    }
+
+    fn get(&self, index: usize) -> &str {
+        &self.text[self.offsets[index] as usize..self.offsets[index + 1] as usize]
+    }
+}
+
+struct Matches {
+    options: Options,
+    needle: String,
+    rows: Vec<usize>,
+}
+
+impl Names {
+    fn search(
+        &self,
+        entries: &[Entry],
+        options: Options,
+        query: &str,
+        previous: Option<&Matches>,
+    ) -> Matches {
+        let needle = query.trim().to_lowercase();
+        let names = if needle.is_empty() {
+            None
+        } else {
+            self.0.get_or_init(|| NameIndex::build(entries)).as_ref()
+        };
+        let mut scratch = String::new();
+        let matches = |&i: &usize| {
+            let entry = &entries[i];
+            if options.hide && entry.hidden {
+                return false;
+            }
+            if needle.is_empty() {
+                return true;
+            }
+            if let Some(names) = names {
+                return names.get(i).contains(&needle);
+            }
+            if entry.name.is_ascii() {
+                scratch.clear();
+                scratch.push_str(&entry.name);
+                scratch.make_ascii_lowercase();
+                scratch.contains(&needle)
+            } else {
+                entry.name.to_lowercase().contains(&needle)
+            }
+        };
+        // A narrower query preserves the order of the last completed result.
+        let rows = if let Some(last) =
+            previous.filter(|last| last.options == options && needle.contains(&last.needle))
+        {
+            last.rows.iter().copied().filter(matches).collect()
+        } else {
+            let mut rows: Vec<_> = (0..entries.len()).filter(matches).collect();
+            options.sort(entries, &mut rows);
+            rows
+        };
+        Matches {
+            options,
+            needle,
+            rows,
+        }
+    }
+}
+
 impl Options {
-    fn rows(self, entries: &[Entry], needle: &str) -> Vec<usize> {
-        let needle = needle.trim().to_lowercase();
-        let mut rows = entries
-            .iter()
-            .enumerate()
-            .filter_map(|(i, entry)| {
-                if self.hide && entry.hidden {
-                    return None;
-                }
-                (needle.is_empty() || entry.name.to_lowercase().contains(&needle)).then_some(i)
-            })
-            .collect::<Vec<_>>();
+    fn sort(self, entries: &[Entry], rows: &mut [usize]) {
         if self.by_size || self.reverse {
             rows.sort_unstable_by(|&a, &b| {
                 let (a, b) = (&entries[a], &entries[b]);
@@ -54,14 +144,14 @@ impl Options {
                 })
             });
         }
-        rows
     }
 }
 
 pub(super) struct Filter {
     input: Entity<InputState>,
     options: Options,
-    rows: Option<Vec<usize>>,
+    names: Arc<Names>,
+    result: Option<Arc<Matches>>,
     pub scroll: UniformListScrollHandle,
     task: Option<Task<()>>,
     revision: u64,
@@ -84,7 +174,8 @@ impl Filter {
         Self {
             input,
             options: Options::default(),
-            rows: None,
+            names: Arc::default(),
+            result: None,
             scroll: UniformListScrollHandle::default(),
             task: None,
             revision: 0,
@@ -94,11 +185,13 @@ impl Filter {
     }
 
     fn count(&self, len: usize) -> usize {
-        self.rows.as_ref().map_or(len, Vec::len)
+        self.result.as_ref().map_or(len, |r| r.rows.len())
     }
 
     fn item(&self, i: usize) -> Option<usize> {
-        self.rows.as_ref().map_or(Some(i), |r| r.get(i).copied())
+        self.result
+            .as_ref()
+            .map_or(Some(i), |r| r.rows.get(i).copied())
     }
 }
 
@@ -156,8 +249,11 @@ impl Browser {
             }
         };
         let matches = |e: &Entry| e.directory == directory && e.name == name;
-        if let Some(rows) = self.filter(side).and_then(|f| f.rows.as_deref()) {
-            rows.iter().any(|&i| entries.get(i).is_some_and(matches))
+        if let Some(result) = self.filter(side).and_then(|f| f.result.as_deref()) {
+            result
+                .rows
+                .iter()
+                .any(|&i| entries.get(i).is_some_and(matches))
         } else {
             entries.iter().any(matches)
         }
@@ -216,30 +312,32 @@ impl Tab {
         let revision = filter.revision;
         filter.task = None;
         filter.busy = false;
-        if !preserve {
+        if preserve {
+            filter.names = Arc::default();
+            filter.result = None;
+        } else {
             filter.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
         cx.notify();
         if needle.trim().is_empty() && !options.hide && !options.reverse && !options.by_size {
-            filter.rows = None;
+            filter.result = None;
             return;
         }
-        if preserve {
-            filter.rows = None;
-        }
         filter.busy = true;
-        let work = cx
-            .background_executor()
-            .spawn(async move { options.rows(source.entries(), &needle) });
+        let names = filter.names.clone();
+        let previous = filter.result.clone();
+        let work = cx.background_executor().spawn(async move {
+            names.search(source.entries(), options, &needle, previous.as_deref())
+        });
         filter.task = Some(cx.spawn(async move |view, cx| {
-            let rows = work.await;
+            let result = work.await;
             let _ = view.update(cx, |this, cx| {
                 if let Some(tab) = this.tabs.iter_mut().find(|t| t.session.id == id)
                     && let Some(filter) = tab.files.filter_slot(side)
                     && filter.input.entity_id() == entity
                     && filter.revision == revision
                 {
-                    filter.rows = Some(rows);
+                    filter.result = Some(Arc::new(result));
                     filter.busy = false;
                     cx.notify();
                 }
