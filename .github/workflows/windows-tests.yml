@@ -1,0 +1,53 @@
+name: Windows tests
+
+on:
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'packaging/windows/**'
+      - '.cargo/**'
+      - 'rust-toolchain*'
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/windows-tests.yml
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'packaging/windows/**'
+      - '.cargo/**'
+      - 'rust-toolchain*'
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/windows-tests.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RUST_TEST_THREADS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test libraries and loopback servers
+        run: cargo test --locked --workspace --exclude app
+      - name: Test the desktop workspace
+        run: cargo test --locked -p app --bin app
+      - name: Check signed updates and rollback with disposable keys
+        run: 'cargo test --locked -p app --bin app updates:: -- --ignored --test-threads=1'
+      - name: Confirm that only offline devices are retried
+        run: cargo test --locked -p rusterm-session --test loopback only_offline_devices_return_in_the_next_round -- --ignored --exact
