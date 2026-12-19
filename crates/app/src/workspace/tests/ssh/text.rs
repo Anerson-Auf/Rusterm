@@ -14,6 +14,7 @@ use std::{
 pub(crate) struct State {
     pub files: HashMap<String, (Vec<u8>, u32)>,
     pub race: Option<Vec<u8>>,
+    pub read_bytes: usize,
     pub posix: bool,
     pub replaced: usize,
     pub ptys: usize,
@@ -150,16 +151,15 @@ impl russh_sftp::server::Handler for Disk {
         offset: u64,
         len: u32,
     ) -> Result<Data, StatusCode> {
-        let s = self.0.lock().unwrap();
+        let mut s = self.0.lock().unwrap();
         let bytes = &s.files[path(&h)].0;
         let at = offset as usize;
         if at >= bytes.len() {
             return Err(StatusCode::Eof);
         }
-        Ok(Data {
-            id,
-            data: bytes[at..bytes.len().min(at + len as usize)].to_vec(),
-        })
+        let data = bytes[at..bytes.len().min(at + len as usize)].to_vec();
+        s.read_bytes += data.len();
+        Ok(Data { id, data })
     }
     async fn write(
         &mut self,

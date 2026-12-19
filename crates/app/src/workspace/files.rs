@@ -10,6 +10,7 @@ mod history;
 mod layout;
 mod local;
 mod location;
+pub(super) mod logs;
 mod recovery;
 #[cfg(test)]
 mod tests;
@@ -210,6 +211,7 @@ impl Browser {
             }
             FileAction::Refresh
             | FileAction::Download(..)
+            | FileAction::ReadLog { .. }
             | FileAction::CopyFolder(FolderCopy {
                 direction: Direction::Download,
                 ..

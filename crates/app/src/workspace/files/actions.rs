@@ -372,7 +372,11 @@ impl Workspace {
                             r.child(
                                 Button::new("remote-edit-text")
                                     .small()
-                                    .label(tr::text_edit())
+                                    .label(if draft.item.as_ref().is_some_and(logs::large) {
+                                        tr::log_view()
+                                    } else {
+                                        tr::text_edit()
+                                    })
                                     .on_click(
                                         cx.listener(|this, _, w, cx| this.edit_remote_text(w, cx)),
                                     ),

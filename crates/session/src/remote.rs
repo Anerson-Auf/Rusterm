@@ -406,6 +406,33 @@ async fn file_worker(
             let _ = reply.send(result);
             continue;
         }
+        if let FileAction::ReadLog {
+            name,
+            position,
+            mut reply,
+        } = job.action
+        {
+            reader = None;
+            let result = tokio::select! {
+                biased;
+                _ = stop.cancelled() => return,
+                _ = reply.closed() => None,
+                _ = job.cancel.cancelled() => Some(Err(anyhow::anyhow!(tr::transfer_cancelled()))),
+                result = async {
+                    if files.is_none() {
+                        files = Some(open_files().await?);
+                    }
+                    files.as_ref().unwrap().log_page(&job.directory, &name, position).await
+                } => Some(result),
+            };
+            if !matches!(result, Some(Ok(_))) {
+                files = None;
+            }
+            if let Some(result) = result {
+                let _ = reply.send(result);
+            }
+            continue;
+        }
         if let FileAction::ReviewTransfer {
             item,
             forget,
@@ -518,7 +545,8 @@ async fn file_worker(
                 };
                 let path = &job.directory;
                 let outcome = match job.action {
-                    FileAction::List
+                    FileAction::ReadLog { .. }
+                    | FileAction::List
                     | FileAction::Refresh
                     | FileAction::Text { .. }
                     | FileAction::ReviewTransfer { .. } => {

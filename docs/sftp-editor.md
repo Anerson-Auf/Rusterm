@@ -11,3 +11,9 @@ Rusterm compares the original content and metadata before writing. It creates an
 After staging, Rusterm compares the original file again. If it has changed, choose Reload to discard local edits or use Save as to keep both versions. Replacement uses the [OpenSSH POSIX rename extension](https://github.com/openssh/openssh-portable/blob/master/PROTOCOL). If the server lacks that extension, use Save as. New copies use mode 0600 and standard SFTP rename.
 
 The last comparison and rename are separate requests. Another writer can still race the rename. Use a separate copy when edits may overlap. Replacement creates a new file, so hard links, extended attributes and ACLs may differ. If the connection drops during a save, check the destination and any leftover `.rusterm-*.part` file before retrying.
+
+## Read large logs
+
+For files larger than 256 KiB, choose View log from the remote file menu. Rusterm reads the last 64 KiB first. Use Home and End to read the beginning or end, Page Up and Page Down to read adjacent blocks, and F5 to fetch the latest output. Escape closes the viewer. The byte range is zero-based and excludes its upper bound.
+
+The viewer is read-only. Scroll within each block to see its lines. Long lines may span blocks. Block boundaries preserve UTF-8 characters and CRLF pairs. If a read fails, the last loaded block stays visible. After a truncation or rotation, request the latest block again.

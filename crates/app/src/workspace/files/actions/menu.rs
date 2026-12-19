@@ -128,6 +128,11 @@ impl Workspace {
             let item = |label, action| {
                 let target = target.clone();
                 let owner = owner.clone();
+                let label = if matches!(action, Action::Edit) && logs::large(&target.entry) {
+                    tr::log_view()
+                } else {
+                    label
+                };
                 PopupMenuItem::new(label).on_click(move |_, w, cx| {
                     let _ = owner.update(cx, |view, cx| target.perform(action, view, w, cx));
                 })

@@ -68,6 +68,10 @@ impl Workspace {
         if self.text_editor.is_some() || entry.directory {
             return;
         }
+        if logs::large(&entry) {
+            self.open_log(directory, entry.name, w, cx);
+            return;
+        }
         self.text_editor = Some(Editor {
             session: tab.session.id,
             directory,
