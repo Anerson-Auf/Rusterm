@@ -508,10 +508,13 @@ impl Workspace {
                                                     tr::remove_queued(),
                                                 )
                                                 .on_click(cx.listener(move |v, _, _, cx| {
+                                                    let runtime = v.runtime.clone();
                                                     if let Some(t) = v
                                                         .current_mut()
                                                         .filter(|t| t.session.id == id)
-                                                        && t.files.queue.remove_waiting(&name)
+                                                        && t.files.queue.remove_waiting(
+                                                            &name, &t.files.path(), &runtime,
+                                                        )
                                                     {
                                                         cx.notify();
                                                     }

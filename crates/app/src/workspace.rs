@@ -559,7 +559,7 @@ impl Workspace {
                                 tab.error = state.message().map(String::from);
                                 tab.files.layout = files::Layout::Terminal;
                                 tab.files.set_interrupted(vec![]);
-                                tab.files.cancel();
+                                tab.files.disconnect();
                             }
                             tab.state = state;
                             if tab.state.ready() {
@@ -684,7 +684,7 @@ impl Workspace {
                     tab.trust = None;
                     tab.challenge = None;
                     tab.files.layout = files::Layout::Terminal;
-                    tab.files.cancel();
+                    tab.files.disconnect();
                     cx.notify();
                 }
             });

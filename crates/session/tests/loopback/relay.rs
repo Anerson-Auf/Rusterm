@@ -60,6 +60,43 @@ fn seed(disk: &Mutex<folders::Disk>, n: usize) -> Entry {
 }
 
 #[tokio::test]
+async fn waiting_upload_checks_the_source_and_destination_on_reopen() -> anyhow::Result<()> {
+    use rusterm_sftp_engine::recovery::{Journal, QueuedFile, Waiting};
+    let (ssh, disk) = peer(false).await?;
+    let files = Files::connect(&ssh).await?;
+    let cancel = CancellationToken::new();
+    let dir = tempfile::tempdir()?;
+    let journal = Journal::new(dir.path().join("jobs"), cancel.clone());
+    let mut queue = Vec::new();
+    for name in ["waiting", "changed"] {
+        let local = dir.path().join(name);
+        std::fs::write(&local, b"saved")?;
+        queue.push(QueuedFile {
+            upload: true,
+            local,
+            remote: format!("/{name}"),
+            source: None,
+        });
+    }
+    let waiting = Waiting::new(queue);
+    waiting.advance(&journal, "/active".into()).await?;
+    drop(waiting);
+    let list = journal.list().await?;
+    assert_eq!(list.len(), 2);
+    let ready = list.iter().find(|r| r.remote == "/waiting").unwrap();
+    let changed = list.iter().find(|r| r.remote == "/changed").unwrap();
+    std::fs::write(&changed.local, b"new contents")?;
+    assert!(!files.inspect(&journal, changed).await?.can_resume(changed));
+    assert!(files.resume(&journal, changed, &cancel, |_, _| {}).await.is_err());
+    assert!(files.inspect(&journal, ready).await?.can_resume(ready));
+    files.resume(&journal, ready, &cancel, |_, _| {}).await?;
+    assert_eq!(disk.lock().unwrap().files[b"/waiting".as_slice()], b"saved");
+    assert_eq!(journal.list().await?, [changed.clone()]);
+    assert!(files.resume(&journal, ready, &cancel, |_, _| {}).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn relay_checks_both_ends_and_never_replaces_a_file() -> anyhow::Result<()> {
     timeout(Duration::from_secs(20), async {
         let (a, source) = peer(false).await?;

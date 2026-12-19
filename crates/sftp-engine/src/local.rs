@@ -123,6 +123,10 @@ impl UploadSource {
         }
     }
 
+    pub fn expected(&self) -> Option<(u64, SystemTime)> {
+        self.expected
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

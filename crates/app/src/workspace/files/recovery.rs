@@ -62,6 +62,7 @@ impl Workspace {
         let cancel = CancellationToken::new();
         let (reply, rx) = tokio::sync::oneshot::channel();
         let job = Job {
+            waiting: None,
             directory: files.path(),
             action: FileAction::ReviewTransfer {
                 item: Box::new(item),
@@ -137,6 +138,7 @@ impl Workspace {
                             format!("{remote}  →  {local}")
                         };
                         let detail = match checked {
+                            None if item.waiting() => format!("{}  {}", pretty(item.total), tr::filter_waiting()),
                             None => format!("{}  {}", pretty(item.total), item.part_name()),
                             Some(s) => {
                                 let size = |n: Option<u64>| {

@@ -13,7 +13,9 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+mod queue;
 mod resume;
+pub use queue::{QueuedFile, Waiting};
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +25,8 @@ const MAX_RECORD: u64 = 128 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct Interrupted {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    queue: Option<String>,
     pub upload: bool,
     pub local: PathBuf,
     pub remote: String,
@@ -35,6 +39,10 @@ impl Interrupted {
         &self.id
     }
 
+    pub fn waiting(&self) -> bool {
+        self.queue.is_some()
+    }
+
     pub fn part_name(&self) -> String {
         format!(".rusterm-{}.part", self.id)
     }
@@ -45,6 +53,13 @@ impl Interrupted {
             tr::item_changed()
         );
         ensure!(local::absolute(&self.local), tr::local_root());
+        if let Some(id) = &self.queue {
+            ensure!(Uuid::parse_str(id)?.to_string() == *id, tr::invalid_file());
+            ensure!(
+                self.local.file_name().and_then(|s| s.to_str()) == self.remote.rsplit('/').next(),
+                tr::invalid_file()
+            );
+        }
         local_name(
             self.local
                 .file_name()
@@ -89,8 +104,7 @@ pub struct Journal {
 // Keep the lock across both verification and publication. A second tab or
 // process must not append to, forget, or offer the same live transfer.
 pub(super) struct Pending {
-    _lock: File,
-    path: PathBuf,
+    lock: queue::Lock,
     pub(super) entry: Interrupted,
     stop: CancellationToken,
 }
@@ -101,8 +115,7 @@ impl Pending {
     }
 
     pub(super) async fn finish(self) -> Result<()> {
-        tokio::fs::remove_file(&self.path).await?;
-        Ok(())
+        self.lock.finish().await
     }
 }
 
@@ -123,6 +136,7 @@ impl Journal {
         tokio::task::spawn_blocking(move || {
             let entry = Interrupted {
                 id: Uuid::new_v4().to_string(),
+                queue: None,
                 upload,
                 local,
                 remote,
@@ -144,8 +158,7 @@ impl Journal {
             file.as_file().try_lock()?;
             let lock = file.persist_noclobber(&path)?;
             Ok(Pending {
-                _lock: lock,
-                path,
+                lock: queue::Lock::Single(lock, path),
                 entry,
                 stop: journal.stop,
             })
@@ -169,12 +182,11 @@ impl Journal {
             serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!(tr::invalid_file()))?;
         entry.validate()?;
         ensure!(
-            path == self.root.join(format!("{}.json", entry.id)),
+            !entry.waiting() && path == self.root.join(format!("{}.json", entry.id)),
             tr::item_changed()
         );
         Ok(Pending {
-            _lock: file,
-            path,
+            lock: queue::Lock::Single(file, path),
             entry,
             stop: self.stop.clone(),
         })
@@ -193,6 +205,12 @@ impl Journal {
             );
             for item in fs::read_dir(&journal.root)? {
                 let path = item?.path();
+                if path.extension().is_some_and(|s| s == "queue") {
+                    if let Ok(pending) = queue::list(path) {
+                        rows.extend(pending);
+                    }
+                    continue;
+                }
                 if path.extension().is_some_and(|s| s == "json")
                     && let Ok(row) = journal.read(path)
                 {
@@ -207,6 +225,12 @@ impl Journal {
 
     async fn acquire(&self, row: &Interrupted) -> Result<Pending> {
         row.validate()?;
+        if row.waiting() {
+            let root = self.root.clone();
+            let stop = self.stop.clone();
+            let row = row.clone();
+            return tokio::task::spawn_blocking(move || queue::read(root, &row, stop)).await?;
+        }
         let path = self.root.join(format!("{}.json", row.id));
         let journal = self.clone();
         let pending = tokio::task::spawn_blocking(move || journal.read(path)).await??;

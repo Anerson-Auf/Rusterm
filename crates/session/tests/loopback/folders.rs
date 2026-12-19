@@ -72,6 +72,7 @@ async fn successful_upload_survives_a_denied_directory_refresh() -> anyhow::Resu
     fs::write(&local, b"saved")?;
     let send = |action| {
         tab.files.send(Job {
+            waiting: None,
             directory: "/inbox".into(),
             action,
             pause: None,
@@ -163,6 +164,7 @@ async fn exercise() -> anyhow::Result<()> {
         };
         tab.files
             .send(Job {
+                waiting: None,
                 directory: "/".into(),
                 action: FileAction::CopyFolder(copy),
                 pause: Some(Default::default()),

@@ -99,6 +99,7 @@ struct FolderQuery {
 }
 
 pub struct Job {
+    pub waiting: Option<rusterm_sftp_engine::recovery::Waiting>,
     pub directory: String,
     pub action: FileAction,
     pub cancel: CancellationToken,

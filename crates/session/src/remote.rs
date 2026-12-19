@@ -490,6 +490,18 @@ async fn file_worker(
             let _ = reply.send(result);
             continue;
         }
+        if let (Some(waiting), Some(store)) = (&job.waiting, journal) {
+            let name = match &job.action {
+                FileAction::Upload(source) => source.name().ok(),
+                FileAction::Download(name, _) => Some(name.as_str()),
+                _ => None,
+            };
+            let remote = name.and_then(|n| rusterm_sftp_engine::join(&job.directory, n).ok());
+            if let Err(error) = waiting.advance(store, remote.unwrap_or_default()).await {
+                let _ = tx.send(Event::FileError(error.to_string())).await;
+                continue;
+            }
+        }
         let resuming = matches!(job.action, FileAction::Resume(_));
         let peer = match &job.action {
             FileAction::Relay(transfer) => Some(&transfer.peer),
@@ -513,6 +525,10 @@ async fn file_worker(
                 })=>slot
             };
             let Some(slot) = slot else {
+                if job.cancel.is_cancelled() && !stop.is_cancelled()
+                    && let Some(waiting) = job.waiting {
+                    let _ = waiting.discard().await;
+                }
                 if tx.send(Event::TransferCancelled).await.is_err() {
                     return;
                 }
@@ -644,6 +660,11 @@ async fn file_worker(
             }
         };
         tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64, ok=result.is_ok(), "sftp_request");
+        if job.cancel.is_cancelled() && !stop.is_cancelled()
+            && let Some(waiting) = job.waiting
+        {
+            let _ = waiting.discard().await;
+        }
         if resuming || (transferring && result.is_err()) {
             interrupted(journal, tx, true).await;
         }

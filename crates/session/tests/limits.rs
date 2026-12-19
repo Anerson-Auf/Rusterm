@@ -50,6 +50,7 @@ impl Client {
         let dir = tempfile::tempdir()?;
         tab.files
             .send(Job {
+                waiting: None,
                 conflict: Default::default(),
                 pause: Some(pause.clone()),
                 directory: "/".into(),
