@@ -5,6 +5,7 @@ use std::{collections::HashSet, fs};
 
 #[derive(Default)]
 pub(super) struct Disk {
+    pub cut: Option<std::net::TcpStream>,
     pub dirs: HashSet<Vec<u8>>,
     pub files: HashMap<Vec<u8>, Vec<u8>>,
 }

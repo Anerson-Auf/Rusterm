@@ -26,6 +26,8 @@ use tokio::sync::watch;
 use tokio_util::bytes::Bytes;
 
 mod profiles;
+mod relay;
+pub use relay::{Relay, SftpPeer};
 mod remote;
 
 use async_channel::{Receiver, Sender, bounded};
@@ -77,6 +79,7 @@ pub enum FileAction {
     Download(String, PathBuf),
     CopyFolder(rusterm_sftp_engine::FolderCopy),
     Resume(Box<Interrupted>),
+    Relay(Box<Relay>),
     ReviewTransfer {
         item: Box<Interrupted>,
         forget: bool,
@@ -105,6 +108,7 @@ pub enum Event {
     State(SessionState),
     Output(Bytes),
     FilePage(Listing),
+    DirectoryChanged(String),
     Files(Listing),
     Progress(Progress),
     TransferCancelled,

@@ -198,7 +198,7 @@ pub(super) async fn run(
         None
     };
     let session = Arc::new(session);
-    link.attach(&session, path, shell.is_some());
+    link.attach(&session, path, shell.is_some(), &tx);
     if tx.send(Event::State(SessionState::Ready)).await.is_err() {
         return Ok(DisconnectReason::User);
     }
@@ -271,6 +271,7 @@ struct Monitor<'a> {
     permit: Option<Permit<'static>>,
     meter: Meter,
     key: &'a str,
+    peer: Option<&'a str>,
     tx: &'a Sender<Event>,
     cancel: &'a CancellationToken,
     pause: Option<&'a Pause>,
@@ -304,7 +305,7 @@ impl rusterm_sftp_engine::Monitor for Monitor<'_> {
         pause.until_resumed().await;
         self.permit = Some(
             TRANSFERS
-                .acquire(self.key, self.cancel, || {
+                .acquire_for(self.key, self.peer, self.cancel, || {
                     let _ = self.tx.try_send(Event::Progress(Progress::Waiting));
                 })
                 .await
@@ -463,16 +464,24 @@ async fn file_worker(
             continue;
         }
         let resuming = matches!(job.action, FileAction::Resume(_));
+        let peer = match &job.action {
+            FileAction::Relay(transfer) => Some(&transfer.peer),
+            _ => None,
+        };
+        let fingerprint = peer.and_then(SftpPeer::fingerprint);
         let transferring = resuming
+            || peer.is_some()
             || matches!(
                 job.action,
                 FileAction::Upload(_) | FileAction::Download(..) | FileAction::CopyFolder(_)
             );
         let permit = if transferring {
+            let destination_stop = peer.map_or(stop, |p| &p.stop);
             let slot = tokio::select! {
                 biased;
                 _=stop.cancelled()=>return,
-                slot=TRANSFERS.acquire(session.host_fingerprint(), &job.cancel, ||{
+                _ = destination_stop.cancelled(), if peer.is_some() => None,
+                slot = TRANSFERS.acquire_for(session.host_fingerprint(), fingerprint.as_deref(), &job.cancel, || {
                     let _=tx.try_send(Event::Progress(Progress::Waiting));
                 })=>slot
             };
@@ -532,6 +541,7 @@ async fn file_worker(
                     permit,
                     meter: Meter::default(),
                     key: session.host_fingerprint(),
+                    peer: fingerprint.as_deref(),
                     tx,
                     cancel: &job.cancel,
                     pause: job.pause.as_ref(),
@@ -554,6 +564,11 @@ async fn file_worker(
                             progress,
                         )
                         .await?
+                    }
+                    FileAction::Relay(relay) => {
+                        relay
+                            .run(fs, path, &job.cancel, job.conflict, progress)
+                            .await?
                     }
                     FileAction::Upload(source) => {
                         fs.upload(path, &source, &job.cancel, job.conflict, progress)

@@ -25,6 +25,7 @@ pub mod local;
 mod properties;
 pub use properties::Properties;
 pub mod recovery;
+mod relay;
 mod tree;
 pub use change::{Change, local_name};
 pub use directory::DirectoryReader;

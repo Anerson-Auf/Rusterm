@@ -415,6 +415,12 @@ labels! {
     folder_name: "Folder name", "Имя папки";
     transfer_done: "Transfer complete", "Передача завершена";
     sftp_unavailable: "SFTP unavailable. Reconnect to the server.", "SFTP недоступен. Переподключись к серверу.";
+    relay_permissions: "Could not create a private file on the destination server.", "Не удалось создать файл с доступом только для владельца на сервере назначения.";
+    relay_file: "Copy to another server", "Копировать на другой сервер";
+    relay_hint: "Open the destination folder in another SFTP tab.", "Открой папку назначения в другой вкладке SFTP.";
+    relay_changed: "The destination tab changed. Select a folder again.", "Вкладка назначения изменилась. Выбери папку заново.";
+    relay_source: "From", "Откуда";
+    relay_target: "To", "Куда";
     upload_file: "Upload file", "Загрузить файл";
     folder: "Folder", "Папка";
     create_folder: "Create folder", "Создать папку";

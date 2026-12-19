@@ -14,6 +14,8 @@ use tokio::{net::TcpListener, time::timeout};
 
 #[path = "loopback/folders.rs"]
 mod folders;
+#[path = "loopback/relay.rs"]
+mod relay;
 use std::sync::Mutex;
 
 #[derive(Default)]
@@ -267,6 +269,9 @@ impl russh_sftp::server::Handler for Directory {
             .ok_or(StatusCode::NoSuchFile)?;
         assert_eq!(file.len(), offset as usize);
         file.extend(data);
+        if let Some(socket) = disk.cut.take() {
+            socket.shutdown(std::net::Shutdown::Both).unwrap();
+        }
         Ok(ok(id))
     }
     async fn read(

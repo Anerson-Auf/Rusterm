@@ -9,7 +9,8 @@ pub(super) struct Link(Arc<OnceLock<Transport>>);
 
 pub(super) struct Transport {
     pub(super) runtime: Handle,
-    fingerprint: String,
+    pub(super) fingerprint: String,
+    pub(super) events: async_channel::WeakSender<super::Event>,
     shell: bool,
     pub ssh: Weak<SshSession>,
     pub path: Vec<Hop>,
@@ -20,10 +21,21 @@ impl Link {
         self.0.get().filter(|link| link.shell)
     }
 
-    pub fn attach(self, session: &Arc<SshSession>, path: Vec<Hop>, shell: bool) {
+    pub(super) fn connected(&self) -> Option<&Transport> {
+        self.0.get()
+    }
+
+    pub fn attach(
+        self,
+        session: &Arc<SshSession>,
+        path: Vec<Hop>,
+        shell: bool,
+        events: &async_channel::Sender<super::Event>,
+    ) {
         let _ = self.0.set(Transport {
             runtime: Handle::current(),
             shell,
+            events: events.downgrade(),
             fingerprint: session.host_fingerprint().to_owned(),
             ssh: Arc::downgrade(session),
             path,
