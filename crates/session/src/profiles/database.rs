@@ -212,12 +212,13 @@ fn import_json(root: &Path, db: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn record_visit(db: &Connection, profile: &Profile) -> Result<()> {
+fn record_visit(db: &Connection, profile: &Profile) -> Result<usize> {
     profile.validate()?;
-    db.execute(
+    let changed = db.execute(
         "INSERT INTO profiles(host, port, username, login_key, last_used)
          VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(last_used), 0) + 1 FROM profiles))
-         ON CONFLICT(host, port, username, login_key) DO UPDATE SET last_used = excluded.last_used",
+         ON CONFLICT(host, port, username, login_key) DO UPDATE SET last_used = excluded.last_used
+         WHERE profiles.last_used < excluded.last_used - 1",
         params![
             profile.host,
             profile.port,
@@ -225,7 +226,7 @@ fn record_visit(db: &Connection, profile: &Profile) -> Result<()> {
             serde_json::to_string(&profile.key)?
         ],
     )?;
-    Ok(())
+    Ok(changed)
 }
 
 fn recent(db: &Connection) -> Result<Vec<Profile>> {
@@ -347,7 +348,7 @@ impl ProfileWriter {
             |row| row.get(0),
         )?;
         ensure!(current, tr::host_changed());
-        record_visit(&tx, profile)?;
+        let visit = record_visit(&tx, profile)?;
         let added = profile.key.is_none()
             && tx.execute(
                 "INSERT INTO verified_accounts VALUES (?1, ?2) ON CONFLICT DO NOTHING",
@@ -361,7 +362,7 @@ impl ProfileWriter {
         let write = password
             .map(|p| p.prepare(&tx, profile, self.vault.as_deref()))
             .transpose()?;
-        let expected = 1 + u64::from(added) + removed as u64;
+        let expected = visit as u64 + u64::from(added) + removed as u64;
         let mut next =
             if reuse && tx.total_changes().checked_sub(self.logins.changes) == Some(expected) {
                 let mut profiles = self.logins.with_recent(&tx, &self.vault)?;

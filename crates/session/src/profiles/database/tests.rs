@@ -315,7 +315,9 @@ fn revisits_share_logins_but_new_accounts_leave_old_snapshots_unchanged() -> Res
     assert!(trusted.accounts.is_empty());
     assert_eq!(signed_in.accounts.len(), 1);
     let other_window = signed_in.snapshot();
+    let before = writer.db.total_changes();
     let revisit = writer.remember_login(&user, "pin", None)?;
+    assert_eq!(writer.db.total_changes(), before);
     for snapshot in [&revisit, &other_window] {
         assert!(Arc::ptr_eq(&signed_in.known, &snapshot.known));
         assert!(Arc::ptr_eq(&signed_in.accounts, &snapshot.accounts));
@@ -327,6 +329,11 @@ fn revisits_share_logins_but_new_accounts_leave_old_snapshots_unchanged() -> Res
     assert_eq!(other_window.accounts.len(), 1);
     assert!(other_window.equipment_pin(&user).is_none());
     assert_eq!(second.equipment_pin(&user).as_deref(), Some("pin"));
+    let first = login("db");
+    let back = writer.remember_login(&first, "pin", None)?;
+    assert_eq!(back.recent[0].user, first.user);
+    assert_eq!(back.recent[1].user, user.user);
+    assert!(writer.remember_login(&first, "wrong", None).is_err());
     Ok(())
 }
 
