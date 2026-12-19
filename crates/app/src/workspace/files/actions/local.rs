@@ -1,41 +1,14 @@
-use super::super::{Change, Entry, Side, location};
-use anyhow::{Context as _, Result, ensure};
+use super::super::{Change, Entry};
+use anyhow::{Result, ensure};
 use rusterm_i18n as tr;
-use rusterm_sftp_engine::local_name;
+use rusterm_sftp_engine::{
+    local::{folder, metadata},
+    local_name,
+};
 use std::{
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
-
-fn metadata(path: &Path) -> Result<fs::Metadata> {
-    let m = fs::symlink_metadata(path)?;
-    ensure!(!m.is_symlink(), tr::item_changed());
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const REPARSE_POINT: u32 = 0x400;
-        ensure!(m.file_attributes() & REPARSE_POINT == 0, tr::item_changed());
-    }
-    Ok(m)
-}
-
-fn folder(path: &Path) -> Result<()> {
-    let raw = path.to_str().context(tr::invalid_local_name())?;
-    location::validate_path(Side::Local, raw).map_err(anyhow::Error::msg)?;
-    let mut prefix = PathBuf::new();
-    for component in path.components() {
-        prefix.push(component);
-        match component {
-            Component::Prefix(_) | Component::RootDir => continue,
-            Component::Normal(name) => {
-                local_name(name.to_str().context(tr::invalid_local_name())?)?
-            }
-            _ => anyhow::bail!(tr::invalid_local_name()),
-        }
-        ensure!(metadata(&prefix)?.is_dir(), tr::folder_changed());
-    }
-    Ok(())
-}
 
 fn checked_source(root: &Path, entry: &Entry) -> Result<PathBuf> {
     local_name(&entry.name)?;

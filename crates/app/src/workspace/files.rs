@@ -18,7 +18,7 @@ use super::*;
 use gpui_kit::base::TestSupportExt as _;
 use history::{History, Navigation};
 use rusterm_session::Job;
-use rusterm_sftp_engine::{Change, Entry, Listing, join};
+use rusterm_sftp_engine::{Change, Entry, Listing, UploadSource, join};
 use tokio_util::sync::CancellationToken;
 
 struct Preview {
@@ -37,6 +37,8 @@ pub(super) struct Browser {
     selected_local: BTreeSet<String>,
     selected_remote: BTreeSet<String>,
     queue: Queue,
+    checking_drop: Option<Task<()>>,
+    drop_review: Option<transfer::DropReview>,
     activity: activity::Activity,
     selected_bytes: [u64; 2],
     refresh_local: bool,
@@ -57,6 +59,7 @@ pub(super) struct Browser {
 enum Notice {
     Complete,
     Stopped,
+    Checking,
     Copied,
     Skipped(usize),
     Error(String),
@@ -67,6 +70,7 @@ impl Notice {
         match self {
             Self::Complete => tr::transfer_done().into(),
             Self::Stopped => tr::queue_stopped().into(),
+            Self::Checking => tr::checking_files().into(),
             Self::Copied => tr::copied().into(),
             Self::Skipped(count) => tr::skipped_remote(*count).into(),
             Self::Error(error) => error.clone().into(),
@@ -96,6 +100,8 @@ impl Browser {
             selected_local: BTreeSet::new(),
             selected_remote: BTreeSet::new(),
             queue: Queue::default(),
+            checking_drop: None,
+            drop_review: None,
             activity: Default::default(),
             selected_bytes: [0; 2],
             refresh_local: false,
@@ -134,13 +140,19 @@ impl Browser {
     }
 
     pub(super) fn editing(&self) -> bool {
-        self.draft.is_some()
+        self.drop_review.is_some()
+            || self.draft.is_some()
             || self.location.is_some()
             || self.remote_filter.is_some()
             || self.local_filter.is_some()
     }
     fn busy(&self) -> bool {
-        self.pending.is_some() || self.local.loading || self.filtering() || self.draft.is_some()
+        self.drop_review.is_some()
+            || self.checking_drop.is_some()
+            || self.pending.is_some()
+            || self.local.loading
+            || self.filtering()
+            || self.draft.is_some()
     }
 
     fn displayed(&self) -> Option<&Listing> {
@@ -353,7 +365,7 @@ impl Workspace {
             };
             let action = match name {
                 Some(file) => FileAction::Download(file, chosen),
-                None => FileAction::Upload(chosen),
+                None => FileAction::Upload(UploadSource::chosen(chosen)),
             };
             let _ = view.update(cx, |this, cx| {
                 if let Some(tab) = this

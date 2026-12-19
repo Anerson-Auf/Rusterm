@@ -18,8 +18,10 @@ use tokio_util::sync::CancellationToken;
 
 mod change;
 mod directory;
+pub mod local;
 pub use change::{Change, local_name};
 pub use directory::DirectoryReader;
+pub use local::UploadSource;
 
 pub struct Files(SftpSession);
 
@@ -171,18 +173,15 @@ impl Files {
     pub async fn upload(
         &self,
         directory: &str,
-        local: &Path,
+        local: &UploadSource,
         cancel: &CancellationToken,
         progress: impl FnMut(u64, u64),
     ) -> Result<()> {
-        let name = local
-            .file_name()
-            .and_then(|s| s.to_str())
-            .context(tr::invalid_file())?;
-        let target = join(directory, name)?;
-        let mut input = File::open(local).await?;
+        ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
+        let target = join(directory, local.name()?)?;
+        let mut input = local.open_file().await?;
         let metadata = input.metadata().await?;
-        ensure!(metadata.is_file(), tr::regular_file());
+        self.checked_folder(directory).await?;
         self.require_free_name(&target).await?;
         let temp = join(
             directory,
@@ -198,6 +197,11 @@ impl Files {
         let result = async {
             transfer(&mut input, &mut output, metadata.len(), cancel, progress).await?;
             output.shutdown().await?;
+            let current = input.metadata().await?;
+            ensure!(
+                metadata.len() == current.len() && metadata.modified()? == current.modified()?,
+                tr::item_changed()
+            );
             ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
             self.require_free_name(&target).await?;
             ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());

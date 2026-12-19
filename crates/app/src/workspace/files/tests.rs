@@ -289,7 +289,7 @@ fn remote_writes_invalidate_previews_even_if_refresh_fails(cx: &mut TestAppConte
                 skipped: 0,
             };
             for action in [
-                FileAction::Upload("new.txt".into()),
+                FileAction::Upload(super::UploadSource::chosen("new.txt".into())),
                 FileAction::Change(super::Change::NewFolder("new".into())),
             ] {
                 first.loaded(Listing {

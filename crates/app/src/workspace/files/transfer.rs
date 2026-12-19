@@ -2,6 +2,9 @@ use super::*;
 use rusterm_session::SessionId;
 use std::collections::{BTreeSet, VecDeque};
 
+mod explorer;
+pub(super) use explorer::DropReview;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Side {
     Local,
@@ -33,10 +36,37 @@ impl Render for DragFile {
 
 #[derive(Default)]
 pub(super) struct Queue {
-    pub(super) names: VecDeque<String>,
-    target: Option<String>,
-    side: Option<Side>,
+    items: VecDeque<(String, FileAction)>,
+    upload_folder: Option<String>,
     pub current: Option<String>,
+}
+
+impl Queue {
+    pub(super) fn waiting_name(&self, index: usize) -> Option<&str> {
+        self.items.get(index).map(|(name, _)| name.as_str())
+    }
+
+    pub(super) fn remove_waiting(&mut self, name: &str) -> bool {
+        let Some(index) = self.items.iter().position(|(key, _)| key == name) else {
+            return false;
+        };
+        self.items.remove(index);
+        true
+    }
+
+    fn uploads(
+        files: impl IntoIterator<Item = (String, UploadSource)>,
+        folder: Option<String>,
+    ) -> Self {
+        Self {
+            items: files
+                .into_iter()
+                .map(|(name, source)| (name, FileAction::Upload(source)))
+                .collect(),
+            upload_folder: folder,
+            current: None,
+        }
+    }
 }
 
 impl Browser {
@@ -95,15 +125,14 @@ impl Browser {
         }
     }
     pub(super) fn remaining(&self) -> usize {
-        self.queue.names.len()
+        self.queue.items.len()
     }
 }
 
 impl Tab {
     fn start_copy(&mut self, side: Side, dragged: Option<&str>, target: Option<String>) {
         let files = &mut self.files;
-        if !self.state.ready() || files.busy() || files.list.is_none() || files.local.path.is_none()
-        {
+        if !self.state.ready() || files.busy() || files.list.is_none() {
             return;
         }
         let selected = files.selection(side);
@@ -114,41 +143,45 @@ impl Tab {
         if names.is_empty() {
             return;
         }
-        files.queue = Queue {
-            names,
-            side: Some(side),
-            target,
-            current: None,
+        let Some(local) = &files.local.path else {
+            return;
         };
+        let queue = match side {
+            Side::Local => Queue::uploads(
+                names.into_iter().map(|name| {
+                    let source = UploadSource::chosen(local.join(&name));
+                    (name, source)
+                }),
+                target,
+            ),
+            Side::Remote => {
+                let dest = target.map_or_else(|| local.clone(), |folder| local.join(folder));
+                Queue {
+                    items: names
+                        .into_iter()
+                        .map(|name| (name.clone(), FileAction::Download(name, dest.clone())))
+                        .collect(),
+                    ..Default::default()
+                }
+            }
+        };
+        files.queue = queue;
         self.next_copy();
     }
 
     fn next_copy(&mut self) {
         let files = &mut self.files;
-        let Some(name) = files.queue.names.pop_front() else {
+        let Some((name, action)) = files.queue.items.pop_front() else {
             return;
         };
-        let Some(local) = files.local.path.as_ref() else {
-            return;
-        };
-        let Some(side) = files.queue.side else { return };
         let mut path = files.path();
-        let target = files.queue.target.as_deref();
-        let action = match side {
-            Side::Local => {
-                if let Some(folder) = target {
-                    let Ok(child) = join(&path, folder) else {
-                        return;
-                    };
-                    path = child;
-                }
-                FileAction::Upload(local.join(&name))
-            }
-            Side::Remote => {
-                let dest = target.map_or_else(|| local.clone(), |folder| local.join(folder));
-                FileAction::Download(name.clone(), dest)
-            }
-        };
+        if let Some(folder) = &files.queue.upload_folder {
+            let Ok(child) = join(&path, folder) else {
+                files.failed(tr::invalid_file().into());
+                return;
+            };
+            path = child;
+        }
         files.queue.current = Some(name);
         self.request(path, action);
     }
@@ -158,7 +191,7 @@ impl Tab {
         let stopped = files.pending.as_ref().is_some_and(|t| t.is_cancelled());
         files.activity.end(true, stopped);
         let reload = files.refresh_local;
-        let nested = files.queue.side == Some(Side::Local) && files.queue.target.is_some();
+        let nested = files.queue.upload_folder.is_some();
         if nested {
             // The worker lists the target folder after a drop, not the folder being viewed.
             files.pending = None;
@@ -167,7 +200,7 @@ impl Tab {
         } else {
             files.loaded(listing);
         }
-        if stopped || files.queue.names.is_empty() {
+        if stopped || files.queue.items.is_empty() {
             if stopped && files.transfer {
                 files.status = Some(Notice::Stopped);
             }
@@ -189,6 +222,9 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         element
+            .when(side == Side::Remote, |el| {
+                Self::explorer_target(el, folder.clone(), cx)
+            })
             .drag_over::<DragFile>(move |style, drag, _, cx| {
                 if drag.side != side {
                     style

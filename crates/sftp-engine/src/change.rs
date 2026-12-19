@@ -27,7 +27,7 @@ fn check_path(path: &str) -> Result<&str> {
 }
 
 impl Files {
-    async fn checked_folder<'a>(&self, path: &'a str) -> Result<&'a str> {
+    pub(super) async fn checked_folder<'a>(&self, path: &'a str) -> Result<&'a str> {
         let path = if path == "/" { path } else { check_path(path)? };
         ensure!(
             self.0.canonicalize(path).await?.to_str()? == path

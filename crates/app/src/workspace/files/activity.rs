@@ -27,6 +27,7 @@ impl Activity {
         let (name, route, upload) = match action {
             FileAction::Upload(source) => (
                 source
+                    .path()
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
@@ -34,6 +35,7 @@ impl Activity {
                 format!(
                     "{}  →  {remote}",
                     source
+                        .path()
                         .parent()
                         .unwrap_or_else(|| std::path::Path::new(""))
                         .display()
@@ -306,7 +308,7 @@ impl Workspace {
                             };
                             range
                                 .filter_map(|index| {
-                                    let name = t.files.queue.names.get(index)?.clone();
+                                    let name = t.files.queue.waiting_name(index)?.to_owned();
                                     Some(
                                         row()
                                             .h(px(26.))
@@ -322,7 +324,10 @@ impl Workspace {
                                             .child(muted(cx).child(tr::filter_waiting()))
                                             .child(
                                                 icon(
-                                                    ("remove-queued", index),
+                                                    SharedString::from(format!(
+                                                        "remove-queued-{}-{name}",
+                                                        id.0
+                                                    )),
                                                     IconName::Close,
                                                     tr::remove_queued(),
                                                 )
@@ -330,14 +335,8 @@ impl Workspace {
                                                     if let Some(t) = v
                                                         .current_mut()
                                                         .filter(|t| t.session.id == id)
-                                                        && let Some(i) = t
-                                                            .files
-                                                            .queue
-                                                            .names
-                                                            .iter()
-                                                            .position(|s| s == &name)
+                                                        && t.files.queue.remove_waiting(&name)
                                                     {
-                                                        t.files.queue.names.remove(i);
                                                         cx.notify();
                                                     }
                                                 })),
