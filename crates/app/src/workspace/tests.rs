@@ -279,3 +279,54 @@ fn connection_form_and_terminal_layout(cx: &mut TestAppContext) {
         .unwrap();
     }
 }
+
+#[gpui_kit::test]
+fn local_tab_button_and_shortcut_bypass_the_connection_form(cx: &mut TestAppContext) {
+    init(cx);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    for (width, height) in [(580., 430.), (1140., 744.)] {
+        let mut view = None;
+        let handle = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let workspace = cx.new(|cx| {
+                Workspace::with_profiles(
+                    runtime.handle().clone(),
+                    Ok(Profiles::default()),
+                    Default::default(),
+                    window,
+                    cx,
+                )
+            });
+            view = Some(workspace.clone());
+            Root::new(workspace, window, cx)
+        });
+        let view = view.unwrap();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let local = window.find("new-local");
+            assert!(local.visible());
+            assert!(local.bounds().right() <= window.find("new").bounds().left());
+            assert!(window.find("new").bounds().right() <= px(width));
+            window.click("new-local", cx);
+            window.render_frame(cx);
+            let v = view.read(cx);
+            assert_eq!(v.tabs.len(), 1);
+            let tab = v.current().unwrap();
+            assert!(tab.profile.is_none() && tab.session.serial.is_none());
+            assert!(window.try_find("host").is_none());
+            window.click("new", cx);
+            window.render_frame(cx);
+            assert!(window.find("host").visible());
+            window.press("ctrl-shift-l", cx);
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).tabs.len(), 2);
+            assert_eq!(view.read(cx).active, Some(1));
+            window.press("ctrl-shift-t", cx);
+            window.render_frame(cx);
+            assert!(window.find("host").visible());
+            assert_eq!(view.read(cx).tabs.len(), 2);
+        })
+        .unwrap();
+    }
+}

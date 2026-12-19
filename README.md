@@ -25,6 +25,8 @@ Use the globe in the tab bar to choose English, Russian or System. System follow
 
 ## First connection
 
+Click **+ PowerShell** in the tab bar to open a local terminal. When space is limited, the button shows just **+**. Choose **SSH** for a remote connection.
+
 Choose SSH, enter the host, port and username, then enter a password, pick a key file or choose an identity in OpenSSH or Pageant. Confirm the fingerprint with the server administrator before trusting a new host. If a known host presents a different key, check why it changed before reconnecting.
 
 Choose Split to keep the terminal beside the files. Choose Files to give both directories the full window. Use the download arrow next to a file to choose a local destination.
@@ -39,6 +41,7 @@ On first use Rusterm imports `profiles.json`, keeps the original and saves a [ba
 | --- | --- |
 | Find a server, tab or action | `Ctrl+K` |
 | Complete a folder path | `↑` / `↓` then `Tab` |
+| Open a local PowerShell tab | `Ctrl+Shift+L` |
 | Open the connection form | `Ctrl+Shift+T` |
 | Search servers in the connection form | `Ctrl+F` |
 | Next or previous tab | `Ctrl+Tab` or `Ctrl+Shift+Tab` |

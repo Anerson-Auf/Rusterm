@@ -16,6 +16,8 @@ Press Ctrl+Shift+E again to keep just the focused terminal in view. Opening a th
 
 | Shortcut | Action |
 | --- | --- |
+| Ctrl+Shift+L | Open a local terminal |
+| Ctrl+Shift+T | Open the SSH connection form |
 | Ctrl+Shift+D | Pin or unpin the active tab |
 | Ctrl+Shift+Page Up | Move the active tab one position left |
 | Ctrl+Shift+Page Down | Move it one position right |
@@ -34,9 +36,9 @@ On Windows, waking from sleep or hibernation clears the old RTT and triggers a n
 
 Open Keyboard shortcuts with Ctrl+Shift+K or find it in the command palette. Click a shortcut, press the replacement combination and choose Save. Esc cancels key capture. Press it again to discard the draft. Restore defaults also waits for Save. Ctrl+K always opens the title bar search, even if you reassign Ctrl+Shift+P.
 
-The nine workspace actions use Ctrl+Shift with a letter, a digit, Enter, Page Up or Page Down. Copy, paste and text editing shortcuts are reserved. To swap two shortcuts, assign one to an unused key first. Ctrl+Tab and Ctrl+Shift+Tab keep their usual navigation behavior.
+The ten workspace actions use Ctrl+Shift with a letter, a digit, Enter, Page Up or Page Down. Copy, paste and text editing shortcuts are reserved. To swap two shortcuts, assign one to an unused key first. Ctrl+Tab and Ctrl+Shift+Tab keep their usual navigation behavior.
 
-Changes take effect in all windows after the write succeeds. [Import or export settings](settings.md) includes all nine bindings.
+Changes take effect in all windows after the write succeeds. [Import or export settings](settings.md) includes all ten bindings.
 
 ## Find a command, tab or server
 

@@ -12,10 +12,13 @@ pub enum Binding {
     Left,
     Right,
     Settings,
+    Local,
 }
 
 use Binding::*;
-pub const ACTIONS: [Binding; 9] = [Commands, New, Close, Find, Pin, Zoom, Left, Right, Settings];
+pub const ACTIONS: [Binding; 10] = [
+    Commands, New, Close, Find, Pin, Zoom, Left, Right, Settings, Local,
+];
 pub const AVAILABLE: &[&str] = &[
     "b", "d", "f", "g", "h", "j", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "w", "y",
     "enter", "pageup", "pagedown", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
@@ -26,6 +29,7 @@ impl Binding {
         match self {
             Commands => "commands",
             New => "new",
+            Local => "local",
             Close => "close",
             Find => "find",
             Pin => "pin",
@@ -40,6 +44,7 @@ impl Binding {
         match self {
             Commands => tr::command_palette(),
             New => tr::new_server(),
+            Local => tr::local_shell(),
             Close => tr::shortcut_close(),
             Find => tr::open_find(),
             Pin => tr::toggle_pin(),
@@ -56,7 +61,9 @@ pub struct Keys([&'static str; ACTIONS.len()]);
 
 impl Default for Keys {
     fn default() -> Self {
-        Self(["p", "t", "w", "f", "d", "enter", "pageup", "pagedown", "k"])
+        Self([
+            "p", "t", "w", "f", "d", "enter", "pageup", "pagedown", "k", "l",
+        ])
     }
 }
 
@@ -92,11 +99,21 @@ impl Keys {
     }
 
     pub fn from_map(map: &BTreeMap<String, String>) -> Option<Self> {
-        if map.len() != ACTIONS.len() {
+        let legacy = map.len() + 1 == ACTIONS.len() && !map.contains_key(Local.name());
+        if !legacy && map.len() != ACTIONS.len() {
             return None;
         }
         let mut keys = Self::default();
         for action in ACTIONS {
+            if legacy && action == Local {
+                if keys.lookup(keys.0[Local as usize]) != Some(Local) {
+                    keys.0[Local as usize] = AVAILABLE
+                        .iter()
+                        .copied()
+                        .find(|key| keys.lookup(key).is_none())?;
+                }
+                continue;
+            }
             let code = map.get(action.name())?.as_str();
             let at = action as usize;
             if keys.0[..at].contains(&code) {

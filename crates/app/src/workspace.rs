@@ -810,10 +810,33 @@ impl Workspace {
             .pr_2()
             .child(tabs)
             .child(
-                Button::new("new")
+                Button::new("new-local")
                     .ghost()
                     .small()
                     .icon(IconName::Plus)
+                    .when(
+                        self.tabs.is_empty() || w.viewport_size().width >= px(1000.),
+                        |b| {
+                            b.label(if cfg!(windows) {
+                                "PowerShell"
+                            } else {
+                                tr::local_shell()
+                            })
+                        },
+                    )
+                    .accessibility_label(tr::local_shell())
+                    .tooltip(format!(
+                        "{} ({})",
+                        tr::local_shell(),
+                        Binding::Local.hint(cx)
+                    ))
+                    .on_click(cx.listener(|this, _, w, cx| this.start(Target::Local, w, cx))),
+            )
+            .child(
+                Button::new("new")
+                    .ghost()
+                    .small()
+                    .label("SSH")
                     .accessibility_label(tr::new_server())
                     .tooltip(format!("{} ({})", tr::new_server(), Binding::New.hint(cx)))
                     .on_click(cx.listener(|this, _, w, cx| this.switch(None, w, cx))),
@@ -942,6 +965,8 @@ impl Workspace {
             cx.stop_propagation();
             w.prevent_default();
             return;
+        } else if action == Some(Binding::Local) && self.commands_allowed() {
+            self.start(Target::Local, w, cx);
         } else if action == Some(Binding::New) {
             self.switch(None, w, cx);
         } else if action == Some(Binding::Close)

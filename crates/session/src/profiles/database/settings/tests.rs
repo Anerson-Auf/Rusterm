@@ -2,6 +2,24 @@ use super::*;
 use crate::{Profile, Profiles, appearance::Cursor};
 use tr::Language;
 
+#[test]
+fn old_shortcuts_keep_custom_assignments_when_adding_local_terminal() {
+    let mut map = Keys::default().map();
+    map.remove("local");
+    let keys = Keys::from_map(&map).unwrap();
+    assert_eq!(keys.lookup("l"), Some(Binding::Local));
+    map.insert("commands".into(), "l".into());
+    let migrated = Keys::from_map(&map).unwrap();
+    assert_eq!(migrated.lookup("l"), Some(Binding::Commands));
+    assert_ne!(
+        migrated.label(Binding::Local),
+        migrated.label(Binding::Commands)
+    );
+    assert_eq!(Keys::from_map(&migrated.map()), Some(migrated));
+    map.remove("new");
+    assert!(Keys::from_map(&map).is_none());
+}
+
 fn example() -> Settings {
     let mut shortcuts = Keys::default();
     shortcuts.assign(Binding::Commands, "g").unwrap();

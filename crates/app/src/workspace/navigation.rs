@@ -169,6 +169,11 @@ impl Workspace {
                     self.current()
                         .is_some_and(|t| t.profile.is_none() && t.session.serial.is_none()),
                 )
+                .tooltip(format!(
+                    "{} ({})",
+                    tr::local_shell(),
+                    Binding::Local.hint(cx)
+                ))
                 .on_click(cx.listener(|this, _, w, cx| this.start(Target::Local, w, cx))),
             )
             .child(

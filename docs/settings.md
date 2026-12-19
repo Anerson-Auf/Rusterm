@@ -2,7 +2,9 @@
 
 Open the command palette with Ctrl+Shift+P or the search button in the title bar. Choose Import or export settings.
 
-Export saves a new JSON file with the interface language, six colors, terminal font, size, line gap, cursor shape and all nine workspace shortcuts. Choose a free filename. The file contains a font name, so install that font separately if you want the same metrics.
+Export saves a new JSON file with the interface language, six colors, terminal font, size, line gap, cursor shape and all ten workspace shortcuts. Choose a free filename. The file contains a font name, so install that font separately if you want the same metrics.
+
+Older settings keep all nine original shortcuts. The local terminal uses Ctrl+Shift+L or the first free shortcut if L is already assigned.
 
 Import opens a side-by-side preview. Check the shortcuts, especially the ones for closing a tab and opening the command palette. Esc cancels the preview. Apply to all windows saves the complete set in one database write. If another window changed the settings during review, reopen the file to compare again.
 
