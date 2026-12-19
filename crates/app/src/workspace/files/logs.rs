@@ -91,6 +91,7 @@ impl Workspace {
         };
         let (reply, rx) = tokio::sync::oneshot::channel();
         let job = Job {
+            waiting: None,
             action: FileAction::ReadLog {
                 name: panel.name.clone(),
                 position,

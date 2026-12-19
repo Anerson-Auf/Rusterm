@@ -55,6 +55,7 @@ impl Workspace {
         state.error = None;
         state.saved = false;
         let job = Job {
+            waiting: None,
             action: FileAction::Properties {
                 entry,
                 change,

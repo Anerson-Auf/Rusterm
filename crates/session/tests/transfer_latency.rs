@@ -101,6 +101,7 @@ async fn measure(upload: bool, separate: bool) -> anyhow::Result<()> {
     sender
         .files
         .send(Job {
+            waiting: None,
             conflict: Default::default(),
             pause: None,
             directory: "/".into(),

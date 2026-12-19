@@ -1,5 +1,6 @@
 use super::*;
 use rusterm_session::SessionId;
+use rusterm_sftp_engine::recovery::{QueuedFile, Waiting};
 use std::collections::{BTreeSet, VecDeque};
 
 mod explorer;
@@ -48,6 +49,7 @@ impl Render for DragFile {
 #[derive(Default)]
 pub(super) struct Queue {
     items: VecDeque<(String, FileAction)>,
+    pub(super) checkpoint: Option<Waiting>,
     upload_folder: Option<String>,
     pub current: Option<String>,
     skipped: usize,
@@ -66,11 +68,22 @@ impl Queue {
         self.items.get(index).map(|(name, _)| name.as_str())
     }
 
-    pub(super) fn remove_waiting(&mut self, name: &str) -> bool {
+    pub(super) fn remove_waiting(
+        &mut self,
+        name: &str,
+        directory: &str,
+        runtime: &tokio::runtime::Handle,
+    ) -> bool {
         let Some(index) = self.items.iter().position(|(key, _)| key == name) else {
             return false;
         };
         self.items.remove(index);
+        if let Some(waiting) = self.checkpoint.clone() {
+            let parent = self.upload_folder.as_deref().and_then(|s| join(directory, s).ok());
+            if let Ok(path) = join(parent.as_deref().unwrap_or(directory), name) {
+                runtime.spawn(async move { let _ = waiting.remove(path).await; });
+            }
+        }
         true
     }
 
@@ -231,6 +244,40 @@ impl Tab {
                 return;
             };
             path = child;
+        }
+        if files.queue.current.is_none() && !files.queue.items.is_empty() {
+            let mut remote = std::collections::HashMap::new();
+            if matches!(action, FileAction::Download(..))
+                && let Some(listing) = &files.list
+            {
+                for entry in &listing.entries {
+                    remote.insert(entry.name.as_str(), entry);
+                }
+            }
+            let waiting: Vec<_> = files.queue.items.iter().filter_map(|(name, action)| {
+                let path = join(&path, name).ok()?;
+                match action {
+                    FileAction::Upload(source) => Some(QueuedFile {
+                        upload: true,
+                        local: source.path().to_owned(),
+                        remote: path,
+                        source: source.expected(),
+                    }),
+                    FileAction::Download(_, dest) => {
+                        let entry = remote.get(name.as_str())?;
+                        Some(QueuedFile {
+                            upload: false,
+                            local: dest.join(name),
+                            remote: path,
+                            source: Some((entry.size, entry.stamp?)),
+                        })
+                    }
+                    _ => None,
+                }
+            }).collect();
+            if !waiting.is_empty() {
+                files.queue.checkpoint = Some(Waiting::new(waiting));
+            }
         }
         files.queue.current = Some(name);
         self.request(path, action);

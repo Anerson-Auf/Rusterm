@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 fn job(action: FileAction) -> Job {
     Job {
+        waiting: None,
         directory: "/".into(),
         action,
         pause: None,

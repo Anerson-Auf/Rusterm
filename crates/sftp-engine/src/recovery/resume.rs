@@ -122,7 +122,7 @@ impl Files {
         let (local, part) = tokio::task::spawn_blocking(move || {
             local::folder(row.local.parent().context(tr::invalid_file())?)?;
             let local = metadata(&row.local)?;
-            let part = if row.upload {
+            let part = if row.upload || row.waiting() {
                 None
             } else {
                 metadata(&row.local_part())?
@@ -136,16 +136,23 @@ impl Files {
                 source_matches: local.is_some_and(|m| {
                     m.len() == item.total && m.modified().ok() == Some(item.modified)
                 }),
-                partial: self
-                    .remote_file(&item.remote_part()?)
-                    .await?
-                    .and_then(|m| m.size),
+                partial: if item.waiting() {
+                    Some(0)
+                } else {
+                    self.remote_file(&item.remote_part()?)
+                        .await?
+                        .and_then(|m| m.size)
+                },
                 destination: remote.and_then(|m| m.size),
             }
         } else {
             Inspection {
                 source_matches: remote.is_some_and(|m| item.matches_remote(&m)),
-                partial: part.map(|m| m.len()),
+                partial: if item.waiting() {
+                    Some(0)
+                } else {
+                    part.map(|m| m.len())
+                },
                 destination: local.map(|m| m.len()),
             }
         })
@@ -164,6 +171,32 @@ impl Files {
         monitor: impl Monitor,
     ) -> Result<CopyOutcome> {
         let pending = journal.acquire(item).await?;
+        if item.waiting() {
+            ensure!(
+                self.inspect_files(item).await?.can_resume(item),
+                tr::item_changed()
+            );
+            let directory = item.remote_dir();
+            let name = item.remote.rsplit('/').next().context(tr::invalid_file())?;
+            let result = if item.upload {
+                let source = UploadSource::from_scan(item.local.clone(), item.total, item.modified);
+                self.upload(directory, &source, cancel, crate::Conflict::Stop, monitor)
+                    .await?
+            } else {
+                let local = item.local.parent().context(tr::invalid_file())?;
+                self.download(
+                    directory,
+                    name,
+                    local,
+                    cancel,
+                    crate::Conflict::Stop,
+                    monitor,
+                )
+                .await?
+            };
+            pending.finish().await?;
+            return Ok(result);
+        }
         let resume = async {
             let inspection = self.inspect_files(item).await?;
             ensure!(inspection.can_resume(item), tr::item_changed());

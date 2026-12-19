@@ -118,6 +118,7 @@ impl Workspace {
         let saving = matches!(edit, Edit::Save { .. });
         let (reply, rx) = tokio::sync::oneshot::channel();
         let job = Job {
+            waiting: None,
             action: FileAction::Text { edit, reply },
             directory: panel.directory.clone(),
             conflict: Conflict::default(),

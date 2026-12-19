@@ -271,6 +271,11 @@ impl Browser {
     pub fn transferring(&self) -> bool {
         self.transfer && self.pending.is_some()
     }
+    pub(super) fn disconnect(&mut self) {
+        self.cancel();
+        self.queue = Queue::default();
+    }
+
     pub fn cancel(&self) {
         if let Some(token) = &self.pending {
             token.cancel();
@@ -459,6 +464,7 @@ impl Tab {
             .session
             .files
             .try_send(Job {
+                waiting: self.files.queue.checkpoint.clone(),
                 directory,
                 action,
                 conflict: self.files.conflict,

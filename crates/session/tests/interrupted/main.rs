@@ -98,6 +98,7 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
         let cancel = CancellationToken::new();
         tab.files
             .send(Job {
+                waiting: None,
                 conflict: Default::default(),
                 pause: Some(pause.clone()),
                 directory: "/".into(),
@@ -287,6 +288,7 @@ async fn exercise_directory() -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     tab.files
         .send(Job {
+            waiting: None,
             conflict: Default::default(),
             pause: None,
             directory: "/large".into(),
@@ -331,6 +333,7 @@ async fn exercise_directory() -> anyhow::Result<()> {
     }
     tab.files
         .send(Job {
+            waiting: None,
             conflict: Default::default(),
             pause: None,
             directory: "/large".into(),
