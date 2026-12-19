@@ -1,6 +1,25 @@
 use super::*;
 use similar::{ChangeTag, TextDiff};
 
+pub(super) enum Source {
+    Draft(SharedString),
+    Local(std::path::PathBuf, Entry),
+}
+
+impl Source {
+    pub(super) fn compare(self, server: &str, ending: &'static str) -> anyhow::Result<Comparison> {
+        match self {
+            Self::Draft(text) => Ok(Comparison::new(server, &text, ending)),
+            Self::Local(directory, item) => {
+                let text = rusterm_sftp_engine::editor::read_local_text(&directory, &item)?;
+                let mut diff = Comparison::new(server, &text, ending);
+                diff.local = Some(item.name);
+                Ok(diff)
+            }
+        }
+    }
+}
+
 struct Line {
     old: u32,
     new: u32,
@@ -12,6 +31,7 @@ pub(super) struct Comparison {
     text: String,
     pub(super) first: Option<usize>,
     ending: &'static str,
+    pub(super) local: Option<String>,
 }
 
 impl Comparison {
@@ -40,6 +60,7 @@ impl Comparison {
             text,
             first,
             ending,
+            local: None,
         }
     }
 
@@ -112,8 +133,41 @@ impl Workspace {
             return;
         };
         if let Some(doc) = panel.original.clone() {
-            self.send_edit(Edit::Reload(doc), true, w, cx);
+            let draft = panel.field.read(cx).value();
+            self.send_edit(Edit::Reload(doc), Some(Source::Draft(draft)), w, cx);
         }
+    }
+
+    pub(super) fn compare_local(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.current() else { return };
+        let files = &tab.files;
+        let Some(panel) = self
+            .text_editor
+            .as_ref()
+            .filter(|p| p.session == tab.session.id && p.mode == Mode::Editing && !p.busy)
+        else {
+            return;
+        };
+        if files.selected_local.len() != 1 {
+            return;
+        }
+        let (Some(directory), Some(name), Some(doc)) = (
+            &files.local.path,
+            files.selected_local.first(),
+            panel.original.clone(),
+        ) else {
+            return;
+        };
+        let Some(item) = files
+            .local
+            .entries
+            .iter()
+            .find(|e| !e.directory && &e.name == name)
+        else {
+            return;
+        };
+        let source = Source::Local(directory.clone(), item.clone());
+        self.send_edit(Edit::Reload(doc), Some(source), w, cx);
     }
 
     pub(super) fn comparison_view(
@@ -133,7 +187,11 @@ impl Workspace {
                     .flex_wrap()
                     .child(muted(cx).child(format!(
                         "{}   {}",
-                        tr::text_diff_key(),
+                        if comparison.local.is_some() {
+                            tr::text_pair_key()
+                        } else {
+                            tr::text_diff_key()
+                        },
                         comparison.ending
                     )))
                     .child(div().flex_1())
@@ -146,6 +204,9 @@ impl Workspace {
                             ),
                     ),
             )
+            .when_some(comparison.local.clone(), |d, name| {
+                d.child(muted(cx).truncate().child(name))
+            })
             .when(comparison.first.is_none(), |d| {
                 d.child(muted(cx).child(tr::text_identical()))
             })

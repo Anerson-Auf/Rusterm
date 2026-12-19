@@ -150,7 +150,7 @@ impl UploadSource {
         Ok(meta)
     }
 
-    fn open(&self) -> Result<fs::File> {
+    pub(super) fn open(&self) -> Result<fs::File> {
         let before = self.inspect_path(false)?;
         let mut options = fs::OpenOptions::new();
         options.read(true);

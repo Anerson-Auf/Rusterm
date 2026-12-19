@@ -74,6 +74,19 @@ impl Workspace {
                         .disabled(!online || panel.busy)
                         .on_click(cx.listener(|this, _, w, cx| this.compare_text(w, cx))),
                 )
+                .when(
+                    self.current()
+                        .is_some_and(|t| t.files.selected_local.len() == 1),
+                    |r| {
+                        r.child(
+                            Button::new("text-compare-local")
+                                .small()
+                                .label(tr::text_compare_local())
+                                .disabled(!online || panel.busy)
+                                .on_click(cx.listener(|this, _, w, cx| this.compare_local(w, cx))),
+                        )
+                    },
+                )
                 .child(
                     Button::new("text-reload")
                         .small()
