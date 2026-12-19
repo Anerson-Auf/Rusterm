@@ -28,6 +28,8 @@ The footer shows the selected session's state, transport, encoding and terminal 
 
 When keepalives are enabled Rusterm measures once after the shell opens, then at the configured interval with a minimum of 15 seconds between samples. If a probe takes over five seconds the value disappears. Rusterm waits for that reply before scheduling another probe. Set keepalive to zero to disable both periodic keepalives and latency measurements.
 
+On Windows, waking from sleep or hibernation clears the old RTT and triggers a new check on the existing SSH connection. Rusterm waits up to 15 seconds for a fresh reply. A reply to a request sent before sleep does not count. If the check times out, the tab reports a lost connection. Choose Reopen to sign in again. Rusterm never resends commands or restarts file transfers. With keepalive set to zero there is no wake check.
+
 ## Change shortcuts
 
 Open Keyboard shortcuts with Ctrl+Shift+K or find it in the command palette. Click a shortcut, press the replacement combination and choose Save. Esc cancels key capture. Press it again to discard the draft. Restore defaults also waits for Save. Ctrl+K always opens the title bar search, even if you reassign Ctrl+Shift+P.
