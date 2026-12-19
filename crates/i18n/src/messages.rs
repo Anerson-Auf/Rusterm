@@ -675,6 +675,7 @@ messages! {
     broadcast_count(n: usize): "Broadcast, selected {n}", "Рассылка, выбрано {n}";
     broadcast_queued(n: usize): "Queued for {n} tabs. Check the output in each terminal.", "Команда в очереди у {n} вкладок. Проверь вывод в каждом терминале.";
     tunnel_counts(active: usize, failed: u64): "Active {active}, failed {failed}", "Активных {active}, ошибок {failed}";
+    monitor_peak(percent: usize): "Peak {percent}%", "Пик {percent}%";
     monitor_days(days: u64): "{days} d", "{days} дн.";
     server_config_line(line: usize): "Invalid or unsupported OpenSSH directive on line {line}.", "В строке {line} ошибочная или неподдерживаемая директива OpenSSH.";
     server_import_count(count: usize): "Import ({count})", "Импорт ({count})";

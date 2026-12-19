@@ -99,6 +99,28 @@ fn process_samples_are_bounded_and_do_not_request_arguments() {
 }
 
 #[test]
+fn history_discards_old_samples_and_keeps_each_reading_immutable() {
+    let mut stats = Snapshot::parse(SAMPLE).unwrap().stats(None);
+    let mut history = History::default();
+    history.append(&mut stats);
+    let first = stats.history.clone();
+    for n in 1..=60 {
+        stats.cpu = Some(n);
+        history.append(&mut stats);
+    }
+    assert_eq!(
+        first.as_ref(),
+        &[Load {
+            cpu: None,
+            memory: 75
+        }]
+    );
+    assert_eq!(stats.history.len(), 30);
+    assert_eq!(stats.history[0].cpu, Some(31));
+    assert_eq!(stats.history.last().unwrap().cpu, Some(60));
+}
+
+#[test]
 fn refuse_partial_or_overflowing_samples() {
     for s in [
         SAMPLE.replace("MemAvailable:", "MemFree:"),

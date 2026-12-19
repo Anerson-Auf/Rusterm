@@ -65,6 +65,7 @@ impl Process {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stats {
+    pub history: Arc<[Load]>,
     pub processes: Arc<[Process]>,
     pub uptime: Option<u64>,
     pub details: Arc<[Detail]>,
@@ -79,6 +80,30 @@ pub enum Reading {
     Waiting,
     Live(Stats),
     Unavailable,
+}
+
+pub const SAMPLES: usize = 30;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Load {
+    pub cpu: Option<u8>,
+    pub memory: u8,
+}
+
+#[derive(Default)]
+struct History(std::collections::VecDeque<Load>);
+
+impl History {
+    fn append(&mut self, stats: &mut Stats) {
+        if self.0.len() == SAMPLES {
+            self.0.pop_front();
+        }
+        self.0.push_back(Load {
+            cpu: stats.cpu,
+            memory: stats.memory.percent(),
+        });
+        stats.history = self.0.iter().copied().collect();
+    }
 }
 
 pub struct Monitor {
@@ -162,6 +187,7 @@ async fn poll(
         query.push_str(PROCESS_QUERY);
     }
     let mut previous = None;
+    let mut history = History::default();
     while !stop.is_cancelled() {
         let Some(session) = ssh.upgrade() else {
             break;
@@ -170,10 +196,9 @@ async fn poll(
             break;
         };
         drop(session);
-        if send
-            .send(Reading::Live(current.stats(previous.as_ref())))
-            .is_err()
-        {
+        let mut stats = current.stats(previous.as_ref());
+        history.append(&mut stats);
+        if send.send(Reading::Live(stats)).is_err() {
             return;
         }
         previous = Some(current);
@@ -374,6 +399,7 @@ impl Snapshot {
         Stats {
             details: mounts.chain(links).collect(),
             processes: self.processes.clone(),
+            history: Default::default(),
             uptime: self.uptime,
             cpu,
             network,
