@@ -13,6 +13,7 @@ enum Action {
     Local,
     Equipment,
     Tunnels,
+    Steps,
     Snippets,
     Broadcast,
     Jump,
@@ -53,6 +54,7 @@ impl Action {
             Self::Local => tr::local(),
             Self::Equipment => tr::equipment(),
             Self::Tunnels => tr::port_forwarding(),
+            Self::Steps => tr::steps_open(),
             Self::Snippets => tr::snippets(),
             Self::Broadcast => tr::broadcast(),
             Self::Jump => tr::jump_start(),
@@ -105,6 +107,7 @@ impl Action {
             Self::Local => ("PowerShell PTY", SquareTerminal, None),
             Self::Equipment => ("devices", FolderClosed, None),
             Self::Tunnels => ("ssh tunnels socks5 туннели", Globe, None),
+            Self::Steps => ("steps json commands сценарий команды", SquareTerminal, None),
             Self::Snippets => ("snippets commands шаблоны команды", SquareTerminal, None),
             Self::Broadcast => ("broadcast рассылка", SquareTerminal, None),
             Self::Jump => ("proxyjump bastion промежуточный", Globe, None),
@@ -305,6 +308,9 @@ impl Workspace {
                     && tab.files.layout != files::Layout::Files
                     && (tab.state.ready() || tab.state.closed())
                 {
+                    if tab.shell_ready() && tab.steps.is_none() {
+                        add(Action::Steps);
+                    }
                     add(Action::Find);
                     if self.has_split(tab.id) {
                         add(Action::Zoom);
@@ -436,6 +442,7 @@ impl Workspace {
             }
             Action::Language => self.language.open = true,
             Action::Tunnels => self.open_tunnels(w, cx),
+            Action::Steps => self.load_steps(cx),
             Action::Snippets => self.open_snippets(w, cx),
             Action::Broadcast => self.open_broadcast(w, cx),
             Action::Jump => self.through_current(w, cx),

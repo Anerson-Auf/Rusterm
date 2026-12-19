@@ -23,6 +23,7 @@ mod startup;
 mod status;
 mod store;
 mod tabs;
+mod steps;
 mod terminal;
 #[cfg(test)]
 mod tests;
@@ -82,6 +83,7 @@ struct Tab {
     route: windows::Route,
     screen: terminal::Worker,
     terminal: terminal::FrameCache,
+    steps: Option<steps::Run>,
     metrics: diagnostics::Metrics,
     state: SessionState,
     had_shell: bool,
@@ -118,6 +120,7 @@ impl Tab {
             options: Default::default(),
             save_password: None,
             terminal: terminal::FrameCache::default(),
+            steps: None,
             metrics: Default::default(),
             screen: terminal::Worker::new(screen),
             had_shell: false,
@@ -537,6 +540,7 @@ impl Workspace {
                         }
                         Event::State(state) => {
                             if !state.ready() {
+                                tab.steps = None;
                                 tab.tunnels.clear();
                                 this.pair = this.pair.filter(|p| !p.contains(&id));
                             }
@@ -580,6 +584,9 @@ impl Workspace {
                                 || events.try_recv().ok(),
                                 &mut pending,
                             );
+                            if let Some(run) = &mut tab.steps {
+                                run.output(&packets);
+                            }
                             let mut tracker = folders.take();
                             parse = Some(cx.background_executor().spawn(async move {
                                 let count = packets.iter().map(|p| p.len() as u64).sum::<u64>();
@@ -681,6 +688,7 @@ impl Workspace {
                         detail: "Event stream closed".into(),
                     });
                     tab.save_password = None;
+                    tab.steps = None;
                     tab.tunnels.clear();
                     tab.error = tab.state.message().map(String::from);
                     tab.trust = None;
