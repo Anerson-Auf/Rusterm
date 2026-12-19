@@ -4,6 +4,12 @@ Right-click a remote file or open its actions and choose Edit text. Ctrl+S write
 
 The editor accepts regular UTF-8 files up to 256 KiB. It keeps a UTF-8 BOM, LF or CRLF line endings and the presence or absence of a final newline. It rejects mixed line endings, binary data and bidirectional control codes. A lost session leaves the buffer available to copy until you close it.
 
+## Compare with the server
+
+Choose Compare to read the current file over SFTP and jump to the first changed line. The first column numbers server lines and the second numbers draft lines. A minus marks text only on the server. A plus marks text only in the draft. The view also identifies a missing final newline.
+
+Back or Escape returns to the same buffer. Comparing keeps the original version used to detect conflicts. If the server changed, use Save as to keep your draft or Reload to discard it after confirmation.
+
 ## Saving
 
 Rusterm compares the original content and metadata before writing. It creates an exclusive temporary file in the same directory with mode 0600, checks its owner and group, writes the new data and reads it back. For replacement, the owner and group must match the original, the owner write bit must be set and special permission bits must be clear. Rusterm restores the ordinary mode bits before replacement.

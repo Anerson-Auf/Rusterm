@@ -59,7 +59,21 @@ impl Workspace {
             .label(tr::cancel())
             .on_click(cx.listener(|this, _, w, cx| this.text_mode(Mode::Editing, w, cx)));
         let actions = match mode {
+            Mode::Compare => {
+                if let Some(diff) = &panel.diff {
+                    return page.child(self.comparison_view(diff, &panel.diff_scroll, cx));
+                }
+                return page;
+            }
             Mode::Editing => row()
+                .flex_wrap()
+                .child(
+                    Button::new("text-compare")
+                        .small()
+                        .label(tr::text_compare())
+                        .disabled(!online || panel.busy)
+                        .on_click(cx.listener(|this, _, w, cx| this.compare_text(w, cx))),
+                )
                 .child(
                     Button::new("text-reload")
                         .small()

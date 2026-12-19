@@ -398,6 +398,7 @@ dependencies = [
  "rusterm-terminal",
  "semver",
  "serde_json",
+ "similar",
  "tempfile",
  "tokio",
  "tokio-util",
