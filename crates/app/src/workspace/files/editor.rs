@@ -4,6 +4,7 @@ use rusterm_session::SessionId;
 use rusterm_sftp_engine::editor::{Document, Edit};
 
 mod compare;
+mod external;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -14,6 +15,7 @@ enum Mode {
     Name,
     Discard,
     Reload,
+    External,
     Compare,
 }
 
@@ -29,6 +31,7 @@ pub(in crate::workspace) struct Editor {
     busy: bool,
     refresh: bool,
     saved: bool,
+    external: Option<external::External>,
     diff: Option<compare::Comparison>,
     diff_scroll: UniformListScrollHandle,
     error: Option<String>,
@@ -88,6 +91,7 @@ impl Workspace {
             busy: false,
             refresh: false,
             saved: false,
+            external: None,
             diff: None,
             diff_scroll: Default::default(),
             error: None,
@@ -296,6 +300,9 @@ impl Workspace {
         let Some(panel) = self.text_editor.as_ref().filter(|p| !p.busy) else {
             return;
         };
+        if panel.mode == Mode::External {
+            return;
+        }
         if !discard && panel.modified(cx) {
             self.text_mode(Mode::Discard, w, cx);
             return;
@@ -321,6 +328,9 @@ impl Workspace {
         let Some(panel) = &self.text_editor else {
             return;
         };
+        if panel.mode == Mode::External {
+            return;
+        }
         let key = &event.keystroke;
         match key.key.as_str() {
             "escape" if panel.mode != Mode::Editing => self.text_mode(Mode::Editing, w, cx),

@@ -224,6 +224,13 @@ labels! {
     text_reload: "Reload", "Перечитать";
     text_discard: "Discard edits", "Отменить правки";
     text_unsaved: "Discard unsaved changes?", "Отменить несохранённые изменения?";
+    external_edit: "External editor", "Внешний редактор";
+    external_wait: "Checking the local copy…", "Проверка локальной копии…";
+    external_hint: "Save and close draft.txt in your editor before importing.", "Сохрани и закрой draft.txt во внешнем редакторе перед импортом.";
+    external_changed: "The local copy changed. Close it before importing.", "Локальная копия изменилась. Закрой её перед импортом.";
+    external_use: "Import into draft", "В черновик";
+    external_cancel: "Discard copy", "Удалить копию";
+    external_failed: "Could not prepare the copy. Try again.", "Не удалось подготовить копию. Попробуй ещё раз.";
     text_wait: "Waiting for the server…", "Ожидание ответа сервера…";
     text_saved: "Saved on the server", "Файл сохранён на сервере";
     text_disconnected: "Connection lost. Copy your edits before closing and check the file on the server.", "Связь прервана. Скопируй правки перед закрытием и проверь файл на сервере.";
