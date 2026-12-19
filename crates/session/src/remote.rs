@@ -198,9 +198,7 @@ pub(super) async fn run(
         None
     };
     let session = Arc::new(session);
-    if shell.is_some() {
-        link.attach(&session, path);
-    }
+    link.attach(&session, path, shell.is_some());
     if tx.send(Event::State(SessionState::Ready)).await.is_err() {
         return Ok(DisconnectReason::User);
     }

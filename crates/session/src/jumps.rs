@@ -81,7 +81,7 @@ impl Gateway {
 
 impl Session {
     pub fn gateway(&self) -> Option<Gateway> {
-        let link = self.forwarding.0.get()?;
+        let link = self.forwarding.shell()?;
         if self.stop.is_cancelled()
             || link.path.len() > MAX_HOPS
             || !link.ssh.upgrade()?.is_connected()
