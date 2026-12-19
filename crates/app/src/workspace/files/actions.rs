@@ -254,7 +254,6 @@ impl Workspace {
         side: Side,
         entry: &Entry,
         index: usize,
-        busy: bool,
         cx: &Context<Self>,
     ) -> Button {
         let id = tab.session.id;
@@ -267,7 +266,6 @@ impl Workspace {
         let label = format!("{} {}", tr::file_actions(), item.name);
         icon((key, index), IconName::Settings2, tr::file_actions())
             .accessibility_label(label)
-            .disabled(busy)
             .on_click(cx.listener(move |this, _, w, cx| {
                 cx.stop_propagation();
                 if this.current().is_some_and(|t| t.session.id == id) {

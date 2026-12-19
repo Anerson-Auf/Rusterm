@@ -236,6 +236,8 @@ fn streamed_page_is_read_only_and_cancel_keeps_the_last_confirmed_folder(cx: &mu
         let name = |i| SharedString::from(format!("{id}-remote-file-{i:06}"));
         w.render_frame(cx);
         assert!(w.find(name(0)).visible());
+        assert!(w.find_all(("remote-actions", 0usize)).is_empty());
+        assert!(w.find_all(("download", 0usize)).is_empty());
         assert!(w.find_all(name(900)).is_empty());
         w.click(name(0), cx);
         view.update(cx, |v, cx| {
@@ -268,6 +270,13 @@ fn streamed_page_is_read_only_and_cancel_keeps_the_last_confirmed_folder(cx: &mu
         w.render_frame(cx);
         assert!(w.find_all(name(1501)).is_empty());
         assert!(w.find_all("stop-reading-folder").is_empty());
+        view.update(cx, |v, cx| {
+            v.current_mut().unwrap().files.loaded(page(0));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.find(("remote-actions", 0usize)).visible());
+        assert!(w.find(("download", 0usize)).visible());
     })
     .unwrap();
 }

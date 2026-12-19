@@ -364,7 +364,21 @@ impl Workspace {
                     .focus_visible(|d| d.bg(rgb(colors(cx).selection)))
                     .hover(|d| d.bg(rgb(colors(cx).hover)))
             });
-        item = item.child(Self::item_actions(tab, side, entry, i, busy, cx));
+        // Keep the text columns aligned when file actions are unavailable.
+        let glyph = |symbol: IconName| {
+            div()
+                .size_6()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(symbol).small().text_color(rgb(colors(cx).muted)))
+        };
+        if busy {
+            item = item.child(glyph(IconName::Settings2));
+        } else {
+            item = item.child(Self::item_actions(tab, side, entry, i, cx));
+        }
         if entry.directory {
             item = item.child(
                 Icon::new(IconName::ChevronRight)
@@ -378,41 +392,43 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| this.open_child(id, side, &name, cx)));
         }
         let bytes = entry.size;
-        let download = name.clone();
-        item.aria_selected(selected)
-            .child(muted(cx).child(pretty(entry.size)))
-            .when(!local, |d| {
-                d.child(
-                    icon(("download", i), IconName::ArrowDown, tr::download_to())
-                        .accessibility_label(tr::download(&name))
-                        .tooltip(tr::download(&name))
-                        .disabled(busy)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.choose_transfer(Some(download.clone()), cx);
-                        })),
-                )
-            })
-            .when(!busy, |d| {
-                d.on_drag(
-                    DragFile {
-                        id,
-                        side,
-                        name: name.clone(),
-                    },
-                    |drag, _, _, cx| cx.new(|_| drag.clone()),
-                )
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    if let Some(tab) = this
-                        .current_mut()
-                        .filter(|t| t.session.id == id && !t.files.busy())
-                    {
-                        tab.files
-                            .select(side, &name, bytes, event.modifiers().control);
-                        cx.notify();
-                    }
-                }))
-            })
+        item = item
+            .aria_selected(selected)
+            .child(muted(cx).child(pretty(entry.size)));
+        if busy {
+            return item.when(!local, |d| d.child(glyph(IconName::ArrowDown)));
+        }
+        if !local {
+            let download = name.clone();
+            let label = tr::download(&name);
+            item = item.child(
+                icon(("download", i), IconName::ArrowDown, tr::download_to())
+                    .accessibility_label(label.clone())
+                    .tooltip(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.choose_transfer(Some(download.clone()), cx);
+                    })),
+            );
+        }
+        item.on_drag(
+            DragFile {
+                id,
+                side,
+                name: name.clone(),
+            },
+            |drag, _, _, cx| cx.new(|_| drag.clone()),
+        )
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            if let Some(tab) = this
+                .current_mut()
+                .filter(|t| t.session.id == id && !t.files.busy())
+            {
+                tab.files
+                    .select(side, &name, bytes, event.modifiers().control);
+                cx.notify();
+            }
+        }))
     }
 
     pub(super) fn conflict_buttons(
