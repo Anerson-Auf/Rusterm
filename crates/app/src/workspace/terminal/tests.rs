@@ -840,12 +840,15 @@ fn measure_terminal_frames(cx: &mut TestAppContext) {
             size.rows,
             w.scale_factor()
         );
-        for case in ["unchanged", "cursor row", "switch", "scroll"] {
+        for case in ["cold rows", "unchanged", "cursor row", "switch", "scroll"] {
             let mut timings = Vec::new();
+            let mut prepare = Vec::new();
+            let mut paint = Vec::new();
             for frame in 0..120 {
                 let start = Instant::now();
                 view.update(cx, |v, cx| {
                     match case {
+                        "cold rows" => v.current_mut().unwrap().terminal.rows.clear(),
                         "unchanged" => {}
                         "cursor row" => {
                             let text = format!("\rprogress {frame:03}");
@@ -860,13 +863,28 @@ fn measure_terminal_frames(cx: &mut TestAppContext) {
                             v.current_mut().unwrap().screen.feed(line);
                         }
                     }
+                    v.current_mut().unwrap().terminal.sample = None;
                     cx.notify();
                 });
                 w.render_frame(cx);
                 timings.push(start.elapsed().as_micros());
+                let (prepared, painted) = view
+                    .read(cx)
+                    .current()
+                    .unwrap()
+                    .terminal
+                    .sample
+                    .expect("frame did not draw the current terminal");
+                prepare.push(prepared.as_nanos());
+                paint.push(painted.as_nanos());
             }
             timings.sort_unstable();
-            eprintln!("{case} p95 {} us", timings[113]);
+            prepare.sort_unstable();
+            paint.sort_unstable();
+            eprintln!(
+                "{case} p95 {} us prepare_ns={} paint_ns={}",
+                timings[113], prepare[113], paint[113]
+            );
         }
     })
     .unwrap();
