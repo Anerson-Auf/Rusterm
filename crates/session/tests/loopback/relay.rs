@@ -87,12 +87,60 @@ async fn waiting_upload_checks_the_source_and_destination_on_reopen() -> anyhow:
     let changed = list.iter().find(|r| r.remote == "/changed").unwrap();
     std::fs::write(&changed.local, b"new contents")?;
     assert!(!files.inspect(&journal, changed).await?.can_resume(changed));
-    assert!(files.resume(&journal, changed, &cancel, |_, _| {}).await.is_err());
+    assert!(
+        files
+            .resume(&journal, changed, &cancel, |_, _| {})
+            .await
+            .is_err()
+    );
     assert!(files.inspect(&journal, ready).await?.can_resume(ready));
     files.resume(&journal, ready, &cancel, |_, _| {}).await?;
     assert_eq!(disk.lock().unwrap().files[b"/waiting".as_slice()], b"saved");
     assert_eq!(journal.list().await?, [changed.clone()]);
-    assert!(files.resume(&journal, ready, &cancel, |_, _| {}).await.is_err());
+    assert!(
+        files
+            .resume(&journal, ready, &cancel, |_, _| {})
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn folder_disconnect_keeps_the_partial_file_and_waiting_paths() -> anyhow::Result<()> {
+    use rusterm_sftp_engine::{Monitor, local::Dropped, recovery::Journal};
+    struct Progress(Journal);
+    impl Monitor for Progress {
+        fn journal(&self) -> Option<&Journal> {
+            Some(&self.0)
+        }
+        fn report(&mut self, _: u64, _: u64) {}
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("tree");
+    std::fs::create_dir_all(root.join("sub"))?;
+    std::fs::write(root.join("one"), vec![1u8; 100000])?;
+    std::fs::write(root.join("sub").join("two"), b"next")?;
+    let (_, Dropped::Folder(copy)) = Dropped::inspect(root)? else {
+        anyhow::bail!("folder expected")
+    };
+    let (ssh, _disk) = peer(true).await?;
+    let cancel = CancellationToken::new();
+    let plan = copy.scan(&ssh, "/", &cancel).await?;
+    let target = Files::connect(&ssh).await?;
+    let journal = Journal::new(dir.path().join("jobs"), CancellationToken::new());
+    let result = timeout(
+        Duration::from_secs(10),
+        target.copy_folder(plan, &cancel, Conflict::Stop, Progress(journal.clone())),
+    )
+    .await?;
+    assert!(result.is_err());
+    let rows = journal.list().await?;
+    assert!(
+        rows.iter()
+            .any(|r| r.waiting() && r.remote == "/tree/sub/two")
+    );
+    assert!(rows.iter().any(|r| !r.waiting() && r.remote == "/tree/one"));
     Ok(())
 }
 
