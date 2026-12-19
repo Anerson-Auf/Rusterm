@@ -78,6 +78,7 @@ impl Action {
 }
 
 pub(super) struct Palette {
+    quick: bool,
     query: Entity<InputState>,
     previous: Option<FocusHandle>,
     filtered: Option<SharedString>,
@@ -100,7 +101,7 @@ impl Workspace {
                 .is_none_or(|t| t.trust.is_none() && !t.files.editing())
     }
 
-    pub(super) fn open_commands(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_commands(&mut self, quick: bool, w: &mut Window, cx: &mut Context<Self>) {
         if !self.commands_allowed() || self.commands.is_some() {
             return;
         }
@@ -115,6 +116,7 @@ impl Workspace {
         let previous = w.focused(cx);
         query.update(cx, |input, cx| input.focus(w, cx));
         self.commands = Some(Palette {
+            quick,
             query,
             previous,
             filtered: None,
@@ -230,6 +232,7 @@ impl Workspace {
                     }
                 }
             }
+            let actions = rows.len();
             for tab in &self.tabs {
                 let label = tab.label();
                 let port = tab
@@ -245,15 +248,19 @@ impl Workspace {
                     rows.push(Action::Tab(tab.id));
                 }
             }
-            rows.extend(
-                self.command_servers(&query)
-                    .into_iter()
-                    .map(|(index, id)| Action::Server(index, id)),
-            );
+            let servers = self.command_servers(&query, palette.quick);
+            rows.extend(servers.iter().map(|&(i, id)| Action::Server(i, id)));
             for (index, p) in palette.recent.iter().enumerate() {
-                if matches(&format!("{} {} {}", tr::recent(), p.label(), p.port)) {
+                if matches(&format!("{} {} {}", tr::recent(), p.label(), p.port))
+                    && !servers
+                        .iter()
+                        .any(|&(i, _)| self.profiles.saved[i].server.profile == *p)
+                {
                     rows.push(Action::Recent(index));
                 }
+            }
+            if palette.quick {
+                rows.rotate_left(actions);
             }
         }
         let palette = self.commands.as_mut().unwrap();
@@ -313,7 +320,7 @@ impl Workspace {
                     self.switch(Some(id), w, cx);
                 }
             }
-            Action::Server(index, id) => self.select_command_server(index, id, w, cx),
+            Action::Server(_, id) => self.choose_server(id, w, cx),
         }
     }
 
@@ -408,7 +415,11 @@ impl Workspace {
                     ("command-server", id as usize).into(),
                     server.name.clone(),
                     detail,
-                    IconName::SquareTerminal,
+                    if server.favorite {
+                        IconName::StarFill
+                    } else {
+                        IconName::HardDrive
+                    },
                 )
             }
             _ => {

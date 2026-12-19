@@ -9,6 +9,7 @@ pub(super) mod find;
 mod tests;
 
 mod metrics;
+mod panes;
 mod worker;
 use metrics::Metrics;
 use rusterm_terminal::CursorShape;
@@ -30,7 +31,6 @@ pub(super) struct FrameCache {
     rows: Vec<Vec<Span>>,
     retained: usize,
     metrics: Metrics,
-    origin: Point<Pixels>,
 }
 
 struct Span {
@@ -244,7 +244,7 @@ impl Workspace {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
-        let offset = position - tab.terminal.origin;
+        let offset = position - tab.origin;
         let metrics = &tab.terminal.metrics;
         let col = f32::from(offset.x).max(0.) / metrics.cell.max(1.);
         let row = (f32::from(offset.y).max(0.) / metrics.line.max(1.)) as usize;
@@ -334,6 +334,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let view = cx.entity();
         let id = tab.id;
+        let active = self.active == Some(id);
         let surface = canvas(
             |_, _, _| (),
             move |bounds, _, w, cx| {
@@ -342,7 +343,7 @@ impl Workspace {
                     let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) else {
                         return;
                     };
-                    tab.terminal.origin = bounds.origin;
+                    tab.origin = bounds.origin;
                     let size = tab.terminal.configure(
                         &tab.screen,
                         tab.options
@@ -382,10 +383,12 @@ impl Workspace {
             .overflow_hidden()
             .bg(rgb(tab.screen.colors().background))
             .p_2()
-            .when(self.active == Some(id), |d| d.track_focus(&self.focus))
-            .key_context("Terminal")
+            .when(active, |d| {
+                d.track_focus(&self.focus)
+                    .key_context("Terminal")
+                    .on_key_down(cx.listener(Self::key))
+            })
             .cursor_text()
-            .on_key_down(cx.listener(Self::key))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, w, cx| {
@@ -420,7 +423,12 @@ impl Workspace {
                 let delta = f32::from(e.delta.pixel_delta(px(line)).y) / line;
                 if delta != 0. {
                     let lines = (delta.abs().ceil() * delta.signum()) as i32;
-                    this.mouse(id, e.position, Mouse::Wheel(lines), 0, e.modifiers, cx);
+                    if this.active == Some(id) {
+                        this.mouse(id, e.position, Mouse::Wheel(lines), 0, e.modifiers, cx);
+                    } else {
+                        tab.screen.with(|screen| screen.scroll(lines));
+                        cx.notify();
+                    }
                 }
                 cx.stop_propagation();
             }))
@@ -454,6 +462,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let id = tab.id;
+        let active = self.active == Some(id);
         let mut top = row()
             .flex_shrink_0()
             .h(px(38.))
@@ -469,8 +478,36 @@ impl Workspace {
             .when(tab.state.closed(), |r| {
                 r.child(muted(cx).child(tab.state.label()))
             });
-        if tab.files.layout != files::Layout::Files {
-            top = top.child(self.pane_controls(tab, cx)).child(
+        if self.pair.is_some() {
+            top = top
+                .when(active, |r| {
+                    r.bg(rgb(colors(cx).selection))
+                        .border_color(rgb(colors(cx).palette.accent))
+                })
+                .when(!active, |r| {
+                    r.cursor_pointer().on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, w, cx| this.switch(Some(id), w, cx)),
+                    )
+                });
+        }
+        if active
+            && tab.state.ready()
+            && tab.files.layout == files::Layout::Terminal
+            && !self.has_split(id)
+        {
+            top = top.child(self.pane_control(cx));
+        } else if !active {
+            top = top.child(
+                icon(("focus-pane", id), IconName::PanelRight, tr::focus_pane())
+                    .on_click(cx.listener(move |this, _, w, cx| this.switch(Some(id), w, cx))),
+            );
+        }
+        if active && self.pair.is_none() && tab.files.layout != files::Layout::Files {
+            top = top.child(self.pane_controls(tab, cx));
+        }
+        if active && tab.files.layout != files::Layout::Files {
+            top = top.child(
                 icon("terminal-find", IconName::Search, tr::open_find())
                     .tooltip(format!("{} ({})", tr::open_find(), Binding::Find.hint(cx)))
                     .on_click(cx.listener(|this, _, w, cx| this.open_find(w, cx))),
@@ -526,7 +563,7 @@ impl Workspace {
         if tab.files.layout != files::Layout::Files {
             let header = if let Some(pick) = self.pane_prompt(cx) {
                 pick
-            } else if let Some(find) = &self.find {
+            } else if let Some(find) = self.find.as_ref().filter(|_| active) {
                 find.render(cx)
             } else {
                 top
@@ -558,9 +595,9 @@ impl Workspace {
                                 .child(e),
                         )
                         .child(
-                            icon("dismiss", IconName::Close, tr::dismiss_error()).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    if let Some(t) = this.current_mut() {
+                            icon(("dismiss", id), IconName::Close, tr::dismiss_error()).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(t) = this.tabs.iter_mut().find(|t| t.id == id) {
                                         t.error = None;
                                     }
                                     cx.notify();

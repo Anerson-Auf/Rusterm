@@ -276,6 +276,45 @@ fn live_ssh_moves_between_windows_and_survives_closing_its_first_window(cx: &mut
 }
 
 #[gpui_kit::test]
+fn moving_one_terminal_out_of_a_pair_focuses_its_partner(cx: &mut TestAppContext) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let (source, handle) = first(cx, Profiles::default(), &rt);
+    cx.update_window(handle, |_, w, cx| {
+        source.update(cx, |v, cx| {
+            for _ in 0..3 {
+                v.start(Target::Local, w, cx);
+                v.current_mut().unwrap().state = rusterm_session::SessionState::Ready;
+            }
+            v.pair_with(0, w, cx);
+            assert_eq!(v.beside(), Some(0));
+            v.new_window(true, w, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let source = source.read(cx);
+        assert!(source.pair.is_none());
+        assert_eq!(source.active, Some(0));
+        assert_eq!(source.tabs.len(), 2);
+        let target = source
+            .windows
+            .others()
+            .pop()
+            .unwrap()
+            .view
+            .upgrade()
+            .unwrap();
+        assert_eq!(target.read(cx).tabs.len(), 1);
+        assert!(target.read(cx).pair.is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn busy_window_declines_a_move_and_then_accepts_without_losing_the_tab(cx: &mut TestAppContext) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
