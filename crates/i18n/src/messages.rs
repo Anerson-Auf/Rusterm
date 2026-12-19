@@ -226,6 +226,12 @@ labels! {
     text_saved: "Saved on the server", "Файл сохранён на сервере";
     text_disconnected: "Connection lost. Copy your edits before closing and check the file on the server.", "Связь прервана. Скопируй правки перед закрытием и проверь файл на сервере.";
     snippets: "Command snippets", "Шаблоны команд";
+    steps_open: "Review command steps from a file", "Открыть сценарий команд из файла";
+    steps_send: "Send and press Enter", "Отправить с Enter";
+    steps_timeout: "Timed out. No more commands sent.", "Время вышло. Сценарий остановлен.";
+    steps_complete: "Final response matched", "Последний ответ получен";
+    steps_waiting: "Waiting for output", "Ожидание ответа";
+    steps_invalid: "Invalid steps file. Check the commands, waits and timeouts.", "Проверь команды, ожидаемые строки и время ожидания в файле.";
     snippet_new: "New snippet", "Создать шаблон";
     snippet_search: "Find a name, group or command", "Название, группа или команда";
     snippet_none: "No matching snippets", "Шаблонов по запросу нет";
@@ -671,6 +677,8 @@ messages! {
     broadcast_queued(n: usize): "Queued for {n} tabs. Check the output in each terminal.", "Команда в очереди у {n} вкладок. Проверь вывод в каждом терминале.";
     tunnel_counts(active: usize, failed: u64): "Active {active}, failed {failed}", "Активных {active}, ошибок {failed}";
     server_config_line(line: usize): "Invalid or unsupported OpenSSH directive on line {line}.", "В строке {line} ошибочная или неподдерживаемая директива OpenSSH.";
+    steps_review(step: usize, total: usize): "Review step {step}/{total}", "Проверь шаг {step}/{total}";
+    steps_expected(text: &str, seconds: u64): "Wait for “{text}” ({seconds} s)", "Ждать «{text}» ({seconds} с)";
     server_import_count(count: usize): "Import ({count})", "Импорт ({count})";
     server_unsupported(count: usize): "Skipped invalid or unsupported bookmarks ({count})", "Пропущено ошибочных или неподдерживаемых закладок ({count})";
     server_skipped(count: usize): "Skipped duplicates ({count})", "Пропущено повторов ({count})";

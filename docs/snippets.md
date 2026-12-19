@@ -11,3 +11,18 @@ A template accepts up to twelve distinct parameter names of up to 48 UTF-8 bytes
 The library loads on demand from the local profiles database. Names, groups and templates are plain text. Keep passwords and tokens out of them. Parameter values are not saved to the library. Your shell may keep its own command history.
 
 Other windows receive changes after SQLite commits them. If another window has changed a snippet you are editing, reopen it to see the current version before saving.
+
+## Reviewed command steps
+
+Save a UTF-8 JSON file, for example
+
+```json
+[
+  { "command": "pwd", "wait_for": "/srv/", "timeout_seconds": 10 },
+  { "command": "date -u", "wait_for": "UTC" }
+]
+```
+
+Open the target shell, check the prompt and choose Review command steps from a file in the command palette. Review the entire line, scrolling sideways if needed. Send and press Enter writes exactly that line and a carriage return. Rusterm waits for the literal output, then shows the next command for confirmation. A match can include shell echo. Always check the actual result before continuing. Cancel stops the sequence without interrupting an already running command. Timeout or disconnect ends the sequence.
+
+Use up to 32 single-line commands in a 64 KiB file. A command can contain up to 2048 UTF-8 bytes and the expected string up to 256. The timeout defaults to 30 seconds and accepts 1 through 300. Keep credentials out of these files.
