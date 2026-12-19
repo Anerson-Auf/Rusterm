@@ -10,6 +10,7 @@ enum Status {
 pub(in crate::workspace) struct Bar {
     input: Entity<InputState>,
     result: Status,
+    search: rusterm_terminal::Search,
     _change: Subscription,
 }
 
@@ -87,6 +88,7 @@ impl Workspace {
             Bar {
                 input,
                 result: Status::Idle,
+                search: Default::default(),
                 _change: change,
             }
         });
@@ -101,20 +103,19 @@ impl Workspace {
         let Some(bar) = &self.find else { return };
         let input = bar.input.clone();
         let query = input.read(cx).value();
-        let Some(tab) = self.current_mut() else {
+        let Some(screen) = self.current().map(|tab| tab.screen.clone()) else {
             return;
         };
-        let result = if query.is_empty() {
+        let Some(bar) = &mut self.find else { return };
+        bar.result = if query.is_empty() {
             Status::Idle
         } else if query.chars().take(1025).count() > 1024 {
             Status::TooLong
         } else {
-            let (index, count) = tab.screen.with(|screen| screen.find(&query, previous));
+            let (index, count) =
+                screen.with(|screen| screen.find_cached(&query, previous, &mut bar.search));
             Status::Matches(index, count)
         };
-        if let Some(bar) = &mut self.find {
-            bar.result = result;
-        }
         input.update(cx, |input, cx| input.focus(w, cx));
         cx.notify();
     }

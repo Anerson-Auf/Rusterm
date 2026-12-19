@@ -38,6 +38,26 @@ fn wrapped_unicode_belongs_to_one_line_but_hidden_output_and_newlines_do_not() {
 }
 
 #[test]
+fn repeated_search_tracks_the_selection_and_never_uses_an_old_grid() {
+    let mut screen = Screen::default();
+    let mut search = rusterm_terminal::Search::default();
+    screen.feed(b"a a a");
+    for (prev, index) in [(false, 1), (true, 3), (true, 2), (false, 3), (false, 1)] {
+        assert_eq!(screen.find_cached("a", prev, &mut search), (index, 3));
+    }
+    assert_eq!(screen.find_cached("z", false, &mut search), (0, 0));
+    screen.feed(b"zz");
+    assert_eq!(screen.find_cached("z", false, &mut search), (1, 2));
+    screen.resize(Size { cols: 4, rows: 4 });
+    assert_eq!(screen.find_cached("z", true, &mut search).1, 2);
+    let mut other = Screen::default();
+    assert_eq!(other.find_cached("z", false, &mut search), (0, 0));
+    screen.feed(&b"z".repeat(17_000));
+    assert_eq!(screen.find_cached("z", true, &mut search).1, 17_002);
+    assert_eq!(screen.find_cached("z", false, &mut search).1, 17_002);
+}
+
+#[test]
 fn retain_only_the_latest_ten_thousand_lines_and_the_viewport() {
     let mut screen = Screen::default();
     screen.resize(Size {

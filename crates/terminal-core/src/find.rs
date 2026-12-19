@@ -2,6 +2,16 @@ use super::*;
 use alacritty_terminal::term::cell::LineLength;
 use std::collections::VecDeque;
 
+const MAX_HITS: usize = 16_384;
+
+/// Keep at most one query's positions for the lifetime of the search bar.
+#[derive(Default)]
+pub struct Search {
+    epoch: Option<Arc<()>>,
+    query: String,
+    hits: Vec<(Point, Point)>,
+}
+
 struct Pattern {
     chars: Vec<char>,
     prefix: Vec<usize>,
@@ -54,11 +64,19 @@ impl Screen {
     /// Select a literal match and return its one-based index and the match count.
     /// Search wraps in both directions. An empty query leaves the selection alone.
     pub fn find(&mut self, query: &str, previous: bool) -> (usize, usize) {
+        self.find_cached(query, previous, &mut Search::default())
+    }
+
+    pub fn find_cached(
+        &mut self,
+        query: &str,
+        previous: bool,
+        search: &mut Search,
+    ) -> (usize, usize) {
         if query.is_empty() {
             return (0, 0);
         }
 
-        let mut pattern = Pattern::new(query);
         let grid = self.term.grid();
         let selected = self
             .term
@@ -67,6 +85,27 @@ impl Screen {
             .and_then(|s| s.to_range(&self.term));
         let top = Line(-(grid.display_offset() as i32));
         let bottom = top + grid.screen_lines() - 1;
+        let epoch = self.search_epoch.get_or_insert_with(|| Arc::new(()));
+        if search.query == query && search.epoch.as_ref().is_some_and(|e| Arc::ptr_eq(e, epoch)) {
+            let hits = &search.hits;
+            let index = if previous {
+                hits.partition_point(|(_, end)| {
+                    selected.map_or(end.line <= bottom, |s| *end < s.start)
+                })
+                .checked_sub(1)
+                .unwrap_or_else(|| hits.len().saturating_sub(1))
+            } else {
+                let next = hits.partition_point(|(start, _)| {
+                    selected.map_or(start.line < top, |s| *start <= s.end)
+                });
+                if next == hits.len() { 0 } else { next }
+            };
+            let target = hits.get(index).map(|&(start, end)| (index + 1, start, end));
+            return self.select_hit(target, hits.len());
+        }
+        search.epoch = None;
+        search.hits.clear();
+        let mut pattern = Pattern::new(query);
         let mut count = 0;
         let mut target = None;
         let mut wrap = None;
@@ -93,6 +132,9 @@ impl Screen {
                         continue;
                     };
                     count += 1;
+                    if count <= MAX_HITS {
+                        search.hits.push((start, end));
+                    }
                     let hit = (count, start, end);
                     if previous {
                         wrap = Some(hit);
@@ -115,8 +157,16 @@ impl Screen {
             }
         }
 
+        if count <= MAX_HITS && query.len() <= 4096 {
+            search.epoch = Some(epoch.clone());
+            query.clone_into(&mut search.query);
+        }
+        self.select_hit(target.or(wrap), count)
+    }
+
+    fn select_hit(&mut self, hit: Option<(usize, Point, Point)>, count: usize) -> (usize, usize) {
         self.frame.dirty = true;
-        let Some((index, start, end)) = target.or(wrap) else {
+        let Some((index, start, end)) = hit else {
             self.term.selection = None;
             return (0, 0);
         };
