@@ -665,3 +665,30 @@ fn editor_writes_only_saved_fields_and_requires_delete_confirmation(cx: &mut Tes
         assert!(!bytes.windows(10).any(|s| s == b"local-only"));
     }
 }
+
+#[gpui_kit::test]
+fn command_palette_restores_saved_identity_without_connecting(cx: &mut TestAppContext) {
+    let mut profiles = Profiles::default();
+    profiles.saved = (0..100).map(sample).collect();
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("secret", cx);
+        w.input("not-saved", cx);
+        w.press("ctrl-k", cx);
+        w.input("РЕПЛИКА host-38", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.press("enter", cx);
+        w.render_frame(cx);
+        let v = view.read(cx);
+        assert!(v.tabs.is_empty());
+        assert_eq!(v.form.library.selected, Some(39));
+        assert_eq!(w.find("host").value(), Some("host-38"));
+        assert!(v.form.secret.read(cx).value().is_empty());
+    })
+    .unwrap();
+}
