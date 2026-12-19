@@ -1,6 +1,7 @@
 use super::*;
 use rusterm_session::bundle::{Applied, Bundle, Plan};
 use std::sync::Arc;
+pub(in crate::workspace) mod dav;
 mod view;
 
 pub(super) use view::actions;
@@ -12,6 +13,7 @@ pub(super) struct Panel {
     choices: Vec<bool>,
     cursor: usize,
     scroll: UniformListScrollHandle,
+    remote: Option<dav::Remote>,
     export: bool,
     active: Settings,
 }
@@ -23,6 +25,7 @@ impl Panel {
             plan: Arc::new(plan),
             cursor: 0,
             scroll: Default::default(),
+            remote: None,
             export,
             active,
         }
@@ -120,7 +123,7 @@ impl Workspace {
         let Some(r) = self.settings.as_mut().filter(|r| !r.busy) else {
             return;
         };
-        let Some(p) = r.library.as_ref().filter(|p| p.choices.contains(&true)) else {
+        let Some(p) = r.library.as_mut().filter(|p| p.choices.contains(&true)) else {
             return;
         };
         let plan = p.plan.clone();
@@ -142,6 +145,10 @@ impl Workspace {
             return;
         }
         r.busy = true;
+        if let Some(remote) = p.remote.take() {
+            self.put_dav(remote, plan, choices, cx);
+            return;
+        }
         let dir = dirs::download_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_default();
