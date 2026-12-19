@@ -34,6 +34,7 @@ pub use relay::{Relay, SftpPeer};
 mod remote;
 
 use async_channel::{Receiver, Sender, bounded};
+pub use profiles::bundle;
 pub use profiles::layout;
 pub use profiles::{bookmarks, server_file, settings, snippets};
 pub use profiles::{

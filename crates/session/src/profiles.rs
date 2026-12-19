@@ -8,6 +8,7 @@ use std::{
 };
 
 mod database;
+pub use database::bundle;
 pub use database::{bookmarks, layout, settings, snippets};
 pub use database::passwords::{ForgetPassword, PasswordSave, SavedLogin};
 pub mod server_file;

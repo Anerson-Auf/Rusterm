@@ -160,7 +160,7 @@ pub(super) fn read(db: &Connection) -> Result<Arc<[SavedServer]>> {
     Ok(saved.into())
 }
 
-fn save(db: &Connection, id: Option<i64>, mut server: Server) -> Result<i64> {
+pub(super) fn save(db: &Connection, id: Option<i64>, mut server: Server) -> Result<i64> {
     server.normalize()?;
     db.execute(
         "INSERT INTO groups(path) VALUES (?1) ON CONFLICT DO NOTHING",

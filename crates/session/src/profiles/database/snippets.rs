@@ -9,7 +9,8 @@ const MAX_SIZE: usize = 8 * 1024 * 1024;
 const MAX_PARAMETERS: usize = 12;
 const MAX_COMMAND: usize = 16384;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Draft {
     pub name: String,
     pub group: String,
@@ -50,7 +51,7 @@ fn allowed(c: char) -> bool {
 }
 
 impl Draft {
-    fn normalized(mut self) -> Result<Self> {
+    pub(super) fn normalized(mut self) -> Result<Self> {
         self.name = self.name.trim().to_owned();
         self.group = self.group.trim().to_owned();
         self.body = self
@@ -117,7 +118,7 @@ impl Draft {
     }
 }
 
-fn read(db: &Connection) -> Result<Snapshot> {
+pub(super) fn read(db: &Connection) -> Result<Snapshot> {
     let mut statement=db.prepare("SELECT id, revision, name, category, body FROM snippets ORDER BY category COLLATE NOCASE,name COLLATE NOCASE,id")?;
     let mut rows = statement.query([])?;
     let mut items = vec![];
@@ -156,30 +157,35 @@ impl ProfileWriter {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = match change {
-            Change::Load => unreachable!(),
-            Change::Write(id, draft) => {
-                let draft = draft.normalized()?;
-                if let Some(version) = id {
-                    tx.execute("UPDATE snippets SET name=?1, category=?2, body=?3, revision=revision+1 WHERE id=?4 AND revision=?5",
-                        params![draft.name,draft.group,draft.body,version.id,version.revision])?
-                } else {
-                    tx.execute(
-                        "INSERT INTO snippets(name,category,body) VALUES(?1,?2,?3)",
-                        params![draft.name, draft.group, draft.body],
-                    )?
-                }
-            }
-            Change::Remove(version) => tx.execute(
-                "DELETE FROM snippets WHERE id=?1 AND revision=?2",
-                (version.id, version.revision),
-            )?,
-        };
-        ensure!(changed == 1, tr::snippet_stale());
+        write(&tx, change)?;
         let entries = read(&tx)?;
         tx.commit()?;
         Ok(entries)
     }
+}
+
+pub(super) fn write(tx: &Connection, change: Change) -> Result<()> {
+    let changed = match change {
+        Change::Load => anyhow::bail!(tr::snippet_invalid()),
+        Change::Write(id, draft) => {
+            let draft = draft.normalized()?;
+            if let Some(version) = id {
+                tx.execute("UPDATE snippets SET name=?1, category=?2, body=?3, revision=revision+1 WHERE id=?4 AND revision=?5",
+                        params![draft.name,draft.group,draft.body,version.id,version.revision])?
+            } else {
+                tx.execute(
+                    "INSERT INTO snippets(name,category,body) VALUES(?1,?2,?3)",
+                    params![draft.name, draft.group, draft.body],
+                )?
+            }
+        }
+        Change::Remove(version) => tx.execute(
+            "DELETE FROM snippets WHERE id=?1 AND revision=?2",
+            (version.id, version.revision),
+        )?,
+    };
+    ensure!(changed == 1, tr::snippet_stale());
+    Ok(())
 }
 
 #[cfg(test)]

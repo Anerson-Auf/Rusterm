@@ -3,6 +3,9 @@ use rusterm_session::appearance::{Appearance, Cursor};
 use rusterm_session::settings::{ACTIONS, Keys, Settings};
 use tr::{Language, Preference};
 
+mod library;
+pub(super) use library::installed;
+
 #[cfg(test)]
 mod tests;
 
@@ -38,8 +41,35 @@ pub(crate) fn init(settings: Settings, cx: &mut App) {
     appearance::apply(settings.appearance, cx);
 }
 
+fn update_windows(peers: &[windows::Peer], before: &Settings, next: Settings, cx: &mut App) {
+    cx.global_mut::<Active>().keys = next.shortcuts;
+    let language_changed = before.language != next.language;
+    let colors_changed = before.appearance != next.appearance;
+    if language_changed {
+        let lang = next.language.resolve();
+        lang.activate();
+        gpui_kit::component::set_locale(lang.code());
+    }
+    if colors_changed {
+        appearance::apply(next.appearance.clone(), cx);
+    }
+    for peer in peers {
+        peer.update(cx, |this, w, cx| {
+            if language_changed {
+                this.refresh_text(next.language, w, cx);
+            }
+            if colors_changed {
+                this.refresh_terminal_colors(next.appearance.palette);
+            }
+            cx.notify();
+        });
+    }
+    cx.refresh_windows();
+}
+
 pub(super) struct Review {
     previous: Option<FocusHandle>,
+    library: Option<library::Panel>,
     pending: Option<(Settings, Settings)>,
     busy: bool,
     message: Option<Result<&'static str, String>>,
@@ -70,7 +100,7 @@ impl Workspace {
         }
         let before = self.active_settings(cx);
         cx.set_global(Active {
-            keys: before.shortcuts,
+            keys: before.shortcuts.clone(),
             saving: true,
         });
         let windows = self.windows.clone();
@@ -84,29 +114,7 @@ impl Workspace {
                 let peers = windows.all();
                 cx.global_mut::<Active>().saving = false;
                 if result.is_ok() {
-                    cx.global_mut::<Active>().keys = next.shortcuts;
-                    let language_changed = before.language != next.language;
-                    let colors_changed = before.appearance != next.appearance;
-                    if language_changed {
-                        let lang = next.language.resolve();
-                        lang.activate();
-                        gpui_kit::component::set_locale(lang.code());
-                    }
-                    if colors_changed {
-                        appearance::apply(next.appearance.clone(), cx);
-                    }
-                    for peer in &peers {
-                        peer.update(cx, |this, w, cx| {
-                            if language_changed {
-                                this.refresh_text(next.language, w, cx);
-                            }
-                            if colors_changed {
-                                this.refresh_terminal_colors(next.appearance.palette);
-                            }
-                            cx.notify();
-                        });
-                    }
-                    cx.refresh_windows();
+                    update_windows(&peers, &before, next, cx);
                 }
                 if let Some(origin) = peers.iter().find(|peer| peer.number == windows.number) {
                     origin.update(cx, |this, w, cx| finish(this, result, w, cx));
@@ -123,6 +131,7 @@ impl Workspace {
         self.language.open = false;
         self.settings = Some(Review {
             previous: w.focused(cx),
+            library: None,
             pending: None,
             busy: false,
             message: None,
@@ -135,7 +144,7 @@ impl Workspace {
         let Some(review) = self.settings.as_mut().filter(|review| !review.busy) else {
             return;
         };
-        if review.pending.take().is_some() {
+        if review.library.take().is_some() || review.pending.take().is_some() {
             review.message = None;
         } else if let Some(focus) = self.settings.take().and_then(|r| r.previous) {
             focus.focus(w, cx);
@@ -253,6 +262,11 @@ impl Workspace {
     }
 
     pub(super) fn settings_page(&self, review: &Review, cx: &Context<Self>) -> Div {
+        if let Some(panel) = &review.library {
+            return column()
+                .flex_1()
+                .child(panel.view(review, cx).track_focus(&self.focus));
+        }
         let current = self.active_settings(cx);
         let mut sections =
             row()
@@ -306,6 +320,9 @@ impl Workspace {
             .p_3()
             .gap_2()
             .child(div().child(tr::portable_settings()))
+            .when(review.pending.is_none(), |d| {
+                d.child(library::actions(review.busy, cx))
+            })
             .child(muted(cx).child(tr::settings_info()))
             .child(
                 column()

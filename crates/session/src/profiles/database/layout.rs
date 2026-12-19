@@ -133,7 +133,7 @@ impl Tab {
 }
 
 impl Layout {
-    fn check(&self) -> Result<()> {
+    pub(super) fn check(&self) -> Result<()> {
         let n = self.tabs.len();
         ensure!(
             (1..=100).contains(&n) && self.pinned <= n && self.active.is_none_or(|index| index < n),
@@ -176,20 +176,24 @@ pub(super) fn read(db: &Connection) -> Result<Option<Layout>> {
 
 impl ProfileWriter {
     pub fn save_startup(&mut self, layout: Option<&Layout>) -> Result<()> {
-        if let Some(layout) = layout {
-            layout.check()?;
-            let payload = serde_json::to_vec(layout)?;
-            ensure!(payload.len() <= 262144, tr::bad_layout());
-            self.db.execute(
-                "INSERT INTO workspaces(slot,payload) VALUES(1,?1)
-                 ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload",
-                [payload],
-            )?;
-        } else {
-            self.db.execute("DELETE FROM workspaces WHERE slot=1", [])?;
-        }
-        Ok(())
+        write(&self.db, layout)
     }
+}
+
+pub(super) fn write(db: &Connection, layout: Option<&Layout>) -> Result<()> {
+    if let Some(layout) = layout {
+        layout.check()?;
+        let payload = serde_json::to_vec(layout)?;
+        ensure!(payload.len() <= 262144, tr::bad_layout());
+        db.execute(
+            "INSERT INTO workspaces(slot,payload) VALUES(1,?1)
+                 ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload",
+            [payload],
+        )?;
+    } else {
+        db.execute("DELETE FROM workspaces WHERE slot=1", [])?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
