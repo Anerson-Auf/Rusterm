@@ -19,6 +19,7 @@ pub enum Failure {
     Authentication,
     InvalidChallenge,
     PrivateKey,
+    Certificate,
     SavedPassword,
     AgentUnavailable,
     AgentKeyMissing,
@@ -79,6 +80,7 @@ impl SessionError {
             Some(SshError::AgentUnavailable) => Failure::AgentUnavailable,
             Some(SshError::AgentKeyMissing) => Failure::AgentKeyMissing,
             Some(SshError::AgentSigningFailed) => Failure::AgentSigningFailed,
+            Some(SshError::CertificateInvalid) => Failure::Certificate,
             Some(SshError::PrivateKeyLoadFailed(_) | SshError::KeyReaderStopped) => {
                 Failure::PrivateKey
             }
@@ -159,6 +161,7 @@ impl SessionState {
                 Failure::Timeout => tr::timeout(),
                 Failure::HostKeyChanged => tr::host_key_changed(),
                 Failure::Authentication => tr::auth_error(),
+                Failure::Certificate => tr::certificate_error(),
                 Failure::PrivateKey => tr::key_error(),
                 Failure::InvalidChallenge => tr::invalid_challenge(),
                 Failure::SavedPassword => tr::password_unavailable(),

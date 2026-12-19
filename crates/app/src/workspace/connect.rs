@@ -25,6 +25,7 @@ pub(super) struct Form {
     port: Entity<InputState>,
     user: Entity<InputState>,
     key: Entity<InputState>,
+    certificate: Entity<InputState>,
     secret: Entity<InputState>,
     agent: Option<agent::Picker>,
     interactive: bool,
@@ -48,6 +49,7 @@ impl Form {
             port: cx.new(|cx| InputState::new(w, cx).default_value("22")),
             user: field(w, cx, tr::user_hint()),
             key: field(w, cx, tr::key_hint()),
+            certificate: field(w, cx, tr::certificate_hint()),
             secret: cx.new(|cx| {
                 InputState::new(w, cx)
                     .masked(true)
@@ -67,7 +69,13 @@ impl Form {
             error: None,
         };
         #[cfg(windows)]
-        for field in [&form.host, &form.port, &form.user, &form.key] {
+        for field in [
+            &form.host,
+            &form.port,
+            &form.user,
+            &form.key,
+            &form.certificate,
+        ] {
             cx.subscribe(field, |v, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
                     v.form.remember = false;
@@ -77,9 +85,19 @@ impl Form {
             })
             .detach();
         }
-        for input in [&form.host, &form.port, &form.user, &form.secret, &form.key] {
-            cx.subscribe_in(input, w, |this, _, event: &InputEvent, w, cx| {
-                if matches!(event, InputEvent::Change) && this.form.library.selected_id().is_some()
+        for input in [
+            &form.host,
+            &form.port,
+            &form.user,
+            &form.secret,
+            &form.key,
+            &form.certificate,
+        ] {
+            cx.subscribe_in(input, w, |this, field, event: &InputEvent, w, cx| {
+                if matches!(event, InputEvent::Change)
+                    && (this.form.library.selected_id().is_some()
+                        || *field == this.form.key
+                        || *field == this.form.certificate)
                 {
                     cx.notify();
                 }
@@ -106,6 +124,7 @@ impl Form {
             (&self.host, tr::host_hint()),
             (&self.user, tr::user_hint()),
             (&self.key, tr::key_hint()),
+            (&self.certificate, tr::certificate_hint()),
             (&self.secret, tr::secret_hint()),
         ] {
             field.update(cx, |input, cx| input.set_placeholder(hint, w, cx));
@@ -129,7 +148,15 @@ impl Form {
             )
         } else {
             let path = value(&self.key);
-            (!path.is_empty()).then(|| LoginKey::File(PathBuf::from(path)))
+            let certificate = value(&self.certificate);
+            if certificate.is_empty() {
+                (!path.is_empty()).then(|| LoginKey::File(PathBuf::from(path)))
+            } else {
+                Some(LoginKey::Certificate {
+                    key: path.into(),
+                    certificate: certificate.into(),
+                })
+            }
         };
         let profile = Profile {
             host: value(&self.host),
@@ -256,7 +283,18 @@ impl Workspace {
             (
                 &self.form.key,
                 match &profile.key {
-                    Some(LoginKey::File(path)) => path.display().to_string(),
+                    Some(LoginKey::File(path) | LoginKey::Certificate { key: path, .. }) => {
+                        path.display().to_string()
+                    }
+                    _ => String::new(),
+                },
+            ),
+            (
+                &self.form.certificate,
+                match &profile.key {
+                    Some(LoginKey::Certificate { certificate, .. }) => {
+                        certificate.display().to_string()
+                    }
                     _ => String::new(),
                 },
             ),
@@ -272,7 +310,7 @@ impl Workspace {
         });
     }
 
-    fn choose_key(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    fn choose_key(&mut self, certificate: bool, w: &mut Window, cx: &mut Context<Self>) {
         let path = pick_path(false, cx);
         cx.spawn_in(w, async move |view, cx| {
             if let Some(path) = path.await {
@@ -280,7 +318,12 @@ impl Workspace {
                     if this.form.interactive || this.form.agent.is_some() || this.active.is_some() {
                         return;
                     }
-                    this.form.key.update(cx, |field, cx| {
+                    let input = if certificate {
+                        &this.form.certificate
+                    } else {
+                        &this.form.key
+                    };
+                    input.update(cx, |field, cx| {
                         field.set_value(path.display().to_string(), w, cx)
                     });
                     this.form.secret.update(cx, |state, cx| state.focus(w, cx));
@@ -288,6 +331,61 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    fn identity_files(&self, cx: &Context<Self>) -> Div {
+        let show_certificate = !self.form.key.read(cx).value().trim().is_empty()
+            || !self.form.certificate.read(cx).value().is_empty();
+        let picker = |input: &Entity<InputState>,
+                      id: &'static str,
+                      action: &'static str,
+                      hint: &'static str,
+                      certificate: bool| {
+            row()
+                .child(
+                    div().min_w_0().flex_1().child(
+                        Input::new(input)
+                            .id(id)
+                            .aria_label(if certificate { hint } else { tr::private_key() })
+                            .cleanable(true),
+                    ),
+                )
+                .child(icon(action, IconName::FolderOpen, hint).on_click(
+                    cx.listener(move |this, _, w, cx| this.choose_key(certificate, w, cx)),
+                ))
+        };
+        row()
+            .gap_2()
+            .child(
+                labeled(
+                    cx,
+                    if show_certificate {
+                        tr::private_key()
+                    } else {
+                        tr::optional_key()
+                    },
+                    picker(&self.form.key, "key", "pick-key", tr::choose_key(), false),
+                )
+                .min_w_0()
+                .flex_1(),
+            )
+            .when(show_certificate, |r| {
+                r.child(
+                    labeled(
+                        cx,
+                        tr::certificate(),
+                        picker(
+                            &self.form.certificate,
+                            "certificate",
+                            "pick-certificate",
+                            tr::certificate_hint(),
+                            true,
+                        ),
+                    )
+                    .min_w_0()
+                    .flex_1(),
+                )
+            })
     }
 
     pub(super) fn connect_page(
@@ -359,32 +457,14 @@ impl Workspace {
                 None if self.form.interactive => {
                     form.child(muted(cx).child(tr::interactive_hint()))
                 }
-                None => form
-                    .child(labeled(
-                        cx,
-                        tr::optional_key(),
-                        row()
-                            .child(
-                                div().min_w_0().flex_1().child(
-                                    Input::new(&self.form.key)
-                                        .id("key")
-                                        .aria_label(tr::private_key())
-                                        .cleanable(true),
-                                ),
-                            )
-                            .child(
-                                icon("pick-key", IconName::FolderOpen, tr::choose_key())
-                                    .on_click(cx.listener(|this, _, w, cx| this.choose_key(w, cx))),
-                            ),
-                    ))
-                    .child(labeled(
-                        cx,
-                        tr::password_or_passphrase(),
-                        Input::new(&self.form.secret)
-                            .id("secret")
-                            .aria_label(tr::password_or_passphrase())
-                            .mask_toggle(),
-                    )),
+                None => form.child(self.identity_files(cx)).child(labeled(
+                    cx,
+                    tr::password_or_passphrase(),
+                    Input::new(&self.form.secret)
+                        .id("secret")
+                        .aria_label(tr::password_or_passphrase())
+                        .mask_toggle(),
+                )),
             })
             .when_some(
                 self.form

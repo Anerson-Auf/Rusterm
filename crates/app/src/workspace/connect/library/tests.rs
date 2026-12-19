@@ -209,6 +209,41 @@ fn workspace(
 }
 
 #[gpui_kit::test]
+fn choose_certificate_after_the_key_and_clear_it_on_profile_change(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx, Profiles::default());
+    let mut profile = sample(0).server.profile;
+    let root = std::env::temp_dir();
+    let key = root.join("id_ed25519");
+    let certificate = root.join("id_ed25519-cert.pub");
+    profile.key = Some(LoginKey::File(key.clone()));
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| v.load_profile(&profile, w, cx));
+        w.render_frame(cx);
+        let key_row = w.find("key").bounds();
+        let cert_row = w.find("certificate").bounds();
+        assert_eq!(key_row.top(), cert_row.top());
+        assert!(key_row.right() <= cert_row.left());
+        w.click("pick-certificate", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.simulate_path_prompt_response(|_| Some(vec![certificate.clone()]));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        profile.key = Some(LoginKey::Certificate { key, certificate });
+        assert_eq!(view.read(cx).form.profile(cx).unwrap(), profile);
+        view.update(cx, |v, cx| v.load_profile(&profile, w, cx));
+        assert_eq!(view.read(cx).form.profile(cx).unwrap(), profile);
+        profile.key = None;
+        view.update(cx, |v, cx| v.load_profile(&profile, w, cx));
+        assert_eq!(view.read(cx).form.profile(cx).unwrap(), profile);
+        w.render_frame(cx);
+        assert!(w.try_find("certificate").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn recent_result_keeps_its_address_when_another_login_finishes(cx: &mut TestAppContext) {
     let mut profiles = Profiles::default();
     profiles.recent.push(sample(7).server.profile);

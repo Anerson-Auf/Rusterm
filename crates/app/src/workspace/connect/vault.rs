@@ -7,6 +7,7 @@ impl Form {
             && !self.interactive
             && self.agent.is_none()
             && self.key.read(cx).value().trim().is_empty()
+            && self.certificate.read(cx).value().trim().is_empty()
     }
 }
 
