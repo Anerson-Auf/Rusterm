@@ -185,6 +185,9 @@ impl russh_sftp::server::Handler for Directory {
         })
     }
     async fn opendir(&mut self, id: u32, path: SftpString) -> Result<Handle, StatusCode> {
+        if path.as_bytes() == b"/inbox" {
+            return Err(StatusCode::PermissionDenied);
+        }
         self.listed = false;
         Ok(Handle {
             id,
@@ -210,7 +213,7 @@ impl russh_sftp::server::Handler for Directory {
         Ok(ok(id))
     }
     async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, StatusCode> {
-        if path == "/" {
+        if path == "/" || path == "/inbox" {
             let mut attrs = FileAttributes::empty();
             attrs.set_dir(true);
             return Ok(Attrs { id, attrs });

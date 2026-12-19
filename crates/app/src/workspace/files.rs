@@ -77,6 +77,7 @@ pub(super) struct Browser {
 
 enum Notice {
     Complete,
+    RefreshNeeded(Box<Notice>),
     FolderCopied(String, usize, usize),
     Batch(usize, usize, usize, usize),
     CopyCounts(usize, usize),
@@ -92,6 +93,9 @@ impl Notice {
     fn text(&self) -> SharedString {
         match self {
             Self::Complete => tr::transfer_done().into(),
+            Self::RefreshNeeded(result) => {
+                format!("{} {}", result.text(), tr::refresh_needed()).into()
+            }
             Self::FolderCopied(name, files, omitted) => {
                 tr::copied_folder(name, *files, *omitted).into()
             }

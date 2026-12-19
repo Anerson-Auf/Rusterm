@@ -600,6 +600,9 @@ impl Workspace {
                             tab.refresh_remote_filter(cx);
                             tab.finish_follow();
                         }
+                        Event::TransferRefreshFailed => {
+                            reload_local |= tab.finish_file(None);
+                        }
                         Event::TransferCancelled => {
                             reload_local |= tab.files.was_downloading();
                             tab.files.cancelled();

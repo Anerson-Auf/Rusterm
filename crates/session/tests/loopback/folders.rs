@@ -55,6 +55,61 @@ async fn copies_a_tree_both_ways_without_merging_or_following_links() -> anyhow:
     timeout(Duration::from_secs(25), exercise()).await?
 }
 
+#[tokio::test]
+async fn successful_upload_survives_a_denied_directory_refresh() -> anyhow::Result<()> {
+    let (port, pin, server) = loopback_server().await?;
+    let manager = SessionManager::new(tokio::runtime::Handle::current());
+    let (tab, events) = manager.start(
+        Target::Ssh {
+            profile: profile(port),
+            secret: "test".into(),
+            pin: Some(pin),
+        },
+        Default::default(),
+    );
+    let dir = tempfile::tempdir()?;
+    let local = dir.path().join("item");
+    fs::write(&local, b"saved")?;
+    let send = |action| {
+        tab.files.send(Job {
+            directory: "/inbox".into(),
+            action,
+            pause: None,
+            conflict: Conflict::Stop,
+            cancel: Default::default(),
+        })
+    };
+    let next = || async {
+        loop {
+            let event = timeout(Duration::from_secs(8), events.recv()).await??;
+            if !matches!(event, Event::Progress(_)) {
+                return anyhow::Ok(event);
+            }
+        }
+    };
+    loop {
+        match next().await? {
+            Event::State(SessionState::Ready) => break,
+            Event::State(state) if !state.closed() => {}
+            _ => anyhow::bail!("session not ready"),
+        }
+    }
+    let upload = || FileAction::Upload(rusterm_sftp_engine::UploadSource::chosen(local.clone()));
+    send(upload()).await.unwrap();
+    match next().await? {
+        Event::TransferRefreshFailed => {}
+        Event::FileError(error) => anyhow::bail!("copy failed: {error}"),
+        _ => anyhow::bail!("expected a refresh warning"),
+    }
+    send(FileAction::Refresh).await.unwrap();
+    assert!(matches!(next().await?, Event::FileError(_)));
+    send(upload()).await.unwrap();
+    assert!(matches!(next().await?, Event::FileError(_)));
+    manager.shutdown().await;
+    server.abort();
+    Ok(())
+}
+
 async fn exercise() -> anyhow::Result<()> {
     let (port, pin, server) = loopback_server().await?;
     let manager = SessionManager::new(tokio::runtime::Handle::current());

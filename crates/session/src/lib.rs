@@ -118,6 +118,7 @@ pub enum Event {
     Files(Listing),
     Progress(Progress),
     TransferCancelled,
+    TransferRefreshFailed,
     Interrupted(Vec<Interrupted>),
     TransferOutcome(rusterm_sftp_engine::CopyOutcome),
     FileError(String),

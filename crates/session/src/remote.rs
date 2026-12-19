@@ -523,6 +523,7 @@ async fn file_worker(
             None
         };
         let started = Instant::now();
+        let mut transfer_finished = false;
         let result = {
             let request = async {
                 // Use a single SFTP channel. Keep the low-level reader across folder hops
@@ -634,6 +635,7 @@ async fn file_worker(
                         .await
                         .map_err(|_| anyhow::anyhow!(tr::tab_closed()))?;
                 }
+                transfer_finished = true;
                 fs.list(path).await
             };
             tokio::pin!(request);
@@ -647,7 +649,7 @@ async fn file_worker(
             }
         };
         tracing::info!(target:"rusterm", elapsed_ms=started.elapsed().as_millis() as u64, ok=result.is_ok(), "sftp_request");
-        if resuming || (transferring && result.is_err()) {
+        if resuming || (transferring && !transfer_finished && result.is_err()) {
             interrupted(journal, tx, true).await;
         }
         let event = match result {
@@ -655,7 +657,9 @@ async fn file_worker(
             Err(error) => {
                 files = None;
                 reader = None;
-                if transferring && job.cancel.is_cancelled() {
+                if transfer_finished {
+                    Event::TransferRefreshFailed
+                } else if transferring && job.cancel.is_cancelled() {
                     Event::TransferCancelled
                 } else {
                     Event::FileError(format!("{error:#}"))

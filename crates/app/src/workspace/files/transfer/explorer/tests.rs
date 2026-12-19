@@ -167,11 +167,17 @@ fn drop_and_upload(cx: &mut TestAppContext, mixed: bool) {
                         .record_outcome(rusterm_sftp_engine::CopyOutcome::Renamed(format!(
                             "copy-{index}"
                         )));
-                    tab.finish_file(Listing {
-                        path: "/var/log".into(),
-                        entries: vec![],
-                        skipped: 0,
-                    });
+                    if mixed && index == 0 {
+                        tab.finish_file(None);
+                        assert_eq!(tab.files.remaining(), 1);
+                        assert!(tab.files.transferring());
+                    } else {
+                        tab.finish_file(Listing {
+                            path: "/var/log".into(),
+                            entries: vec![],
+                            skipped: 0,
+                        });
+                    }
                     assert_eq!(tab.files.path(), "/var");
                     if index == 1 && !mixed {
                         assert_eq!(
