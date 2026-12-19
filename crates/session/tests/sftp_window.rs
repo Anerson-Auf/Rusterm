@@ -1,0 +1,235 @@
+#[path = "interrupted/host.rs"]
+mod host;
+
+use anyhow::{Context, Result, ensure};
+use russh_sftp::client::{Config as SftpConfig, SftpSession};
+use rusterm_sftp_engine::{Conflict, Files, UploadSource};
+use rusterm_ssh_engine::{AuthMethod, Config, KeepAliveConfig, SshSession};
+use std::time::Duration;
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+    time::{Instant, sleep_until, timeout},
+};
+use tokio_util::sync::CancellationToken;
+
+const SIZE: usize = 4 * 1024 * 1024 + 17;
+const NAME: &str = "payload.bin";
+
+// Delay each byte stream in order, not each read or write request. Sleeping
+// inside the SFTP handler would serialize independent outstanding requests.
+async fn relay(
+    mut from: impl AsyncRead + Unpin,
+    mut to: impl AsyncWrite + Unpin,
+    delay: Duration,
+) -> std::io::Result<()> {
+    let (tx, mut rx) = mpsc::channel::<(Instant, Vec<u8>)>(128);
+    let read = async move {
+        let mut block = vec![0; 65536];
+        loop {
+            let n = from.read(&mut block).await?;
+            if n == 0
+                || tx
+                    .send((Instant::now() + delay, block[..n].to_vec()))
+                    .await
+                    .is_err()
+            {
+                break;
+            }
+        }
+        Ok::<_, std::io::Error>(())
+    };
+    let write = async move {
+        while let Some((due, bytes)) = rx.recv().await {
+            sleep_until(due).await;
+            to.write_all(&bytes).await?;
+        }
+        to.shutdown().await
+    };
+    tokio::try_join!(read, write)?;
+    Ok(())
+}
+
+async fn connect(server: &host::Endpoint, delay: Duration) -> Result<SshSession> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let destination = server.port;
+    tokio::spawn(async move {
+        let (client, _) = listener.accept().await?;
+        let remote = TcpStream::connect(("127.0.0.1", destination)).await?;
+        client.set_nodelay(true)?;
+        remote.set_nodelay(true)?;
+        let (a, b) = client.into_split();
+        let (c, d) = remote.into_split();
+        tokio::try_join!(relay(a, d, delay / 2), relay(c, b, delay / 2))?;
+        Ok::<_, std::io::Error>(())
+    });
+    Ok(SshSession::connect(Config {
+        host: "127.0.0.1".into(),
+        port,
+        username: "test".into(),
+        auth: AuthMethod::WithPassword {
+            password: "test".into(),
+        },
+        fingerprint: Some(server.pin.clone()),
+        connect_timeout: Duration::from_secs(8),
+        auth_timeout: Duration::from_secs(8),
+        keep_alive_cfg: KeepAliveConfig {
+            interval: Duration::from_secs(10),
+            max_attempts: 3,
+        },
+    })
+    .await?)
+}
+
+async fn files(ssh: &SshSession, window: usize) -> Result<Files> {
+    let config = SftpConfig {
+        max_concurrent_reads: window,
+        max_concurrent_writes: window,
+        ..Default::default()
+    };
+    Ok(SftpSession::new_with_config(ssh.open_sftp().await?, config)
+        .await?
+        .into())
+}
+
+async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join(NAME);
+    let payload = host::bytes(0, SIZE);
+    if upload {
+        std::fs::write(&path, &payload)?;
+    }
+    let endpoint = host::Endpoint::bind().await?;
+    let _peer = endpoint.accept(None);
+    let ssh = connect(&endpoint, Duration::from_millis(rtt)).await?;
+    let mut shell = ssh.open_shell(80, 24).await?;
+    let fs = files(&ssh, window).await?;
+    let token = CancellationToken::new();
+    let start = Instant::now();
+    let mut last = 0;
+    let mut samples = vec![];
+    let elapsed = {
+        let progress = |done, total| {
+            assert_eq!(total, SIZE as u64);
+            assert!(done >= last && done <= total);
+            last = done;
+        };
+        let copy = async {
+            if upload {
+                fs.upload(
+                    "/",
+                    &UploadSource::inspect(path.clone())?,
+                    &token,
+                    Conflict::Stop,
+                    progress,
+                )
+                .await
+            } else {
+                fs.download("/", NAME, dir.path(), &token, Conflict::Stop, progress)
+                    .await
+            }
+        };
+        tokio::pin!(copy);
+        loop {
+            let tag = (samples.len() as u64).to_be_bytes();
+            let sent = Instant::now();
+            let echo = async {
+                shell.input.write(tag.to_vec()).await?;
+                let mut left = tag.as_slice();
+                while !left.is_empty() {
+                    let bytes = shell.output.recv().await?.context("closed shell")?;
+                    ensure!(!bytes.is_empty() && left.starts_with(&bytes));
+                    left = &left[bytes.len()..];
+                }
+                Ok::<_, anyhow::Error>(())
+            };
+            tokio::select! {
+                result=&mut copy => {result?; break start.elapsed();}
+                result=echo => {result?; samples.push(sent.elapsed().as_micros());}
+            }
+        }
+    };
+    assert_eq!(last, SIZE as u64);
+    if upload {
+        assert!(endpoint.upload.published.get() == Some(&payload));
+    } else {
+        assert!(std::fs::read(&path)? == payload);
+    }
+    ensure!(!samples.is_empty());
+    samples.sort_unstable();
+    let p95 = samples[(samples.len() * 95).div_ceil(100) - 1];
+    let direction = if upload { "upload" } else { "download" };
+    println!(
+        "window_sample direction={direction} rtt_ms={rtt} depth={window} elapsed_us={} echoes={} p95_us={p95}",
+        elapsed.as_micros(),
+        samples.len()
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "times SFTP and interactive shell traffic over delayed loopback SSH"]
+async fn compare_request_windows() -> Result<()> {
+    let default = SftpConfig::default();
+    assert_eq!(
+        (default.max_concurrent_reads, default.max_concurrent_writes),
+        (16, 16)
+    );
+    let depths = [8, 16, 32];
+    for round in 0..depths.len() {
+        for rtt in [30, 80, 150] {
+            for upload in [false, true] {
+                for i in 0..depths.len() {
+                    let depth = depths[(i + round) % depths.len()];
+                    timeout(Duration::from_secs(30), sample(upload, rtt, depth)).await??;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_after_first_data_with_reads_outstanding() -> Result<()> {
+    for depth in [8, 16, 32] {
+        timeout(Duration::from_secs(8), cancel_partial(depth)).await??;
+    }
+    Ok(())
+}
+
+async fn cancel_partial(depth: usize) -> Result<()> {
+    let endpoint = host::Endpoint::bind().await?;
+    let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+    let _peer = endpoint.accept(Some(gate.clone()));
+    let ssh = connect(&endpoint, Duration::from_millis(30)).await?;
+    let fs = files(&ssh, depth).await?;
+    let dir = tempfile::tempdir()?;
+    let token = CancellationToken::new();
+    {
+        let copy = fs.download("/", NAME, dir.path(), &token, Conflict::Stop, |_, _| {});
+        tokio::pin!(copy);
+        loop {
+            tokio::select! {
+                result = &mut copy => anyhow::bail!("transfer ended before cancellation: {result:?}"),
+                _ = tokio::time::sleep(Duration::from_millis(5)) => {
+                    // On Windows a directory listing can retain the size from before the open write.
+                    if let Some(first) = std::fs::read_dir(dir.path())?.next() {
+                        let size = std::fs::File::open(first?.path())?.metadata()?.len();
+                        if size > 0 {
+                            ensure!(size < SIZE as u64);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        token.cancel();
+        let err = copy.await.unwrap_err();
+        assert_eq!(err.to_string(), rusterm_i18n::transfer_cancelled());
+    }
+    gate.notify_one();
+    assert!(std::fs::read_dir(dir.path())?.next().is_none());
+    Ok(())
+}
