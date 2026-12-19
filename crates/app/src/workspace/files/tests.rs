@@ -110,7 +110,32 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
         });
         w.render_frame(cx);
         assert!(w.find_all(remote.clone()).is_empty());
+        let start = std::time::Instant::now();
         w.click("remote-back", cx);
+        w.render_frame(cx);
+        let elapsed = start.elapsed();
+        assert_eq!(w.find(remote.clone()).bounds().top(), remote_top);
+        eprintln!("Cached folder, 100000 entries, click through GPUI frame: {elapsed:?}");
+        w.click(remote.clone(), cx);
+        w.scroll("remote-pane", delta(60.), cx);
+        let remote = SharedString::from(format!("{id}-remote-file-050062"));
+        let remote_top = w.find(remote.clone()).bounds().top();
+        view.update(cx, |this, cx| {
+            let files = &this.current().unwrap().files;
+            assert_eq!(files.path(), "/srv/agent");
+            assert_eq!(files.displayed().unwrap().path, "/var/log");
+            assert_eq!(
+                files.selection_label(super::Side::Remote),
+                (super::tr::folder_items(100_000), false)
+            );
+            assert!(files.selected_remote.is_empty());
+            assert!(files.history.target(super::Navigation::Forward).is_none());
+            assert_eq!(
+                files.history.target(super::Navigation::Back).unwrap(),
+                "/var/log"
+            );
+            cx.notify();
+        });
         view.update(cx, |this, cx| {
             let files = &mut this.current_mut().unwrap().files;
             assert!(files.pending.is_some());
@@ -130,7 +155,11 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
         assert_eq!(w.find(local.clone()).bounds().top(), local_top);
         view.update(cx, |this, cx| {
             let files = &mut this.current_mut().unwrap().files;
+            files.prepare("/srv/agent", &super::FileAction::List);
+            assert_eq!(files.displayed().unwrap().path, "/srv/agent");
             files.failed("Permission denied".into());
+            assert_eq!(files.displayed().unwrap().path, "/var/log");
+            assert!(files.cache.take("/srv/agent").is_none());
             assert_eq!(
                 files.history.target(super::Navigation::Forward).unwrap(),
                 "/srv/agent"
@@ -144,6 +173,55 @@ fn back_finds_the_same_row_after_directory_changes(cx: &mut TestAppContext) {
         assert_eq!(w.find(local).bounds().top(), local_top);
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn remote_writes_invalidate_previews_even_if_refresh_fails(cx: &mut TestAppContext) {
+    use super::{Browser, FileAction};
+    init(cx);
+    let session = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    cx.open_window(size(px(580.), px(530.)), |w, cx| {
+        let view = cx.new(|cx| {
+            let mut first = Browser::new(w, cx);
+            let mut other = Browser::new(w, cx);
+            let entry = || Listing {
+                path: "/child".into(),
+                entries: Vec::new(),
+                skipped: 0,
+            };
+            for action in [
+                FileAction::Upload("new.txt".into()),
+                FileAction::CreateDirectory("new".into()),
+            ] {
+                first.loaded(Listing {
+                    path: "/from".into(),
+                    ..entry()
+                });
+                first.cache.remember(entry());
+                other.prepare("/child", &FileAction::List);
+                assert!(other.preview.is_none());
+                first.prepare("/child", &action);
+                first.failed("refresh failed".into());
+                first.loaded(Listing {
+                    path: "/to".into(),
+                    ..entry()
+                });
+                assert!(first.cache.take("/from").is_none());
+                first.prepare("/child", &FileAction::List);
+                assert!(first.preview.is_none());
+            }
+            Workspace::with_profiles(
+                session.handle().clone(),
+                Ok(Profiles::default()),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        Root::new(view, w, cx)
+    });
 }
 
 #[gpui_kit::test]

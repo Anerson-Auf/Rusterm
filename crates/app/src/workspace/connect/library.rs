@@ -58,9 +58,7 @@ impl Library {
     }
 
     pub fn showing_form(&self, w: &Window) -> bool {
-        self.review.is_none()
-            && self.editor.is_none()
-            && (!self.compact || wide_form(w))
+        self.review.is_none() && self.editor.is_none() && (!self.compact || wide_form(w))
     }
 
     pub(super) fn selected_id(&self) -> Option<i64> {
@@ -108,6 +106,21 @@ impl Library {
 }
 
 impl Workspace {
+    pub(in crate::workspace) fn matching_servers(&self, query: &str) -> Vec<usize> {
+        self.form.library.index.quick_matches(&self.profiles, query)
+    }
+
+    pub(in crate::workspace) fn choose_server(
+        &mut self,
+        id: i64,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(i) = self.profiles.saved.iter().position(|s| s.id == id) {
+            self.open_server(&Item::Saved(i, id), false, w, cx);
+        }
+    }
+
     fn matching_server(
         &self,
         id: Option<i64>,
@@ -153,15 +166,21 @@ impl Workspace {
         }
     }
 
-    pub(in crate::workspace) fn command_servers(&self, query: &str) -> Vec<(usize, i64)> {
+    pub(in crate::workspace) fn command_servers(
+        &self,
+        query: &str,
+        quick: bool,
+    ) -> Vec<(usize, i64)> {
         let library = &self.form.library;
-        if library.busy || library.editor.is_some() {
+        if library.busy || library.editor.is_some() || library.review.is_some() {
             return Vec::new();
         }
-        library
-            .index
-            .matching(query)
-            .into_iter()
+        let hits = if quick {
+            self.matching_servers(query)
+        } else {
+            library.index.matching(query)
+        };
+        hits.into_iter()
             .filter_map(|i| self.profiles.saved.get(i).map(|s| (i, s.id)))
             .collect()
     }
@@ -174,16 +193,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_server(&Item::Recent(index, profile.clone()), false, w, cx);
-    }
-
-    pub(in crate::workspace) fn select_command_server(
-        &mut self,
-        index: usize,
-        id: i64,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_server(&Item::Saved(index, id), false, w, cx);
     }
 
     fn browse_servers(
@@ -205,7 +214,10 @@ impl Workspace {
     }
 
     fn open_server(&mut self, item: &Item, connect: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.form.library.busy || self.form.library.editor.is_some() {
+        if self.form.library.busy
+            || self.form.library.editor.is_some()
+            || self.form.library.review.is_some()
+        {
             return;
         }
         let (profile, selected) = match item {

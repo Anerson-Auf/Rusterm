@@ -165,6 +165,11 @@ labels! {
     copy_action: "Copy", "Копировать";
     paste_action: "Paste", "Вставить";
     select_all: "Select all", "Выделить всё";
+    split_panes: "Show two terminals (Ctrl+Shift+E)", "Два терминала (Ctrl+Shift+E)";
+    join_panes: "Show one terminal (Ctrl+Shift+E)", "Один терминал (Ctrl+Shift+E)";
+    need_terminal: "Open another terminal to split the view", "Для разделения открой ещё один терминал";
+    show_beside: "Show beside current tab", "Показать рядом с текущей вкладкой";
+    focus_pane: "Focus terminal (F6)", "Перейти в терминал (F6)";
     open_find: "Find in terminal (Ctrl+Shift+F)", "Поиск в терминале (Ctrl+Shift+F)";
     find_hint: "Find text, match case", "Найти текст с учётом регистра";
     find_next: "Next match (Enter)", "Следующее совпадение (Enter)";
@@ -264,6 +269,7 @@ labels! {
     toggle_transfers: "Toggle transfer details", "Свернуть или раскрыть передачи";
     remove_queued: "Remove from queue", "Убрать из очереди";
     transfer: "Transfer", "Передача";
+    cached_folder: "Cached folder, checking for changes", "Папка из кэша, проверяю изменения";
     reading_folder: "Reading folder", "Чтение папки";
     stop_queue: "Stop queue", "Остановить очередь";
     queue_stopped: "Queue stopped", "Очередь остановлена";
@@ -412,8 +418,8 @@ messages! {
     skipped_remote(count: usize): "Skipped {count} links or special files", "Пропущено ссылок и особых файлов, {count}";
     skipped_local(count: usize): "Skipped items, {count}", "Пропущено объектов, {count}";
     per_second(size: &str): "{size}/s", "{size}/с";
-    selected_files(count: usize, size: &str): "Selected {count} · {size}", "Выбрано {count} · {size}";
-    folder_items(count:usize): "Items · {count}", "Элементов · {count}";
+    selected_files(count: usize, size: &str): "Selected {count}, {size}", "Выбрано {count}, {size}";
+    folder_items(count:usize): "Items {count}", "Элементов {count}";
     queued(name: &str, left: usize): "{name}, {left} queued", "{name}, в очереди {left}";
     download(name: &str): "Download {name}", "Скачать {name}";
     folder_error(error: impl Display): "Could not open the folder. {error}", "Папка недоступна. {error}";

@@ -1,4 +1,5 @@
 mod activity;
+mod cache;
 mod history;
 mod layout;
 mod local;
@@ -17,7 +18,15 @@ use rusterm_session::Job;
 use rusterm_sftp_engine::{Entry, Listing, join};
 use tokio_util::sync::CancellationToken;
 
+struct Preview {
+    listing: Listing,
+    scroll: UniformListScrollHandle,
+}
+
 pub(super) struct Browser {
+    cache: cache::Cache,
+    cacheable: bool,
+    preview: Option<Preview>,
     pub layout: Layout,
     local: local::Local,
     selected_local: BTreeSet<String>,
@@ -71,6 +80,9 @@ fn pretty(n: u64) -> String {
 impl Browser {
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         Self {
+            cache: cache::Cache::default(),
+            cacheable: false,
+            preview: None,
             layout: Layout::Terminal,
             local: local::Local::default(),
             selected_local: BTreeSet::new(),
@@ -111,6 +123,35 @@ impl Browser {
         self.pending.is_some() || self.local.loading
     }
 
+    fn displayed(&self) -> Option<&Listing> {
+        self.preview
+            .as_ref()
+            .map(|p| &p.listing)
+            .or(self.list.as_ref())
+    }
+
+    fn prepare(&mut self, path: &str, action: &FileAction) {
+        self.preview = None;
+        match action {
+            FileAction::List => {
+                if let Some(listing) = self.cache.take(path) {
+                    let scroll = self.history.preview_scroll(
+                        &listing.path,
+                        self.navigation,
+                        &listing.entries,
+                    );
+                    self.preview = Some(Preview { listing, scroll });
+                }
+            }
+            FileAction::Download(..) => {}
+            FileAction::CreateDirectory(_) | FileAction::Upload(_) => {
+                // A failed refresh can still follow a successful remote write.
+                self.cache = cache::Cache::default();
+                self.cacheable = false;
+            }
+        }
+    }
+
     fn path(&self) -> String {
         self.list
             .as_ref()
@@ -137,7 +178,7 @@ impl Browser {
             None
         };
         let direction = std::mem::take(&mut self.navigation);
-        if let Some(previous) = &self.list {
+        if let Some(previous) = self.list.take() {
             self.history.arrived(
                 &previous.path,
                 &list.path,
@@ -145,13 +186,22 @@ impl Browser {
                 &previous.entries,
                 &list.entries,
             );
+            if self.cacheable && previous.path != list.path {
+                self.cache.remember(previous);
+            }
+        }
+        if let Some(preview) = self.preview.take().filter(|p| p.listing.path == list.path) {
+            self.history
+                .adopt_preview(&preview.scroll, &preview.listing.entries, &list.entries);
         }
         self.selected_remote.clear();
+        self.cacheable = true;
         self.list = Some(list);
         self.progress = None;
         self.pending = None;
     }
     pub fn failed(&mut self, error: String) {
+        self.preview = None;
         self.activity.end(
             false,
             self.pending.as_ref().is_some_and(|job| job.is_cancelled()),
@@ -189,6 +239,7 @@ impl Tab {
         }
         self.files.location = None;
         let cancel = CancellationToken::new();
+        self.files.prepare(&directory, &action);
         self.files.activity.begin(&directory, &action);
         self.files.refresh_local = matches!(action, FileAction::Download(..));
         self.files.transfer = matches!(action, FileAction::Upload(_) | FileAction::Download(..));
@@ -329,7 +380,7 @@ impl Workspace {
                     ),
             );
         }
-        if let Some(list) = &browser.list {
+        if let Some(list) = browser.displayed() {
             if list.entries.is_empty() && !busy {
                 panel = panel.child(muted(cx).p_2().child(tr::empty_folder()));
             }
@@ -341,7 +392,7 @@ impl Workspace {
                         let Some(tab) = this.current().filter(|t| t.id == id) else {
                             return Vec::new();
                         };
-                        let Some(list) = tab.files.list.as_ref() else {
+                        let Some(list) = tab.files.displayed() else {
                             return Vec::new();
                         };
                         range
@@ -354,7 +405,12 @@ impl Workspace {
                             .collect()
                     })
                 })
-                .track_scroll(&browser.history.scroll)
+                .track_scroll(
+                    browser
+                        .preview
+                        .as_ref()
+                        .map_or(&browser.history.scroll, |p| &p.scroll),
+                )
                 .flex_1()
                 .min_h_0(),
             );

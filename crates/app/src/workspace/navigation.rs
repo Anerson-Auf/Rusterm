@@ -93,7 +93,9 @@ impl Workspace {
                                 )
                                 .child(muted(cx).child("Ctrl K"))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(|this, _, w, cx| this.open_commands(w, cx)))
+                                .on_click(
+                                    cx.listener(|this, _, w, cx| this.open_commands(true, w, cx)),
+                                )
                                 .test_support(),
                         ),
                 )

@@ -26,6 +26,7 @@ impl Workspace {
             return false;
         }
         id == active.id
+            || self.beside() == Some(id)
             || (self.panes.zoomed.is_none()
                 && self
                     .panes
