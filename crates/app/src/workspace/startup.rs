@@ -1,3 +1,4 @@
+mod portable;
 use super::*;
 use rusterm_session::layout::{self, Layout};
 
@@ -70,6 +71,10 @@ impl Workspace {
             self.startup.notice = Some(Notice::Invalid);
             return;
         };
+        self.restore_layout(layout, w, cx);
+    }
+
+    pub(super) fn restore_layout(&mut self, layout: Layout, w: &mut Window, cx: &mut Context<Self>) {
         for saved in layout.tabs {
             let id = self.next_id;
             self.next_id += 1;

@@ -325,6 +325,10 @@ labels! {
     settings_proposed: "From file", "Из файла";
     bad_settings: "Invalid or incomplete Rusterm settings file.", "Некорректный или неполный файл настроек Rusterm.";
     bad_layout: "Cannot restore this layout. A layout supports up to 100 tabs and 16 nested splits.", "Не удаётся открыть раскладку. Допускается до 100 вкладок и 16 уровней деления.";
+    workspace_export: "Save workspace as a file", "Сохранить рабочее пространство в файл";
+    workspace_import: "Open workspace in new windows", "Открыть рабочее пространство в новых окнах";
+    workspace_saved: "Workspace saved. Keep the file private.", "Рабочее пространство сохранено. Файл содержит адреса серверов.";
+    workspace_failed: "Could not save this workspace.", "Не удалось сохранить рабочее пространство.";
     save_layout: "Save current layout for startup", "Сохранить текущую раскладку для запуска";
     clear_layout: "Forget startup layout", "Забыть стартовую раскладку";
     startup_confirm: "Use the current tabs and panes at startup? This replaces the previous layout.", "Открывать текущие вкладки и панели при запуске? Это заменит прежнюю раскладку.";

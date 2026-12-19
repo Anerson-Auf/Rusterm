@@ -160,6 +160,59 @@ fn live_ssh_moves_between_windows_and_survives_closing_its_first_window(cx: &mut
 }
 
 #[gpui_kit::test]
+fn opening_a_workspace_keeps_existing_sessions_and_restores_inactive_windows(
+    cx: &mut TestAppContext,
+) {
+    use rusterm_session::layout::{Layout, SavedWindow, Tab, WorkspaceFile};
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let (source, handle) = first(cx, Profiles::default(), &rt);
+    let make = |n: usize| SavedWindow {
+        bounds: [-20_000., 50., 830., 610.],
+        layout: Layout {
+            tabs: (0..n).map(|_| Tab::Local).collect(),
+            active: Some(0),
+            pinned: 1,
+            groups: vec![],
+        },
+    };
+    cx.update_window(handle, |_, w, cx| {
+        source.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            v.open_windows(false, [make(2), make(3)].into(), w, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        source.update(cx, |v, cx| {
+            assert_eq!(v.tabs.len(), 1);
+            let others = v.windows.others();
+            assert_eq!(others.len(), 2);
+            for (peer, n) in others.into_iter().zip([2, 3]) {
+                let view = peer.view.upgrade().unwrap();
+                let restored = view.read(cx);
+                assert_eq!(restored.tabs.len(), n);
+                assert_eq!(restored.strip.pinned, 1);
+                assert!(
+                    restored
+                        .tabs
+                        .iter()
+                        .all(|t| matches!(t.state, rusterm_session::SessionState::Restored))
+                );
+            }
+            let file = v.workspace_snapshot(w, cx).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("night.json");
+            file.export(&path).unwrap();
+            assert_eq!(WorkspaceFile::import(&path).unwrap().windows.len(), 3);
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn moving_one_terminal_out_of_a_pair_focuses_its_partner(cx: &mut TestAppContext) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()

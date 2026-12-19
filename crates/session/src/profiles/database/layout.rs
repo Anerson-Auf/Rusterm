@@ -1,3 +1,5 @@
+mod portable;
+pub use portable::{SavedWindow, WorkspaceFile};
 use super::ProfileWriter;
 use crate::Profile;
 use anyhow::{Result, ensure};
