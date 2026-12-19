@@ -632,12 +632,12 @@ impl Workspace {
                         Event::DirectoryChanged(path) => tab.relay_arrived(path),
                         Event::FilePage(page) => tab.files.page(page),
                         Event::Files(list) => {
-                            tab.files.loaded(list);
+                            tab.receive_listing(list);
                             tab.refresh_remote_filter(cx);
                             tab.finish_follow();
                         }
                         Event::TransferOutcome(outcome) => {
-                            reload_local |= tab.finish_copy(outcome);
+                            reload_local |= tab.finish_copy(outcome, this.active == Some(id));
                         }
                         Event::TransferCancelled => {
                             reload_local |= tab.files.was_downloading();

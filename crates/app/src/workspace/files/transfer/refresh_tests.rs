@@ -58,7 +58,7 @@ fn refreshes_the_visible_directory_once_after_many_uploads(cx: &mut gpui_kit::Te
                         tab.stop_copy(None);
                         break;
                     }
-                    tab.finish_copy(CopyOutcome::Copied);
+                    tab.finish_copy(CopyOutcome::Copied, true);
                 }
                 let refresh = rx.try_recv().unwrap();
                 assert!(matches!(refresh.action, FileAction::Refresh));
@@ -69,6 +69,73 @@ fn refreshes_the_visible_directory_once_after_many_uploads(cx: &mut gpui_kit::Te
                 } else {
                     assert!(matches!(tab.files.status, Some(Notice::RefreshNeeded(_))));
                 }
+                assert!(rx.is_empty());
+            }
+            let listing = |path: &str| Listing {
+                path: path.into(),
+                entries: vec![],
+                skipped: 0,
+            };
+            for outcome in ["ok", "denied", "stop", "changed"] {
+                tab.files.layout = super::super::Layout::Files;
+                tab.files.queue = Queue::uploads(
+                    (0..6).map(|i| {
+                        (
+                            format!("f{i}"),
+                            UploadSource::chosen(format!("f{i}").into()),
+                        )
+                    }),
+                    None,
+                );
+                tab.next_copy();
+                let elapsed = std::time::Duration::from_secs(16);
+                tab.files.queue.refresh_started = std::time::Instant::now().checked_sub(elapsed);
+                assert!(matches!(
+                    rx.try_recv().unwrap().action,
+                    FileAction::Upload(_)
+                ));
+                // An inactive tab must wait even if the interval has elapsed.
+                tab.finish_copy(CopyOutcome::Copied, false);
+                assert!(matches!(
+                    rx.try_recv().unwrap().action,
+                    FileAction::Upload(_)
+                ));
+                tab.finish_copy(CopyOutcome::Copied, true);
+                let read = rx.try_recv().unwrap();
+                assert!(matches!(read.action, FileAction::Refresh));
+                assert_eq!(tab.files.remaining(), 4);
+                assert!(rx.is_empty());
+                match outcome {
+                    "stop" => {
+                        tab.files.cancel();
+                        assert!(read.cancel.is_cancelled());
+                        tab.receive_listing(listing("/var"));
+                        assert!(matches!(tab.files.status, Some(Notice::Stopped)));
+                        assert!(rx.is_empty());
+                        continue;
+                    }
+                    "changed" => {
+                        tab.receive_listing(listing("/elsewhere"));
+                        assert_eq!(tab.files.path(), "/var");
+                        assert!(matches!(tab.files.status, Some(Notice::Error(_))));
+                        assert!(rx.is_empty());
+                        continue;
+                    }
+                    "denied" => tab.stop_copy(Some("denied".into())),
+                    _ => tab.receive_listing(listing("/var")),
+                }
+                for i in 2..6 {
+                    let job = rx.try_recv().unwrap();
+                    assert_eq!(job.directory, "/var");
+                    let FileAction::Upload(source) = job.action else {
+                        panic!()
+                    };
+                    assert_eq!(source.path(), std::path::Path::new(&format!("f{i}")));
+                    tab.finish_copy(CopyOutcome::Copied, true);
+                }
+                assert!(matches!(rx.try_recv().unwrap().action, FileAction::Refresh));
+                tab.receive_listing(listing("/var"));
+                assert!(matches!(tab.files.status, Some(Notice::Complete)));
                 assert!(rx.is_empty());
             }
         });

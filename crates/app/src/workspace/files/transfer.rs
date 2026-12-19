@@ -60,6 +60,8 @@ pub(super) struct Queue {
     folders: usize,
     nested_files: usize,
     changed: bool,
+    pub(super) refreshing: bool,
+    refresh_started: Option<std::time::Instant>,
     omitted: usize,
 }
 
@@ -304,6 +306,9 @@ impl Tab {
                 files.queue.checkpoint = Some(Waiting::new(waiting));
             }
         }
+        if files.queue.current.is_none() {
+            files.queue.refresh_started = Some(std::time::Instant::now());
+        }
         files.queue.current = Some(name);
         self.request(path, action);
     }
@@ -315,7 +320,45 @@ impl Tab {
         }
     }
 
+    pub(in crate::workspace) fn receive_listing(&mut self, list: Listing) {
+        if self.files.queue.refreshing {
+            self.finish_refresh(Some(list));
+        } else {
+            self.files.loaded(list);
+        }
+    }
+
+    fn finish_refresh(&mut self, list: Option<Listing>) {
+        let files = &mut self.files;
+        files.queue.refreshing = false;
+        if files.pending.as_ref().is_some_and(|t| t.is_cancelled()) {
+            files.cancelled();
+            return;
+        }
+        if let Some(list) = list {
+            // A new realpath must not redirect the remaining uploads.
+            if list.path != files.path() {
+                files.failed(tr::folder_changed().into());
+                return;
+            }
+            files.loaded(list);
+            files.queue.changed = false;
+            files.queue.refresh_started = Some(std::time::Instant::now());
+        } else {
+            // Keep the original destination and defer another read until the end.
+            files.pending = None;
+            files.reading = false;
+            files.queue.refresh_started = None;
+        }
+        files.status = Some(Notice::Complete);
+        self.advance_queue(false, false);
+    }
+
     pub(in crate::workspace) fn stop_copy(&mut self, error: Option<String>) {
+        if self.files.queue.refreshing {
+            self.finish_refresh(None);
+            return;
+        }
         let changed = self.files.queue.changed;
         if let Some(error) = error {
             self.files.failed(error);
@@ -325,7 +368,11 @@ impl Tab {
         self.refresh_destination(changed);
     }
 
-    pub(in crate::workspace) fn finish_copy(&mut self, outcome: CopyOutcome) -> bool {
+    pub(in crate::workspace) fn finish_copy(
+        &mut self,
+        outcome: CopyOutcome,
+        active: bool,
+    ) -> bool {
         let files = &mut self.files;
         let stopped = files.pending.as_ref().is_some_and(|t| t.is_cancelled());
         files.queue.changed |= files.refresh_remote
@@ -341,6 +388,11 @@ impl Tab {
         if !stopped && files.transfer && files.queue.current.is_some() {
             files.queue.completed += 1;
         }
+        self.advance_queue(stopped, active) && reload
+    }
+
+    fn advance_queue(&mut self, stopped: bool, active: bool) -> bool {
+        let files = &mut self.files;
         if stopped || files.queue.items.is_empty() {
             if stopped && files.transfer {
                 files.status = Some(Notice::Stopped);
@@ -367,9 +419,22 @@ impl Tab {
             files.selected_local.clear();
             files.selected_remote.clear();
             self.refresh_destination(changed);
-            return reload;
+            return true;
         }
-        self.next_copy();
+        if active
+            && files.layout != Layout::Terminal
+            && files.queue.changed
+            && files.queue.items.len() >= 2
+            && files
+                .queue
+                .refresh_started
+                .is_some_and(|t| t.elapsed() >= std::time::Duration::from_secs(15))
+        {
+            files.queue.refreshing = true;
+            self.request(self.files.path(), FileAction::Refresh);
+        } else {
+            self.next_copy();
+        }
         false
     }
 }
