@@ -32,6 +32,8 @@ const MAX_LINES: usize = 512 * 1024 / size_of::<ShapedLine>();
 pub(super) struct FrameCache {
     rows: Vec<Vec<Span>>,
     retained: usize,
+    #[cfg(test)]
+    shaped: usize,
     metrics: Metrics,
 }
 
@@ -85,12 +87,27 @@ impl FrameCache {
                 .iter()
                 .filter(|s| matches!(s.text, Glyphs::Cached(_)))
                 .count();
-            row.clear();
-            row.extend(runs.into_iter().map(|run| {
+            row.truncate(runs.len());
+            for (slot, run) in runs.into_iter().enumerate() {
+                if let Some(span) = row.get_mut(slot)
+                    && let Glyphs::Cached(line) = &span.text
+                    && self.retained < MAX_LINES
+                    && span.style == run.style
+                    && line.text.as_ref() == run.text.as_str()
+                {
+                    span.col = run.col;
+                    span.width = run.width;
+                    self.retained += 1;
+                    continue;
+                }
                 let text = if run.text.trim().is_empty() {
                     Glyphs::Blank
                 } else if self.retained < MAX_LINES {
                     self.retained += 1;
+                    #[cfg(test)]
+                    {
+                        self.shaped += 1;
+                    }
                     Glyphs::Cached(Box::new(shape(
                         run.text.into(),
                         run.style,
@@ -100,13 +117,18 @@ impl FrameCache {
                 } else {
                     Glyphs::Uncached(run.text.into())
                 };
-                Span {
+                let span = Span {
                     col: run.col,
                     width: run.width,
                     style: run.style,
                     text,
+                };
+                if let Some(old) = row.get_mut(slot) {
+                    *old = span;
+                } else {
+                    row.push(span);
                 }
-            }));
+            }
         }
     }
 

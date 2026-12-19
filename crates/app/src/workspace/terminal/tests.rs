@@ -746,6 +746,32 @@ fn colored_output_limits_cached_layouts_without_dropping_text(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn unchanged_colored_prefix_reuses_its_layout_when_the_counter_changes(cx: &mut TestAppContext) {
+    let (_runtime, view, handle) = workspace(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            v.current_mut().unwrap().state = rusterm_session::SessionState::Ready;
+        });
+        w.render_frame(cx);
+        for (prefix, expected) in [(31, 2), (31, 1), (32, 2)] {
+            view.update(cx, |v, cx| {
+                let tab = v.current_mut().unwrap();
+                tab.terminal.shaped = 0;
+                let data = format!("\r\x1b[{prefix}mcount\x1b[0m {expected}");
+                tab.screen.feed(data.as_bytes());
+                cx.notify();
+            });
+            w.render_frame(cx);
+            let cache = &view.read(cx).current().unwrap().terminal;
+            assert_eq!(cache.shaped, expected);
+            assert_eq!(cache.retained, 2);
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn painting_consumes_only_the_latest_worker_rows(cx: &mut TestAppContext) {
     let (_runtime, view, handle) = workspace(cx);
     cx.update_window(handle, |_, w, cx| {
