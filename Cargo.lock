@@ -7404,9 +7404,12 @@ version = "0.2.8"
 dependencies = [
  "anyhow",
  "async-channel",
+ "base64 0.22.1",
  "calamine",
  "dirs 6.0.0",
  "encoding_rs",
+ "flate2",
+ "md5",
  "portable-pty",
  "rand 0.10.5",
  "ring",

@@ -1,7 +1,7 @@
 use super::*;
 use rusterm_session::{
     SessionId,
-    modem::{Direction, Job, Request, Status},
+    modem::{Direction, Job, Protocol, Request, Status},
 };
 use std::path::PathBuf;
 
@@ -11,6 +11,7 @@ pub(super) struct Dialog {
     remote: Entity<InputState>,
     file: Option<PathBuf>,
     direction: Direction,
+    protocol: Protocol,
     pending: bool,
     invalid: bool,
     job: Option<Job>,
@@ -41,7 +42,10 @@ impl Dialog {
             .flex_1()
             .max_w(px(720.))
             .child(div().text_size(px(18.)).child(self.target.clone()))
-            .child(muted(cx).child(tr::modem_info()))
+            .child(muted(cx).child(match self.protocol {
+                Protocol::Zmodem => tr::modem_info(),
+                Protocol::Trzsz => tr::trzsz_info(),
+            }))
             .child(
                 row()
                     .flex_wrap()
@@ -114,7 +118,12 @@ impl Dialog {
 }
 
 impl Workspace {
-    pub(super) fn open_modem(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_modem(
+        &mut self,
+        protocol: Protocol,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(t) = self
             .current()
             .filter(|t| t.shell_ready() && t.profile.is_some())
@@ -128,6 +137,7 @@ impl Workspace {
             remote: remote.clone(),
             file: None,
             direction: Direction::Upload,
+            protocol,
             pending: false,
             invalid: false,
             job: None,
@@ -197,7 +207,8 @@ impl Workspace {
         };
         let Some(path) = d.file.clone() else { return };
         let id = d.id;
-        let Some(req) = Request::new(d.direction, path, &d.remote.read(cx).value()) else {
+        let Some(req) = Request::new(d.protocol, d.direction, path, &d.remote.read(cx).value())
+        else {
             d.invalid = true;
             cx.notify();
             return;

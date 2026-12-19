@@ -12,6 +12,7 @@ enum Action {
     Recent(usize),
     Local,
     Equipment,
+    Trzsz,
     Modem,
     Tunnels,
     Snippets,
@@ -50,6 +51,7 @@ impl Action {
             Self::Recent(_) => tr::recent(),
             Self::Local => tr::local(),
             Self::Equipment => tr::equipment(),
+            Self::Trzsz => tr::trzsz_title(),
             Self::Modem => tr::modem_title(),
             Self::Tunnels => tr::port_forwarding(),
             Self::Snippets => tr::snippets(),
@@ -90,6 +92,7 @@ impl Action {
             Self::Shortcuts => ("hotkeys клавиши", Settings2, Some(Binding::Settings)),
             Self::Local => ("PowerShell PTY", SquareTerminal, None),
             Self::Equipment => ("devices", FolderClosed, None),
+            Self::Trzsz => ("trz tsz Trzsz transfer", HardDrive, None),
             Self::Modem => ("rz sz ZMODEM transfer", HardDrive, None),
             Self::Tunnels => ("ssh tunnels socks5 туннели", Globe, None),
             Self::Snippets => ("snippets commands шаблоны команды", SquareTerminal, None),
@@ -288,6 +291,7 @@ impl Workspace {
                         add(Action::TerminalFolder);
                         add(Action::Follow(tab.files.following()));
                     }
+                    add(Action::Trzsz);
                     add(Action::Modem);
                     add(Action::Tunnels);
                     if tab.session.gateway().is_some() {
@@ -405,7 +409,8 @@ impl Workspace {
                 }
             }
             Action::Language => self.language.open = true,
-            Action::Modem => self.open_modem(w, cx),
+            Action::Trzsz => self.open_modem(rusterm_session::modem::Protocol::Trzsz, w, cx),
+            Action::Modem => self.open_modem(rusterm_session::modem::Protocol::Zmodem, w, cx),
             Action::Tunnels => self.open_tunnels(w, cx),
             Action::Snippets => self.open_snippets(w, cx),
             Action::Broadcast => self.open_broadcast(w, cx),

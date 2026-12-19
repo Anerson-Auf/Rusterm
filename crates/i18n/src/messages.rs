@@ -256,6 +256,8 @@ labels! {
     need_terminal: "Open another terminal to split the view", "Для разделения открой ещё один терминал";
     show_beside: "Show beside current tab", "Показать рядом с текущей вкладкой";
     focus_pane: "Focus terminal (F6)", "Перейти в терминал (F6)";
+    trzsz_title: "Transfer a file with Trzsz", "Передать файл через Trzsz";
+    trzsz_info: "Trzsz uses a separate SSH channel and requires trz or tsz on the server. Choose a new destination. One file up to 1 GiB.", "Для Trzsz нужен trz или tsz на сервере. Передача идёт по отдельному каналу SSH. Укажи новый файл до 1 ГиБ.";
     modem_title: "Transfer a file with ZMODEM", "Передать файл через ZMODEM";
     modem_info: "ZMODEM uses a separate SSH channel and requires rz or sz on the server. Choose a new destination. One file up to 1 GiB.", "Для ZMODEM нужен rz или sz на сервере. Передача идёт по отдельному каналу SSH. Укажи новый файл до 1 ГиБ.";
     modem_remote: "Remote path including filename", "Путь на сервере с именем файла";

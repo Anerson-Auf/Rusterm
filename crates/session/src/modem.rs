@@ -13,7 +13,14 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod trzsz;
 mod zmodem;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protocol {
+    Zmodem,
+    Trzsz,
+}
 
 const MAX_SIZE: u64 = 1024 * 1024 * 1024;
 
@@ -72,6 +79,7 @@ impl Progress {
 }
 
 pub struct Request {
+    protocol: Protocol,
     command: String,
     local: PathBuf,
     name: String,
@@ -79,7 +87,12 @@ pub struct Request {
 }
 
 impl Request {
-    pub fn new(direction: Direction, local: PathBuf, path: &str) -> Option<Self> {
+    pub fn new(
+        protocol: Protocol,
+        direction: Direction,
+        local: PathBuf,
+        path: &str,
+    ) -> Option<Self> {
         // Only a single quoted POSIX path is allowed in the remote command.
         let relative = path.strip_prefix('/').unwrap_or(path);
         if path.len() > 2048
@@ -105,13 +118,18 @@ impl Request {
         } else {
             format!("./{dir}")
         };
+        let (receiver, sender) = match protocol {
+            Protocol::Zmodem => ("rz -b -p", "sz -b"),
+            Protocol::Trzsz => ("trz -q -B 64K", "tsz -q -B 64K"),
+        };
         let command = match direction {
             Direction::Upload => format!(
-                "cd '{folder}' && test ! -e './{name}' && test ! -L './{name}' && exec rz -b -p"
+                "cd '{folder}' && test ! -e './{name}' && test ! -L './{name}' && exec {receiver}"
             ),
-            Direction::Download => format!("cd '{folder}' && exec sz -b './{name}'"),
+            Direction::Download => format!("cd '{folder}' && exec {sender} './{name}'"),
         };
         Some(Self {
+            protocol,
             command,
             local,
             name: name.into(),
@@ -191,9 +209,19 @@ impl Request {
             Direction::Upload => {
                 let meta = file.metadata().await?;
                 ensure!(meta.is_file() && meta.len() <= MAX_SIZE, "Invalid source");
-                zmodem::upload(&mut wire, &self.name, file, meta.len(), progress).await?;
+                match self.protocol {
+                    Protocol::Zmodem => {
+                        zmodem::upload(&mut wire, &self.name, file, meta.len(), progress).await?
+                    }
+                    Protocol::Trzsz => {
+                        trzsz::upload(&mut wire, &self.name, file, meta.len(), progress).await?
+                    }
+                }
             }
-            Direction::Download => zmodem::download(&mut wire, &self.name, file, progress).await?,
+            Direction::Download => match self.protocol {
+                Protocol::Zmodem => zmodem::download(&mut wire, &self.name, file, progress).await?,
+                Protocol::Trzsz => trzsz::download(&mut wire, &self.name, file, progress).await?,
+            },
         }
         wire.shutdown().await?;
         tokio::io::copy(&mut wire, &mut tokio::io::sink()).await?;
