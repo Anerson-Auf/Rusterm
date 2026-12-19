@@ -12,6 +12,7 @@ mod history;
 mod layout;
 mod local;
 mod location;
+pub(super) mod logs;
 mod recovery;
 mod relay;
 #[cfg(test)]
@@ -231,6 +232,7 @@ impl Browser {
             FileAction::Refresh
             | FileAction::Relay(_)
             | FileAction::Download(..)
+            | FileAction::ReadLog { .. }
             | FileAction::CopyFolder(FolderCopy {
                 direction: Direction::Download,
                 ..

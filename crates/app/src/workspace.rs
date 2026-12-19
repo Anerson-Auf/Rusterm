@@ -177,6 +177,7 @@ pub struct Workspace {
     snippets: Option<snippets::Library>,
     broadcast: Option<broadcast::Composer>,
     text_editor: Option<files::editor::Editor>,
+    log_viewer: Option<files::logs::Viewer>,
     settings: Option<settings::Review>,
     diagnostics: Option<diagnostics::Panel>,
     overview: Option<files::Overview>,
@@ -267,6 +268,7 @@ impl Workspace {
             snippets: None,
             broadcast: None,
             text_editor: None,
+            log_viewer: None,
             shortcuts: None,
             settings: None,
             diagnostics: None,
@@ -784,6 +786,10 @@ impl Workspace {
         if self.editor.is_some() {
             return;
         }
+        if self.log_viewer.is_some() {
+            self.log_key(event, w, cx);
+            return;
+        }
         if self.text_editor.is_some() {
             self.text_keys(event, w, cx);
             return;
@@ -943,7 +949,9 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.filter_commands(cx);
         let show_navigation = self.in_workspace();
-        let content = if let Some(editor) = &self.text_editor {
+        let content = if let Some(log) = &self.log_viewer {
+            self.log_view(log, cx).into_any_element()
+        } else if let Some(editor) = &self.text_editor {
             self.text_page(editor, cx).into_any_element()
         } else if let Some(form) = &self.broadcast {
             self.broadcast_page(form, cx).into_any_element()

@@ -133,6 +133,7 @@ impl Workspace {
             && self.snippets.is_none()
             && self.broadcast.is_none()
             && self.text_editor.is_none()
+            && self.log_viewer.is_none()
             && self.shortcuts.is_none()
             && self.settings.is_none()
             && self.diagnostics.is_none()

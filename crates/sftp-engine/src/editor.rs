@@ -1,7 +1,9 @@
 use super::*;
 use std::sync::Arc;
 
-const LIMIT: usize = 256 * 1024;
+pub mod log;
+
+pub const LIMIT: usize = 256 * 1024;
 const BOM: &str = "\u{feff}";
 
 pub enum Edit {

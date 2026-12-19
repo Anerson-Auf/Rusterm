@@ -64,6 +64,11 @@ pub enum Target {
 }
 
 pub enum FileAction {
+    ReadLog {
+        name: String,
+        position: rusterm_sftp_engine::editor::log::Position,
+        reply: oneshot::Sender<anyhow::Result<rusterm_sftp_engine::editor::log::Page>>,
+    },
     List,
     Refresh,
     Change(rusterm_sftp_engine::Change),

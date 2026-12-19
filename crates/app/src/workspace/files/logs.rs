@@ -1,0 +1,266 @@
+use super::*;
+use rusterm_session::SessionId;
+use rusterm_sftp_engine::editor::log::{Page, Position};
+
+#[cfg(test)]
+mod tests;
+
+pub(super) fn large(entry: &Entry) -> bool {
+    entry.size > rusterm_sftp_engine::editor::LIMIT as u64
+}
+
+struct Block {
+    page: Page,
+    lines: Vec<std::ops::Range<usize>>,
+}
+
+impl Block {
+    fn new(page: Page) -> Self {
+        let mut start = 0;
+        let lines = page
+            .text
+            .split_inclusive('\n')
+            .map(|s| {
+                let at = start;
+                start += s.len();
+                at..start - usize::from(s.ends_with('\n'))
+            })
+            .collect();
+        Self { page, lines }
+    }
+}
+
+pub(in crate::workspace) struct Viewer {
+    session: SessionId,
+    directory: String,
+    name: String,
+    block: Option<Arc<Block>>,
+    scroll: UniformListScrollHandle,
+    loading: Option<Task<()>>,
+    error: Option<String>,
+}
+
+impl Viewer {
+    fn before(&self) -> Option<Position> {
+        let start = self.block.as_ref()?.page.start;
+        (start > 0).then_some(Position::Before(start))
+    }
+    fn after(&self) -> Option<Position> {
+        let page = &self.block.as_ref()?.page;
+        (page.end < page.size).then_some(Position::After(page.end))
+    }
+}
+
+impl Workspace {
+    pub(super) fn open_log(
+        &mut self,
+        directory: String,
+        name: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.current() else { return };
+        self.log_viewer = Some(Viewer {
+            session: tab.session.id,
+            directory,
+            name,
+            block: None,
+            scroll: Default::default(),
+            loading: None,
+            error: None,
+        });
+        self.focus.focus(w, cx);
+        self.read_log(Position::Tail, cx);
+    }
+
+    fn read_log(&mut self, position: Position, cx: &mut Context<Self>) {
+        let Some(panel) = self.log_viewer.as_ref().filter(|p| p.loading.is_none()) else {
+            return;
+        };
+        let channel = self
+            .current()
+            .filter(|tab| tab.state.ready() && tab.session.id == panel.session)
+            .map(|t| t.session.files.clone());
+        let Some(panel) = &mut self.log_viewer else {
+            return;
+        };
+        cx.notify();
+        let Some(channel) = channel else {
+            panel.error = Some(tr::session_closed().into());
+            return;
+        };
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        let job = Job {
+            action: FileAction::ReadLog {
+                name: panel.name.clone(),
+                position,
+                reply,
+            },
+            directory: panel.directory.clone(),
+            conflict: Conflict::default(),
+            pause: None,
+            cancel: CancellationToken::new(),
+        };
+        if channel.try_send(job).is_err() {
+            panel.error = Some(tr::sftp_unavailable().into());
+            return;
+        }
+        panel.error = None;
+        panel.loading = Some(cx.spawn(async move |view, cx| {
+            let result = rx
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!(tr::session_closed())));
+            let _ = view.update(cx, |v, cx| {
+                let Some(panel) = &mut v.log_viewer else {
+                    return;
+                };
+                panel.loading = None;
+                match result {
+                    Ok(page) => {
+                        let block = Block::new(page);
+                        panel.scroll = Default::default();
+                        if !matches!(position, Position::After(_))
+                            && let Some(last) = block.lines.len().checked_sub(1)
+                        {
+                            panel.scroll.scroll_to_item(last, ScrollStrategy::Nearest);
+                        }
+                        panel.block = Some(Arc::new(block));
+                    }
+                    Err(e) => panel.error = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn close_log(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.log_viewer = None;
+        self.focus.focus(w, cx);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn log_key(
+        &mut self,
+        event: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panel) = &self.log_viewer else {
+            return;
+        };
+        let position = match event.keystroke.key.as_str() {
+            "escape" => {
+                self.close_log(w, cx);
+                None
+            }
+            "home" => Some(Position::After(0)),
+            "end" | "f5" => Some(Position::Tail),
+            "pageup" => panel.before(),
+            "pagedown" => panel.after(),
+            _ => return,
+        };
+        if let Some(position) = position {
+            self.read_log(position, cx)
+        }
+        cx.stop_propagation();
+        w.prevent_default();
+    }
+
+    pub(in crate::workspace) fn log_view(&self, panel: &Viewer, cx: &Context<Self>) -> Div {
+        let title = format!("{}/{}", panel.directory.trim_end_matches('/'), panel.name);
+        let busy = panel.loading.is_some();
+        let action = |id: &'static str, label: &'static str, position: Option<Position>| {
+            Button::new(id)
+                .small()
+                .label(label)
+                .disabled(busy || position.is_none())
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    if let Some(pos) = position {
+                        v.read_log(pos, cx)
+                    }
+                }))
+        };
+        let mut view = column()
+            .flex_1()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .track_focus(&self.focus)
+            .child(
+                row()
+                    .flex_shrink_0()
+                    .child(Icon::new(IconName::File).text_color(rgb(colors(cx).palette.accent)))
+                    .child(
+                        div()
+                            .id("log-path")
+                            .min_w_0()
+                            .flex_1()
+                            .overflow_x_scroll()
+                            .child(div().whitespace_nowrap().child(title)),
+                    )
+                    .child(
+                        Button::new("log-close")
+                            .small()
+                            .ghost()
+                            .label(tr::close())
+                            .on_click(cx.listener(|v, _, w, cx| v.close_log(w, cx))),
+                    ),
+            )
+            .child(
+                row()
+                    .flex_wrap()
+                    .flex_shrink_0()
+                    .child(action(
+                        "log-first",
+                        tr::log_first(),
+                        Some(Position::After(0)),
+                    ))
+                    .child(action("log-before", tr::log_before(), panel.before()))
+                    .child(action("log-after", tr::log_after(), panel.after()))
+                    .child(action("log-tail", tr::log_tail(), Some(Position::Tail)))
+                    .when_some(panel.block.as_ref(), |r, b| {
+                        r.child(muted(cx).child(format!(
+                            "{} [{}..{}) / {}",
+                            tr::log_offset(),
+                            b.page.start,
+                            b.page.end,
+                            b.page.size
+                        )))
+                    }),
+            )
+            .when(busy, |v| v.child(muted(cx).child(tr::log_loading())))
+            .when_some(panel.error.as_ref(), |v, e| {
+                v.child(div().text_color(rgb(colors(cx).error)).child(e.clone()))
+            });
+        if let Some(block) = panel.block.clone() {
+            if block.lines.is_empty() {
+                return view.child(muted(cx).child(tr::log_empty()));
+            }
+            view = view.child(
+                uniform_list("log-lines", block.lines.len(), move |range, _, _| {
+                    range
+                        .map(|index| {
+                            let line = &block.page.text[block.lines[index].clone()];
+                            div()
+                                .id(("log-row", index))
+                                .h(px(23.))
+                                .w_full()
+                                .overflow_x_scroll()
+                                .child(
+                                    div()
+                                        .font_family("Consolas")
+                                        .whitespace_nowrap()
+                                        .child(line.to_owned()),
+                                )
+                                .test_support()
+                        })
+                        .collect()
+                })
+                .track_scroll(&panel.scroll)
+                .flex_1()
+                .min_h_0(),
+            );
+        }
+        view
+    }
+}
