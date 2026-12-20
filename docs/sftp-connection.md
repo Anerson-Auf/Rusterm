@@ -6,6 +6,8 @@ For a large transfer while working in a terminal, choose the folder button in th
 
 The new connection checks the host key independently and starts with an empty password field. For a direct login you can explicitly select an existing saved password. Use a regular SSH login to save a new one. File-only sign-ins stay out of Recent and do not authorize equipment checks.
 
+When at least 128 KiB remain in a download, Rusterm groups incoming blocks into local writes of up to 128 KiB. It flushes pending bytes before a pause and before completing the transfer. After a disconnect, resume verifies the prefix on disk and fetches any bytes that were still buffered.
+
 File-only tabs cannot receive commands or join a terminal split. Saving a startup layout preserves their mode. Reopen asks for a fresh login.
 
 Rusterm accepts up to 63 KiB of data per incoming SSH channel message. Servers that use the full allowance can deliver a large SFTP reply in fewer messages. A server can still send smaller chunks and sets its own limit for uploads.

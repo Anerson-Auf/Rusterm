@@ -23,6 +23,7 @@ mod directory;
 mod download;
 pub mod editor;
 pub mod local;
+mod local_writer;
 mod properties;
 pub use properties::Properties;
 pub mod recovery;
@@ -244,7 +245,7 @@ impl Files {
         };
         let result = transfer_blocks::<DOWNLOAD_BLOCK, _>(
             &mut input,
-            &mut output,
+            local_writer::download(&mut output, size),
             0..size,
             cancel,
             progress,

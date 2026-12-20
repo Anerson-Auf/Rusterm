@@ -295,7 +295,7 @@ impl Files {
         };
         crate::transfer_blocks::<{ crate::DOWNLOAD_BLOCK }, _>(
             &mut input,
-            &mut output,
+            crate::local_writer::download(&mut output, item.total - offset),
             offset..item.total,
             cancel,
             monitor,
