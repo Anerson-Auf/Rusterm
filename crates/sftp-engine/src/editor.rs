@@ -96,7 +96,7 @@ pub fn read_local_text(directory: &Path, entry: &Entry) -> Result<String> {
     local_name(&entry.name)?;
     let stamp = entry.stamp.context(tr::item_changed())?;
     let source = UploadSource::from_scan(directory.join(&entry.name), entry.size, stamp);
-    let mut file = source.open()?;
+    let (mut file, _) = source.open()?;
     let mut bytes = Vec::with_capacity(entry.size as usize);
     (&mut file).take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
     let after = file.metadata()?;

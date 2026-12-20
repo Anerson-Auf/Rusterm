@@ -322,8 +322,7 @@ impl Files {
             return Ok(outcome);
         };
         let target = join(directory, chosen)?;
-        let mut input = local.open_file().await?;
-        let metadata = input.metadata().await?;
+        let (mut input, metadata) = local.open_file().await?;
         let pending = if let Some(journal) = progress.journal() {
             Some(
                 journal
@@ -368,7 +367,7 @@ impl Files {
                 cancel,
                 progress,
                 || async {
-                    let named = local.open_file().await?.metadata().await?;
+                    let (_, named) = local.open_file().await?;
                     ensure!(
                         named.len() == metadata.len()
                             && named.modified()? == metadata.modified()?,
