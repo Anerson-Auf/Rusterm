@@ -22,6 +22,7 @@ pub use conflict::{Conflict, CopyOutcome};
 mod directory;
 pub mod editor;
 pub mod local;
+mod local_writer;
 mod properties;
 pub use properties::Properties;
 pub mod recovery;
@@ -248,7 +249,7 @@ impl Files {
         };
         let result = transfer(
             &mut input,
-            &mut output,
+            local_writer::download(&mut output, size),
             0..size,
             cancel,
             progress,

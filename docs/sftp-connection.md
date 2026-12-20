@@ -10,6 +10,10 @@ File-only tabs cannot receive commands or join a terminal split. Saving a startu
 
 File-only connections can have up to 32 writes in flight, about 1 MiB of packets per upload. Connections shared with a shell keep the default limit of 16. Both modes allow 16 outstanding reads. The number of simultaneous transfers stays the same.
 
+## Local writes during downloads
+
+When at least 128 KiB remain, Rusterm groups incoming blocks into local writes of up to 128 KiB. It flushes pending bytes before a pause and before completing the transfer. After a disconnect, resume verifies the prefix on disk and fetches any bytes that were still buffered.
+
 ## Shell response time
 
 ```powershell
