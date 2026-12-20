@@ -200,13 +200,17 @@ async fn pager(program: &str, args: &[&str], exit: &[u8]) -> Result<()> {
     exercise(command, |mut console| async move {
         console.expect("record-0001").await?;
         if program == "vim.exe" {
-            console.expect("vim-size-100x30").await?;
+            // The first status line can precede Vim's input loop. Wait for
+            // an acknowledged cursor move before sending the resize.
+            console.expect("vim-size-100x30-L1").await?;
+            console.send(b"2G")?;
+            console.expect("vim-size-100x30-L2").await?;
         } else {
             console.expect("less-bottom-29").await?;
         }
         console.resize(Size { cols: 82, rows: 24 });
         let marker = if program == "vim.exe" {
-            "vim-size-82x24"
+            "vim-size-82x24-L2"
         } else {
             "less-bottom-23"
         };
@@ -236,7 +240,7 @@ async fn vim_scroll_and_exit() -> Result<()> {
             "-R",
             "-X",
             "-c",
-            "set laststatus=2 statusline=vim-size-%{&columns}x%{&lines}",
+            "set laststatus=2 statusline=vim-size-%{&columns}x%{&lines}-L%l",
         ],
         b":q!\r",
     )
