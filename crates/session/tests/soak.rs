@@ -1,3 +1,4 @@
+use anyhow::Context;
 use russh::{
     Channel, ChannelId, Pty,
     keys::{Algorithm, HashAlg, PrivateKey},
@@ -78,10 +79,7 @@ impl server::Handler for Echo {
     }
 }
 
-async fn start_server(
-    manager: &SessionManager,
-    tabs: &mut Vec<(rusterm_session::Session, SessionEvents)>,
-) -> anyhow::Result<()> {
+async fn start_server() -> anyhow::Result<impl Fn() -> Target> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
@@ -91,19 +89,7 @@ async fn start_server(
         ..Default::default()
     });
     let token: Arc<str> = format!("{:032x}", rand::random::<u128>()).into();
-    for _ in 0..PER_SERVER {
-        let target = Target::Ssh {
-            profile: Profile {
-                host: "127.0.0.1".into(),
-                port,
-                user: "loopback".into(),
-                key: None,
-            },
-            pin: Some(pin.clone()),
-            secret: token.to_string(),
-        };
-        tabs.push(manager.start(target, Default::default()));
-    }
+    let secret = token.clone();
     tokio::spawn(async move {
         for _ in 0..PER_SERVER {
             let (socket, _) = listener.accept().await.unwrap();
@@ -118,7 +104,16 @@ async fn start_server(
             });
         }
     });
-    Ok(())
+    Ok(move || Target::Ssh {
+        profile: Profile {
+            host: "127.0.0.1".into(),
+            port,
+            user: "loopback".into(),
+            key: None,
+        },
+        pin: Some(pin.clone()),
+        secret: secret.to_string(),
+    })
 }
 
 async fn expect_echo(events: &SessionEvents, mut remaining: &[u8]) -> anyhow::Result<()> {
@@ -135,27 +130,41 @@ async fn expect_echo(events: &SessionEvents, mut remaining: &[u8]) -> anyhow::Re
     Ok(())
 }
 
+async fn wait_for_shell(events: &SessionEvents) -> anyhow::Result<()> {
+    loop {
+        match events.recv().await? {
+            Event::State(SessionState::Ready) => return Ok(()),
+            Event::State(SessionState::Failed(error)) => anyhow::bail!("SSH {:?}", error.kind),
+            Event::State(state) if state.closed() => anyhow::bail!("{state:?}"),
+            Event::State(_) => {}
+            _ => anyhow::bail!("unexpected event before shell readiness"),
+        }
+    }
+}
+
 async fn open_tabs(
     manager: &SessionManager,
 ) -> anyhow::Result<Vec<(rusterm_session::Session, SessionEvents)>> {
-    let mut tabs = Vec::new();
+    let mut servers = Vec::with_capacity(SERVERS);
     for _ in 0..SERVERS {
-        start_server(manager, &mut tabs).await?;
+        servers.push(start_server().await?);
     }
-    timeout(Duration::from_secs(30), async {
-        for (_, events) in &tabs {
-            loop {
-                match events.recv().await? {
-                    Event::State(SessionState::Ready) => break,
-                    Event::State(state) if !state.closed() => {}
-                    _ => anyhow::bail!("failed to open shell"),
-                }
-            }
+    // Both ends share one runtime. Limit handshakes, not the number of open shells.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let mut tabs = Vec::with_capacity(SERVERS * PER_SERVER);
+    for round in 1..=PER_SERVER {
+        let start = tabs.len();
+        for target in &servers {
+            tabs.push(manager.start(target(), Default::default()));
         }
-        Ok::<_, anyhow::Error>(())
-    })
-    .await??;
-
+        for (index, (_, events)) in tabs[start..].iter().enumerate() {
+            tokio::time::timeout_at(deadline, wait_for_shell(events))
+                .await
+                .context("30 second startup deadline elapsed")
+                .and_then(|result| result)
+                .with_context(|| format!("server {}, shell {round}", index + 1))?;
+        }
+    }
     Ok(tabs)
 }
 
@@ -278,9 +287,9 @@ async fn thirty_sessions() -> anyhow::Result<()> {
         assert_eq!(manager.active(), SERVERS * PER_SERVER);
         let mut batch = Vec::new();
         for (i, (tab, events)) in tabs.iter().enumerate() {
-            if sweep || i % PER_SERVER == 0 {
+            if sweep || i < SERVERS {
                 let bytes = format!("session {i:02} batch {tick:06} output\r\n")
-                    .repeat(if i % PER_SERVER == 0 { 128 } else { 1 })
+                    .repeat(if i < SERVERS { 128 } else { 1 })
                     .into_bytes();
                 tab.write(bytes.clone()).unwrap();
                 batch.push((events, bytes));

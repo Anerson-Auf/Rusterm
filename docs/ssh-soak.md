@@ -2,6 +2,8 @@
 
 The `thirty_sessions` test holds 30 shells open across three in-process SSH servers. It uses ephemeral host keys and loopback sockets. No terminal emulator, desktop window or external host is involved.
 
+All three tests open one shell per server at a time. Each group must reach `Ready` before the next three connections start. The client and test servers share a runtime, so starting all 30 handshakes at once can exhaust a connection timeout before the server handles it. The whole setup still has one 30-second deadline. A failed connection ends the test with the server number, shell number and failure category. Measurements start with all 30 shells live.
+
 Run a ten-second check from the repository root.
 
 ```powershell
