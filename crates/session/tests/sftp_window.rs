@@ -20,35 +20,50 @@ use tokio::time::sleep_until;
 const SIZE: usize = 4 * 1024 * 1024 + 17;
 const NAME: &str = "payload.bin";
 
-// Only called from the blocking writer on Windows. The same worker waits
-// and writes, so a ready packet never queues a second task after its timer.
 #[cfg(windows)]
-async fn sleep_until(due: Instant) {
-    if let Some(wait) = due.checked_duration_since(Instant::now()) {
-        std::thread::sleep(wait);
-    }
-}
+type Alarm = (Instant, tokio::sync::oneshot::Sender<()>);
 
 #[cfg(windows)]
-async fn run_writer(
-    write: impl Future<Output = std::io::Result<()>> + Send + 'static,
-) -> std::io::Result<()> {
-    // Dropping a blocking task's handle does not stop a pending socket write.
-    let stop = CancellationToken::new();
-    let _guard = stop.clone().drop_guard();
-    tokio::task::spawn_blocking(move || {
-        tokio::runtime::Handle::current()
-            .block_on(stop.run_until_cancelled(write))
-            .unwrap_or(Ok(()))
-    })
-    .await?
+struct RelayClock(std::sync::mpsc::SyncSender<Alarm>);
+
+#[cfg(windows)]
+impl RelayClock {
+    fn new() -> Self {
+        let (send, alarms) = std::sync::mpsc::sync_channel::<Alarm>(1);
+        tokio::task::spawn_blocking(move || {
+            while let Ok((due, ready)) = alarms.recv() {
+                if let Some(wait) = due.checked_duration_since(Instant::now()) {
+                    std::thread::sleep(wait);
+                }
+                let _ = ready.send(());
+            }
+        });
+        Self(send)
+    }
+
+    async fn wait(&self, due: Instant) {
+        if due <= Instant::now() {
+            return;
+        }
+        // Either clock can wake up late under CPU load. Only the relay owns
+        // the socket, and each alarm can wake only its own packet.
+        let (ready, alarm) = tokio::sync::oneshot::channel();
+        if self.0.try_send((due, ready)).is_ok() {
+            tokio::select! {
+                Ok(()) = alarm => {}
+                _ = tokio::time::sleep_until(due) => {}
+            }
+        } else {
+            tokio::time::sleep_until(due).await;
+        }
+    }
 }
 
 // Delay each byte stream in order, not each read or write request. Sleeping
 // inside the SFTP handler would serialize independent outstanding requests.
 async fn relay(
     mut from: impl AsyncRead + Unpin,
-    mut to: impl AsyncWrite + Unpin + Send + 'static,
+    mut to: impl AsyncWrite + Unpin,
     delay: Duration,
 ) -> std::io::Result<()> {
     let (tx, mut rx) = mpsc::channel::<(Instant, Vec<u8>)>(128);
@@ -68,14 +83,16 @@ async fn relay(
         Ok::<_, std::io::Error>(())
     };
     let write = async move {
+        #[cfg(windows)]
+        let clock = RelayClock::new();
+        #[cfg(windows)]
+        let sleep_until = |due| clock.wait(due);
         while let Some((due, bytes)) = rx.recv().await {
             sleep_until(due).await;
             to.write_all(&bytes).await?;
         }
         to.shutdown().await
     };
-    #[cfg(windows)]
-    let write = run_writer(write);
     tokio::try_join!(read, write)?;
     Ok(())
 }
@@ -266,37 +283,44 @@ async fn cancel_partial(depth: usize) -> Result<()> {
 #[cfg(windows)]
 #[tokio::test]
 async fn relay_waits_for_the_deadline_and_immediately_forwards_overdue_packets() {
-    let caller = std::thread::current().id();
-    run_writer(async move {
-        assert_ne!(std::thread::current().id(), caller);
-        let due = Instant::now() + Duration::from_millis(5);
-        sleep_until(due).await;
-        assert!(Instant::now() >= due);
-        tokio::select! {
-            biased;
-            _ = sleep_until(due) => {}
-            _ = std::future::ready(()) => panic!("overdue packet queued another timer"),
-        }
-        Ok(())
-    })
-    .await
-    .unwrap();
+    let clock = RelayClock::new();
+    let due = Instant::now() + Duration::from_millis(5);
+    clock.wait(due).await;
+    assert!(Instant::now() >= due);
+    tokio::select! {
+        biased;
+        _ = clock.wait(due) => {}
+        _ = std::future::ready(()) => panic!("overdue packet queued another timer"),
+    }
 }
 
 #[cfg(windows)]
 #[tokio::test]
-async fn dropping_a_relay_releases_its_blocked_writer() {
-    let (mut writer, mut reader) = tokio::io::duplex(1);
-    let stopped = CancellationToken::new();
-    let guard = stopped.clone().drop_guard();
-    let task = tokio::spawn(run_writer(async move {
-        let _guard = guard;
-        writer.write_all(b"abc").await
-    }));
-    assert_eq!(reader.read_u8().await.unwrap(), b'a');
-    task.abort();
-    assert!(task.await.unwrap_err().is_cancelled());
-    timeout(Duration::from_secs(3), stopped.cancelled())
-        .await
-        .unwrap();
+async fn a_stalled_timer_cannot_hold_up_the_relay_or_wake_the_next_packet() {
+    let (sender, alarms) = std::sync::mpsc::sync_channel(1);
+    let clock = RelayClock(sender);
+    // Keep the first alarm queued so the second packet also sees a full queue.
+    for _ in 0..2 {
+        let due = Instant::now() + Duration::from_millis(5);
+        timeout(Duration::from_secs(2), clock.wait(due))
+            .await
+            .unwrap();
+        assert!(Instant::now() >= due);
+    }
+    let (_, stale) = alarms.try_recv().unwrap();
+    assert!(stale.send(()).is_err());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn cancelling_a_wait_releases_its_alarm() {
+    let (sender, alarms) = std::sync::mpsc::sync_channel(1);
+    let clock = RelayClock(sender);
+    tokio::select! {
+        biased;
+        _ = clock.wait(Instant::now() + Duration::from_secs(60)) => panic!("early delivery"),
+        _ = std::future::ready(()) => {}
+    }
+    let (_, stale) = alarms.try_recv().unwrap();
+    assert!(stale.send(()).is_err());
 }

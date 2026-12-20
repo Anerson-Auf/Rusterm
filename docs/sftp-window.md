@@ -6,7 +6,7 @@ Run `cargo test --locked -p rusterm-session --test sftp_window -- --include-igno
 
 ## Delayed loopback
 
-On Windows, run at Normal process priority and record it with the results. Each direction has one blocking worker that waits for the original packet deadline and writes to the socket. A busy SSH task can no longer hold up the handoff from the timer to the writer. Late packets leave in order. The echo times include any scheduling delays.
+On Windows, run at Normal process priority and record it with the results. Each direction has one socket writer. A Windows worker and a Tokio timer wait for the same packet deadline. The first to wake lets the writer continue. If the worker falls behind, the writer uses the Tokio timer alone until the worker catches up. Packets stay in order and the echo times include scheduling delays.
 
 The table below predates the Windows timer change. Repeat the run on the same host when comparing window sizes.
 
