@@ -127,6 +127,32 @@ async fn queued_relay_bytes_survive_refills_and_backpressure() {
     result.unwrap();
 }
 
+// A synchronous filesystem call in the transfer must not stop the probe
+// from reading an echo that has already reached the client.
+async fn run_copy(copy: impl Future<Output = Result<()>> + Send + 'static) -> Result<()> {
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(copy);
+    tasks.join_next().await.context("missing transfer task")??
+}
+
+#[tokio::test]
+async fn cancelling_the_probe_aborts_its_transfer() {
+    let stopped = CancellationToken::new();
+    let guard = stopped.clone().drop_guard();
+    let (ready, started) = tokio::sync::oneshot::channel();
+    let probe = tokio::spawn(run_copy(async move {
+        let _guard = guard;
+        ready.send(tokio::task::id()).unwrap();
+        std::future::pending().await
+    }));
+    assert_ne!(started.await.unwrap(), probe.id());
+    probe.abort();
+    assert!(probe.await.unwrap_err().is_cancelled());
+    timeout(Duration::from_secs(3), stopped.cancelled())
+        .await
+        .unwrap();
+}
+
 async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join(NAME);
@@ -141,15 +167,17 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
     let fs = files(&ssh, window).await?;
     let token = CancellationToken::new();
     let start = Instant::now();
-    let mut last = 0;
     let mut samples = vec![];
     let elapsed = {
-        let progress = |done, total| {
-            assert_eq!(total, SIZE as u64);
-            assert!(done >= last && done <= total);
-            last = done;
-        };
-        let copy = async {
+        let path = path.clone();
+        let destination = dir.path().to_owned();
+        let copy = run_copy(async move {
+            let mut last = 0;
+            let progress = |done, total| {
+                assert_eq!(total, SIZE as u64);
+                assert!(done >= last && done <= total);
+                last = done;
+            };
             if upload {
                 fs.upload(
                     "/",
@@ -160,10 +188,12 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
                 )
                 .await
             } else {
-                fs.download("/", NAME, dir.path(), &token, Conflict::Stop, progress)
+                fs.download("/", NAME, &destination, &token, Conflict::Stop, progress)
                     .await
-            }
-        };
+            }?;
+            assert_eq!(last, SIZE as u64);
+            Ok(())
+        });
         tokio::pin!(copy);
         loop {
             let tag = (samples.len() as u64).to_be_bytes();
@@ -184,7 +214,6 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
             }
         }
     };
-    assert_eq!(last, SIZE as u64);
     if upload {
         assert!(endpoint.upload.published.get() == Some(&payload));
     } else {
