@@ -12,6 +12,29 @@ use tokio_util::sync::CancellationToken;
 
 const SIZE: usize = 512 * 1024 + 17;
 
+#[tokio::test]
+async fn buffered_file_requests_leave_a_turn_for_the_shell() {
+    use russh_sftp::{protocol::SftpHandle, server::Handler};
+
+    let mut server = host::Payload::default();
+    let handle = || SftpHandle::from("staging.part".to_owned());
+    for offset in 0..8 {
+        server
+            .write(offset, handle(), offset.into(), vec![offset as u8])
+            .await
+            .unwrap();
+    }
+
+    let read = server.read(8, handle(), 0, 8);
+    tokio::pin!(read);
+    tokio::select! {
+        biased;
+        _ = &mut read => panic!("a ninth request ran without yielding"),
+        _ = std::future::ready(()) => {}
+    }
+    assert_eq!(read.await.unwrap().data, [0, 1, 2, 3, 4, 5, 6, 7]);
+}
+
 struct Client {
     tab: Session,
     events: SessionEvents,
