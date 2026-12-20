@@ -292,7 +292,7 @@ impl Files {
             );
             Ok(())
         };
-        transfer(
+        crate::transfer_blocks::<{ crate::DOWNLOAD_BLOCK }, _>(
             &mut input,
             &mut output,
             offset..item.total,

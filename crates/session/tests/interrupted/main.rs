@@ -112,7 +112,10 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
             .await
             .unwrap();
         if retry {
-            assert!(matches!(next_event(&events).await?, Event::TransferOutcome(_)));
+            assert!(matches!(
+                next_event(&events).await?,
+                Event::TransferOutcome(_)
+            ));
             let actual = if upload {
                 endpoint.upload.published.get().unwrap().clone()
             } else {
@@ -187,6 +190,15 @@ async fn exercise(mode: Interruption) -> anyhow::Result<()> {
                 if mode == Interruption::UploadPause {
                     assert!(matches!(event, Event::TransferOutcome(_)));
                     assert!(endpoint.upload.published.get().unwrap() == &bytes(0, SIZE));
+                    // Allow one short write per 256 KiB read and a final tail.
+                    let writes = endpoint
+                        .upload
+                        .writes
+                        .load(std::sync::atomic::Ordering::Relaxed);
+                    assert!(
+                        (1..=SIZE.div_ceil(256 * 1024) * 9).contains(&writes),
+                        "{writes} writes"
+                    );
                 } else {
                     if cancel.is_cancelled() {
                         assert!(matches!(event, Event::TransferCancelled));

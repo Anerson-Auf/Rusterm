@@ -1,6 +1,6 @@
 # SFTP request windows
 
-The copy loop uses 64 KiB buffers. The SFTP client also pipelines packets. Its default window is 16 reads and 16 writes. This test varies the request window while holding the SSH connection, packet limits and payload size constant.
+Downloads use 64 KiB blocks. Uploads and server-to-server copies use blocks of up to 63 KiB so two standard 32 KiB SFTP packets have room for the write headers and file handles. Smaller server limits can still split a block. The default window is 16 reads and 16 writes. This test varies the request window while holding the SSH connection, packet limits and payload size constant.
 
 Run `cargo test --locked -p rusterm-session --test sftp_window -- --include-ignored --nocapture --test-threads=1`. The timing run is opt-in. The cancellation test runs by default.
 

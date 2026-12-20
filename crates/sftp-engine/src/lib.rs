@@ -246,7 +246,7 @@ impl Files {
                 && attrs.size == initial.size
                 && attrs.mtime == initial.mtime
         };
-        let result = transfer(
+        let result = transfer_blocks::<DOWNLOAD_BLOCK, _>(
             &mut input,
             &mut output,
             0..size,
@@ -406,7 +406,23 @@ impl Files {
     }
 }
 
+const DOWNLOAD_BLOCK: usize = 64 * 1024;
+// Two standard SFTP packets must also fit their WRITE headers and handles.
+// A full 64 KiB payload would need a third request and acknowledgement.
+const UPLOAD_BLOCK: usize = 63 * 1024;
+
 async fn transfer<F: Future<Output = Result<()>>>(
+    input: impl AsyncRead + Unpin,
+    output: impl AsyncWrite + Unpin,
+    range: std::ops::Range<u64>,
+    cancel: &CancellationToken,
+    progress: impl Monitor,
+    recheck: impl FnMut() -> F,
+) -> Result<bool> {
+    transfer_blocks::<UPLOAD_BLOCK, _>(input, output, range, cancel, progress, recheck).await
+}
+
+async fn transfer_blocks<const BLOCK: usize, F: Future<Output = Result<()>>>(
     mut input: impl AsyncRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
     range: std::ops::Range<u64>,
@@ -415,7 +431,7 @@ async fn transfer<F: Future<Output = Result<()>>>(
     mut recheck: impl FnMut() -> F,
 ) -> Result<bool> {
     let mut resumed = false;
-    let mut buffer = vec![0; 65536];
+    let mut buffer = vec![0; BLOCK];
     let (mut count, total) = (range.start, range.end);
     let mut last = Instant::now();
     progress.report(count, total);
