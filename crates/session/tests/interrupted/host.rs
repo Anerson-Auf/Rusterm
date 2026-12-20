@@ -66,6 +66,9 @@ impl Endpoint {
         };
         tokio::spawn(async move {
             let (socket, _) = listener.accept().await?;
+            // start_stream accepts an existing stream and leaves Nagle enabled.
+            // A short echo can otherwise wait for an ACK of an SFTP reply.
+            socket.set_nodelay(true)?;
             // This task owns the socket. Aborting it closes TCP without an SSH disconnect.
             let (_handle, session) = server::start_stream(config, socket, host).await?;
             Ok(session.await?)
@@ -245,7 +248,11 @@ impl russh_sftp::server::Handler for Payload {
                 self.resumed = true;
             } else {
                 assert!(flags.contains(OpenFlags::CREATE | OpenFlags::EXCLUDE));
-                self.upload.staged.lock().unwrap().clear();
+                // The final 17 bytes of the timing payload cross a power of two.
+                // Avoid copying the entire upload on the SSH worker at that point.
+                let mut staged = self.upload.staged.lock().unwrap();
+                staged.clear();
+                staged.reserve_exact(SIZE);
             }
             assert!(name.starts_with("/.rusterm-") && name.ends_with(".part"));
         } else {
