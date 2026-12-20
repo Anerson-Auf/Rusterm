@@ -20,3 +20,5 @@ Each direction and window size ran three times in rotating order. The table show
 | download | 150 | 1242 | 1286 | 1264 | 182.4 | 182.2 | 183.4 |
 
 Uploads took 29 to 30 percent less time at 32 than at 16 in these runs. Download times changed little. The two directions have different packet sizes. At 32 outstanding writes the default 32 KiB packet budget allows about 1 MiB in flight per active upload. A few echoes during a short copy make p95 particularly sensitive to scheduling. Repeat on the target server before drawing conclusions about its limits.
+
+Upload timing includes inspection of the local source. The path and metadata checks run on a blocking worker so the shell can receive replies even while the filesystem is busy.

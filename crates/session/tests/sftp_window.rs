@@ -118,14 +118,13 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
         };
         let copy = async {
             if upload {
-                fs.upload(
-                    "/",
-                    &UploadSource::inspect(path.clone())?,
-                    &token,
-                    Conflict::Stop,
-                    progress,
-                )
-                .await
+                // This future shares a task with the shell probe. A synchronous
+                // metadata lookup here also stalls delivery of an echoed key.
+                let path = path.clone();
+                let source =
+                    tokio::task::spawn_blocking(move || UploadSource::inspect(path)).await??;
+                fs.upload("/", &source, &token, Conflict::Stop, progress)
+                    .await
             } else {
                 fs.download("/", NAME, dir.path(), &token, Conflict::Stop, progress)
                     .await
