@@ -10,12 +10,31 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::mpsc,
-    time::{Instant, sleep_until, timeout},
+    time::{Instant, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
+#[cfg(not(windows))]
+use tokio::time::sleep_until;
+
 const SIZE: usize = 4 * 1024 * 1024 + 17;
 const NAME: &str = "payload.bin";
+
+// On Windows a coarse runtime timer can add a full tick to each half of the RTT.
+// Recheck the original packet deadline after the blocking worker gets scheduled.
+#[cfg(windows)]
+async fn sleep_until(due: Instant) {
+    if Instant::now() >= due {
+        return;
+    }
+    tokio::task::spawn_blocking(move || {
+        if let Some(wait) = due.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+    })
+    .await
+    .expect("relay timer worker stopped");
+}
 
 // Delay each byte stream in order, not each read or write request. Sleeping
 // inside the SFTP handler would serialize independent outstanding requests.
@@ -232,4 +251,18 @@ async fn cancel_partial(depth: usize) -> Result<()> {
     gate.notify_one();
     assert!(std::fs::read_dir(dir.path())?.next().is_none());
     Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn relay_waits_for_the_deadline_and_immediately_forwards_overdue_packets() {
+    let due = Instant::now() + Duration::from_millis(5);
+    sleep_until(due).await;
+    assert!(Instant::now() >= due);
+
+    tokio::select! {
+        biased;
+        _ = sleep_until(due) => {}
+        _ = std::future::ready(()) => panic!("overdue packet queued another timer"),
+    }
 }

@@ -6,6 +6,10 @@ Run `cargo test --locked -p rusterm-session --test sftp_window -- --include-igno
 
 ## Delayed loopback
 
+On Windows, run at Normal process priority and record it with the results. The relay waits for each packet's original deadline on a blocking worker so a coarse runtime timer does not add a tick in each direction. Late packets leave in order as soon as the writer can send them. The echo times include any scheduling delays.
+
+The table below predates the Windows timer change. Repeat the run on the same host when comparing window sizes.
+
 Windows x64, unoptimized Rust test profile. The server and client ran on the same host. A bounded relay delays both TCP streams by half the requested round trip. Delays apply to bytes already in flight, so requests can overlap. Timer granularity and scheduling add to the requested delay. The echo samples below show the actual round trip under load.
 
 Each direction and window size ran three times in rotating order. The table shows median copy time and the median of each run's p95 shell echo time, in milliseconds. Each copy transferred 4 MiB plus 17 bytes. The timer starts after channel setup and includes publication. Every run compared the full result with the source.
