@@ -141,9 +141,7 @@ impl server::Handler for Host {
             Payload {
                 resume: self.resume.take(),
                 upload: self.upload.clone(),
-                resumed: false,
-                reading: false,
-                index: 0,
+                ..Default::default()
             },
         )
         .await;
@@ -151,12 +149,26 @@ impl server::Handler for Host {
     }
 }
 
-struct Payload {
+#[derive(Default)]
+pub(super) struct Payload {
     resume: Option<Arc<Notify>>,
     upload: Arc<Upload>,
     resumed: bool,
     reading: bool,
     index: usize,
+    data_requests: u8,
+}
+
+impl Payload {
+    // Buffered requests can keep the server loop ready across a whole
+    // window. Give the shell a turn before handling the next burst.
+    async fn before_data_request(&mut self) {
+        if self.data_requests == 8 {
+            self.data_requests = 0;
+            tokio::task::yield_now().await;
+        }
+        self.data_requests += 1;
+    }
 }
 
 pub(super) fn bytes(offset: usize, len: usize) -> Vec<u8> {
@@ -264,6 +276,7 @@ impl russh_sftp::server::Handler for Payload {
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, StatusCode> {
+        self.before_data_request().await;
         let size = {
             let mut staged = self.upload.staged.lock().unwrap();
             assert_eq!(offset as usize, staged.len());
@@ -319,6 +332,7 @@ impl russh_sftp::server::Handler for Payload {
         offset: u64,
         len: u32,
     ) -> Result<Data, StatusCode> {
+        self.before_data_request().await;
         if handle.as_bytes().ends_with(b".part") {
             let staged = self.upload.staged.lock().unwrap();
             let start = offset as usize;
