@@ -26,3 +26,7 @@ Medians of three runs on Windows x64, Ryzen 9 9950X3D, unoptimized test build wi
 | Download | Separate | 0.472 ms | 0.668 ms | 171 |
 | Upload | Shared | 0.466 ms | 1.744 ms | 93 |
 | Upload | Separate | 0.484 ms | 0.336 ms | 101 |
+
+## Local reads during uploads
+
+When at least 256 KiB remain at the start of an upload or resume, Rusterm reads ahead in 256 KiB batches. This reduces trips to the filesystem worker while keeping the copy loop's 64 KiB blocks and the same SSH request limits. Shorter uploads skip the extra buffer. A resumed upload starts reading ahead only after verifying the remote prefix.

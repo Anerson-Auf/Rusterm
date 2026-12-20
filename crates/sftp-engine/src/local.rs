@@ -6,6 +6,8 @@ use std::{
     path::{Component, Path, PathBuf},
     time::SystemTime,
 };
+use tokio::io::{AsyncRead, BufReader};
+use tokio_util::either::Either;
 
 #[cfg(windows)]
 pub fn absolute(path: &Path) -> bool {
@@ -180,9 +182,54 @@ impl UploadSource {
     }
 }
 
+pub(super) fn upload_reader<R: AsyncRead>(input: R, remaining: u64) -> Either<R, BufReader<R>> {
+    // Read up to four blocks per filesystem request without changing the
+    // copy loop's 64 KiB writes or its pause points.
+    const BATCH: usize = 256 * 1024;
+    if remaining < BATCH as u64 {
+        Either::Left(input)
+    } else {
+        Either::Right(BufReader::with_capacity(BATCH, input))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn upload_reads_a_bounded_batch_from_the_resume_offset() -> Result<()> {
+        use tokio::io::AsyncReadExt;
+
+        let bytes = (0..512 * 1024 + 17)
+            .map(|i| (i % 251) as u8)
+            .collect::<Vec<_>>();
+        let tail = &bytes[13..];
+        let Either::Right(mut reader) = upload_reader(tail, tail.len() as u64) else {
+            panic!("large uploads should read ahead");
+        };
+        let mut block = vec![0; 65536];
+        for expected in tail[..256 * 1024].chunks_exact(block.len()) {
+            reader.read_exact(&mut block).await?;
+            assert_eq!(block, expected);
+            assert_eq!(reader.get_ref().len(), tail.len() - 256 * 1024);
+        }
+        let mut rest = Vec::new();
+        reader.read_to_end(&mut rest).await?;
+        assert_eq!(rest, tail[256 * 1024..]);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_files_and_short_upload_tails_skip_read_ahead() {
+        for size in [0, 1, 65536, 256 * 1024 - 1] {
+            assert!(matches!(
+                upload_reader(tokio::io::empty(), size),
+                Either::Left(_)
+            ));
+        }
+    }
+
     #[test]
     fn rejects_changed_files_and_non_files_before_upload() -> Result<()> {
         let dir = tempfile::tempdir()?;
