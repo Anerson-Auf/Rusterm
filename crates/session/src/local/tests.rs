@@ -22,10 +22,14 @@ impl Console {
     }
 
     async fn expect(&mut self, text: &str) -> Result<()> {
+        self.wait_for(text, Duration::from_secs(10)).await
+    }
+
+    async fn wait_for(&mut self, text: &str, limit: Duration) -> Result<()> {
         if self.visible().contains(text) {
             return Ok(());
         }
-        timeout(Duration::from_secs(10), async {
+        timeout(limit, async {
             while let Ok(event) = self.output.recv().await {
                 if let Event::Output(bytes) = event {
                     let reply = self.screen.feed(&bytes);
@@ -105,7 +109,33 @@ fn isolated(program: &Path, home: &Path) -> CommandBuilder {
     command
 }
 
-async fn exercise<F, Fut>(command: CommandBuilder, script: F) -> Result<()>
+#[tokio::test]
+async fn a_spawned_pager_must_still_paint_the_first_record() -> Result<()> {
+    let (input, _reader) = input::channel(CancellationToken::new(), Size::default());
+    let (tx, output) = bounded(4);
+    let mut console = Console {
+        output,
+        input,
+        screen: Screen::default(),
+    };
+    tx.send(Event::State(SessionState::Ready)).await.unwrap();
+    tx.send(Event::Output(Bytes::from_static(b"record-")))
+        .await
+        .unwrap();
+    tx.send(Event::Output(Bytes::from_static(b"0001")))
+        .await
+        .unwrap();
+    drop(tx);
+    console
+        .wait_for("record-0001", Duration::from_secs(1))
+        .await?;
+    assert!(console.visible().starts_with("record-0001"));
+    let error = console.expect("record-0240").await.unwrap_err();
+    assert!(error.to_string().contains("shell exited"));
+    Ok(())
+}
+
+async fn exercise<F, Fut>(command: CommandBuilder, first: &str, script: F) -> Result<()>
 where
     F: FnOnce(Console) -> Fut,
     Fut: Future<Output = Result<()>>,
@@ -113,23 +143,29 @@ where
     let stop = CancellationToken::new();
     let (input, rx) = input::channel(stop.clone(), Size::default());
     let (tx, output) = bounded(128);
-    let console = Console {
+    let mut console = Console {
         output,
         input,
         screen: Screen::default(),
     };
     let shell = run_program(rx, tx, stop.clone(), move || command);
     let driver = async {
-        let result = script(console).await;
+        // Creating a ConPTY and loading the program on a busy disk can take
+        // longer than an interactive response. Ready only means it spawned.
+        let result = match console.wait_for(first, Duration::from_secs(30)).await {
+            Ok(()) => script(console).await,
+            Err(error) => Err(error.context("waiting for the initial screen")),
+        };
         if result.is_err() {
             stop.cancel();
         }
         result
     };
     let (exit, result) = tokio::join!(shell, driver);
+    let reason = exit?;
     result?;
     ensure!(
-        matches!(exit?, DisconnectReason::ShellExited),
+        matches!(reason, DisconnectReason::ShellExited),
         "unexpected shell termination"
     );
     Ok(())
@@ -149,8 +185,7 @@ async fn powershell_unicode_input_and_resize() -> Result<()> {
          [Console]::WriteLine(('size={0}x{1}' -f [Console]::WindowWidth,[Console]::WindowHeight)); \
          $line=[Console]::ReadLine(); [Console]::WriteLine('reply='+$line+' Кириллица 東京 🚀 e\u{301}'); \
          [void][Console]::ReadLine()"]);
-    exercise(ps, |mut console| async move {
-        console.expect("ready").await?;
+    exercise(ps, "ready", |mut console| async move {
         console.resize(Size { cols: 81, rows: 22 });
         console.expect("size=81x22").await?;
         console.send(b"test\r")?;
@@ -182,8 +217,7 @@ async fn pager(program: &str, args: &[&str], exit: &[u8]) -> Result<()> {
     let mut command = isolated(&bin.join(program), home.path());
     command.args(args);
     command.arg("sample.txt");
-    exercise(command, |mut console| async move {
-        console.expect("record-0001").await?;
+    exercise(command, "record-0001", |mut console| async move {
         if program == "vim.exe" {
             console.expect("vim-rows-30").await?;
         }
