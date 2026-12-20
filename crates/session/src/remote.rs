@@ -243,24 +243,35 @@ pub(super) async fn run(
         }
         DisconnectReason::User
     };
-    let files = file_worker(&session, reader, jobs, &tx, &stop, journal.as_ref());
-    tokio::pin!(files);
+    // A long file poll must not keep the shell from handling input or output.
+    // The set owns the worker even if the session future is dropped.
+    let mut files = tokio::task::JoinSet::new();
+    {
+        let session = session.clone();
+        let tx = tx.clone();
+        let stop = stop.clone();
+        files.spawn(async move {
+            file_worker(&session, reader, jobs, &tx, &stop, journal.as_ref()).await;
+        });
+    }
     let mut disconnected = session.subscribe();
-    let (reason, finished) = tokio::select! {
+    let reason = tokio::select! {
         biased;
-        _=stop.cancelled()=>(DisconnectReason::User,false),
-        _=parent.cancelled()=>(DisconnectReason::TransportLost,false),
-        reason=read=>(reason,false),
-        reason=write=>(reason,false),
-        _=disconnected.wait_for(|s| *s==rusterm_ssh_engine::SessionState::Disconnected)=>(DisconnectReason::TransportLost,false),
-        _=&mut files=>(DisconnectReason::User,true),
-        _=latency::watch_connection(&session,interval,&timing), if interval>0 => (DisconnectReason::TransportLost,false),
+        _ = stop.cancelled() => DisconnectReason::User,
+        _ = parent.cancelled() => DisconnectReason::TransportLost,
+        reason = read => reason,
+        reason = write => reason,
+        _ = disconnected.wait_for(|s| *s == rusterm_ssh_engine::SessionState::Disconnected) => DisconnectReason::TransportLost,
+        result = files.join_next() => match result {
+            Some(Ok(())) => DisconnectReason::User,
+            _ => DisconnectReason::TransportLost,
+        },
+        _ = latency::watch_connection(&session, interval, &timing), if interval > 0 => DisconnectReason::TransportLost,
     };
     stop.cancel();
     let _ = tx.try_send(Event::State(SessionState::Disconnecting));
-    if !finished {
-        let _ = tokio::time::timeout(Duration::from_secs(3), files).await;
-    }
+    let _ = tokio::time::timeout(Duration::from_secs(3), files.join_next()).await;
+    drop(files);
     if let Some(shell) = shell {
         let _ = tokio::time::timeout(Duration::from_secs(2), shell.input.close()).await;
     }

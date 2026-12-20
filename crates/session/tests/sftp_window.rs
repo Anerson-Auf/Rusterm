@@ -5,7 +5,13 @@ use anyhow::{Context, Result, ensure};
 use russh_sftp::client::{Config as SftpConfig, SftpSession};
 use rusterm_sftp_engine::{Conflict, Files, UploadSource};
 use rusterm_ssh_engine::{AuthMethod, Config, KeepAliveConfig, SshSession};
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -23,6 +29,7 @@ async fn relay(
     mut from: impl AsyncRead + Unpin,
     mut to: impl AsyncWrite + Unpin,
     delay: Duration,
+    late: Arc<AtomicU64>,
 ) -> std::io::Result<()> {
     let (tx, mut rx) = mpsc::channel::<(Instant, Vec<u8>)>(128);
     let read = async move {
@@ -43,6 +50,7 @@ async fn relay(
     let write = async move {
         while let Some((due, bytes)) = rx.recv().await {
             sleep_until(due).await;
+            late.fetch_max(due.elapsed().as_micros() as u64, Ordering::Relaxed);
             to.write_all(&bytes).await?;
         }
         to.shutdown().await
@@ -51,7 +59,11 @@ async fn relay(
     Ok(())
 }
 
-async fn connect(server: &host::Endpoint, delay: Duration) -> Result<SshSession> {
+async fn connect(
+    server: &host::Endpoint,
+    delay: Duration,
+    late: Arc<AtomicU64>,
+) -> Result<SshSession> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let destination = server.port;
@@ -62,7 +74,10 @@ async fn connect(server: &host::Endpoint, delay: Duration) -> Result<SshSession>
         remote.set_nodelay(true)?;
         let (a, b) = client.into_split();
         let (c, d) = remote.into_split();
-        tokio::try_join!(relay(a, d, delay / 2), relay(c, b, delay / 2))?;
+        tokio::try_join!(
+            relay(a, d, delay / 2, late.clone()),
+            relay(c, b, delay / 2, late)
+        )?;
         Ok::<_, std::io::Error>(())
     });
     Ok(SshSession::connect(Config {
@@ -103,13 +118,15 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
     }
     let endpoint = host::Endpoint::bind().await?;
     let _peer = endpoint.accept(None);
-    let ssh = connect(&endpoint, Duration::from_millis(rtt)).await?;
+    let late = Arc::new(AtomicU64::new(0));
+    let ssh = connect(&endpoint, Duration::from_millis(rtt), late.clone()).await?;
     let mut shell = ssh.open_shell(80, 24).await?;
     let fs = files(&ssh, window).await?;
     let token = CancellationToken::new();
     let start = Instant::now();
     let mut last = 0;
     let mut samples = vec![];
+    let mut peak = (0, 0);
     let elapsed = {
         let progress = |done, total| {
             assert_eq!(total, SIZE as u64);
@@ -134,6 +151,7 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
         tokio::pin!(copy);
         loop {
             let tag = (samples.len() as u64).to_be_bytes();
+            late.store(0, Ordering::Relaxed);
             let sent = Instant::now();
             let echo = async {
                 shell.input.write(tag.to_vec()).await?;
@@ -147,7 +165,14 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
             };
             tokio::select! {
                 result=&mut copy => {result?; break start.elapsed();}
-                result=echo => {result?; samples.push(sent.elapsed().as_micros());}
+                result = echo => {
+                    result?;
+                    let elapsed = sent.elapsed().as_micros();
+                    if elapsed > peak.0 {
+                        peak = (elapsed, late.load(Ordering::Relaxed));
+                    }
+                    samples.push(elapsed);
+                }
             }
         }
     };
@@ -162,9 +187,11 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
     let p95 = samples[(samples.len() * 95).div_ceil(100) - 1];
     let direction = if upload { "upload" } else { "download" };
     println!(
-        "window_sample direction={direction} rtt_ms={rtt} depth={window} elapsed_us={} echoes={} p95_us={p95}",
+        "window_sample direction={direction} rtt_ms={rtt} depth={window} elapsed_us={} echoes={} p95_us={p95} max_us={} relay_late_at_max_us={}",
         elapsed.as_micros(),
-        samples.len()
+        samples.len(),
+        peak.0,
+        peak.1
     );
     Ok(())
 }
@@ -203,7 +230,7 @@ async fn cancel_partial(depth: usize) -> Result<()> {
     let endpoint = host::Endpoint::bind().await?;
     let gate = std::sync::Arc::new(tokio::sync::Notify::new());
     let _peer = endpoint.accept(Some(gate.clone()));
-    let ssh = connect(&endpoint, Duration::from_millis(30)).await?;
+    let ssh = connect(&endpoint, Duration::from_millis(30), Arc::default()).await?;
     let fs = files(&ssh, depth).await?;
     let dir = tempfile::tempdir()?;
     let token = CancellationToken::new();

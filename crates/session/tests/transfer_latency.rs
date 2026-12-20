@@ -144,12 +144,13 @@ async fn measure(upload: bool, separate: bool) -> anyhow::Result<()> {
         check_bytes(std::fs::File::open(path)?)?;
     }
     eprintln!(
-        "{direction} separate={separate} bytes={SIZE} elapsed_ms={} idle_echo_p95_us={} echoes={} busy_echo_p95_us={} queue_p95_us={}",
+        "{direction} separate={separate} bytes={SIZE} elapsed_ms={} idle_echo_p95_us={} echoes={} busy_echo_p95_us={} queue_p95_us={} busy_echo_max_us={}",
         elapsed.as_millis(),
         idle.1,
         busy.0,
         busy.1,
-        stats.wait_p95_us.unwrap()
+        stats.wait_p95_us.unwrap(),
+        busy.2
     );
     Ok(())
 }
@@ -173,7 +174,7 @@ async fn echoes(
     events: &SessionEvents,
     separate: Option<&SessionEvents>,
     transferring: bool,
-) -> anyhow::Result<(usize, u128)> {
+) -> anyhow::Result<(usize, u128, u128)> {
     let mut times = Vec::new();
     let mut complete = false;
     let mut done = 0;
@@ -225,5 +226,6 @@ async fn echoes(
         anyhow::ensure!(!times.is_empty(), "no echoes completed during the transfer");
     }
     times.sort_unstable();
-    Ok((times.len(), times[(times.len() * 95).div_ceil(100) - 1]))
+    let p95 = times[(times.len() * 95).div_ceil(100) - 1];
+    Ok((times.len(), p95, *times.last().unwrap()))
 }
