@@ -547,68 +547,75 @@ async fn password_lookup_waits_for_the_pinned_host() -> anyhow::Result<()> {
         }
     }
 
-    timeout(Duration::from_secs(12), async {
-        let (port, pin, server) = loopback_server().await?;
-        let login = profile(port);
-        let manager = SessionManager::new(tokio::runtime::Handle::current());
-        for manual in [true, false] {
-            for (fingerprint, expected, reads) in [
-                ("different", Some(Failure::HostKeyChanged), 0),
-                (pin.as_str(), Some(Failure::SavedPassword), 1),
-                (pin.as_str(), None, 1),
-            ] {
-                let vault = Arc::new(Vault::default());
-                let dir = tempfile::tempdir()?;
-                let mut writer = Profiles::open_with_store(dir.path(), Some(vault.clone()))?
-                    .writer
-                    .unwrap();
-                writer.trust(&login, fingerprint)?;
-                let (profiles, _) = writer.edit(ServerChange::Save(
-                    None,
-                    rusterm_session::Server {
-                        name: "Loopback".into(),
-                        folder: String::new(),
-                        tags: Vec::new(),
-                        color: None,
-                        favorite: false,
-                        options: Default::default(),
-                        profile: login.clone(),
-                    },
-                ))?;
-                let pending = if manual {
-                    profiles.remember_account(&login, "test")?
-                } else {
-                    profiles.save_on_login(1, &login, "test")?
-                };
-                let profiles = writer.remember_login(&login, fingerprint, Some(pending))?;
-                if expected == Some(Failure::SavedPassword) {
-                    vault.blob.lock().unwrap().take();
-                }
-                let target = Target::Saved(if manual {
-                    profiles.account_login(&login).unwrap()
-                } else {
-                    profiles.saved_login(1, &login).unwrap()
-                });
-                assert_eq!(vault.reads.load(Ordering::Relaxed), 0);
-                let (tab, events) = manager.start(target, Default::default());
-                let failure = loop {
-                    match events.recv().await? {
-                        Event::State(SessionState::Ready) => break None,
-                        Event::State(SessionState::Failed(e)) => break Some(e.kind),
-                        Event::State(s) if !s.closed() => (),
-                        _ => anyhow::bail!("unexpected login event"),
-                    }
-                };
-                assert_eq!(failure, expected);
-                assert_eq!(vault.reads.load(Ordering::Relaxed), reads);
-                if failure.is_none() {
-                    tab.write(b"echo".to_vec()).unwrap();
-                    assert!(
-                        matches!(events.recv().await?,Event::Output(data) if data.as_ref()==b"echo")
-                    );
-                }
-                drop(tab);
+    let (port, pin, server) = loopback_server().await?;
+    let login = profile(port);
+    // Each login owns its vault and pin. Prepare all six SQLite profiles
+    // before starting the shared deadline for SSH and the shell echoes.
+    let mut attempts = Vec::new();
+    for manual in [true, false] {
+        for (fingerprint, expected, reads) in [
+            ("different", Some(Failure::HostKeyChanged), 0),
+            (pin.as_str(), Some(Failure::SavedPassword), 1),
+            (pin.as_str(), None, 1),
+        ] {
+            let vault = Arc::new(Vault::default());
+            let dir = tempfile::tempdir()?;
+            let mut writer = Profiles::open_with_store(dir.path(), Some(vault.clone()))?
+                .writer
+                .unwrap();
+            writer.trust(&login, fingerprint)?;
+            let (profiles, _) = writer.edit(ServerChange::Save(
+                None,
+                rusterm_session::Server {
+                    name: "Loopback".into(),
+                    folder: String::new(),
+                    tags: Vec::new(),
+                    color: None,
+                    favorite: false,
+                    options: Default::default(),
+                    profile: login.clone(),
+                },
+            ))?;
+            let pending = if manual {
+                profiles.remember_account(&login, "test")?
+            } else {
+                profiles.save_on_login(1, &login, "test")?
+            };
+            let profiles = writer.remember_login(&login, fingerprint, Some(pending))?;
+            if expected == Some(Failure::SavedPassword) {
+                vault.blob.lock().unwrap().take();
             }
+            let target = Target::Saved(if manual {
+                profiles.account_login(&login).unwrap()
+            } else {
+                profiles.saved_login(1, &login).unwrap()
+            });
+            attempts.push((target, vault, expected, reads));
+        }
+    }
+
+    timeout(Duration::from_secs(12), async {
+        let manager = SessionManager::new(tokio::runtime::Handle::current());
+        for (target, vault, expected, reads) in attempts {
+            assert_eq!(vault.reads.load(Ordering::Relaxed), 0);
+            let (tab, events) = manager.start(target, Default::default());
+            let failure = loop {
+                match events.recv().await? {
+                    Event::State(SessionState::Ready) => break None,
+                    Event::State(SessionState::Failed(e)) => break Some(e.kind),
+                    Event::State(s) if !s.closed() => (),
+                    _ => anyhow::bail!("unexpected login event"),
+                }
+            };
+            assert_eq!(failure, expected);
+            assert_eq!(vault.reads.load(Ordering::Relaxed), reads);
+            if failure.is_none() {
+                tab.write(b"echo".to_vec()).unwrap();
+                assert!(
+                    matches!(events.recv().await?,Event::Output(data) if data.as_ref()==b"echo")
+                );
+            }
+            drop(tab);
         }
         manager.shutdown().await;
         server.abort();
