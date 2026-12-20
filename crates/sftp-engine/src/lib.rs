@@ -20,6 +20,7 @@ mod change;
 mod conflict;
 pub use conflict::{Conflict, CopyOutcome};
 mod directory;
+mod download;
 pub mod editor;
 pub mod local;
 mod properties;
@@ -224,19 +225,14 @@ impl Files {
             ),
             _ => None,
         };
-        let mut builder = tempfile::Builder::new();
-        let name;
-        if let Some(record) = &pending {
-            name = record.entry.part_name();
-            builder.prefix(&name).rand_bytes(0).disable_cleanup(true);
-        }
-        let (file, temp) = match builder.tempfile_in(destination) {
+        let part = pending.as_ref().map(|record| record.entry.part_name());
+        let (file, temp) = match download::create(destination, part, cancel).await {
             Ok(temp) => temp.into_parts(),
             Err(error) => {
                 if let Some(record) = pending {
                     record.finish().await?;
                 }
-                return Err(error.into());
+                return Err(error);
             }
         };
         let mut output = File::from_std(file);
@@ -269,19 +265,27 @@ impl Files {
         if let Some(record) = pending.as_ref()
             && record.stopped(cancel)
         {
-            drop(output);
-            temp.close()?;
+            tokio::task::spawn_blocking(move || {
+                drop(output);
+                temp.close()
+            })
+            .await??;
             pending.unwrap().finish().await?;
             bail!(tr::transfer_cancelled());
         }
-        if result? || pending.is_some() {
-            ensure!(matches(&input.metadata().await?), tr::item_changed());
+        let saved = async {
+            if result? || pending.is_some() {
+                ensure!(matches(&input.metadata().await?), tr::item_changed());
+            }
+            output.sync_all().await?;
+            Ok::<_, anyhow::Error>(())
         }
-        output.sync_all().await?;
-        drop(output);
-        ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
-        temp.persist_noclobber(target)
-            .context(tr::save_download())?;
+        .await;
+        if let Err(error) = saved {
+            tokio::task::spawn_blocking(move || drop((output, temp))).await?;
+            return Err(error);
+        }
+        download::publish(output, temp, target, size, cancel).await?;
         if let Some(record) = pending {
             record.finish().await?;
         }

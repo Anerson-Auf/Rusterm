@@ -306,7 +306,6 @@ impl Files {
             output.metadata().await?.len() == item.total,
             tr::item_changed()
         );
-        drop(output);
         ensure!(
             item.matches_remote(&input.metadata().await?),
             tr::item_changed()
@@ -315,14 +314,6 @@ impl Files {
         let path = item.local_part();
         let mut temp = tempfile::TempPath::try_from_path(&path)?;
         temp.disable_cleanup(true);
-        local::folder(path.parent().context(tr::invalid_file())?)?;
-        ensure!(
-            local::metadata(&path)?.len() == item.total,
-            tr::item_changed()
-        );
-        ensure!(!cancel.is_cancelled(), tr::transfer_cancelled());
-        temp.persist_noclobber(&item.local)
-            .context(tr::save_download())?;
-        Ok(())
+        crate::download::publish(output, temp, item.local.clone(), item.total, cancel).await
     }
 }

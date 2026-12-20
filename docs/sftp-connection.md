@@ -12,6 +12,8 @@ File-only connections can have up to 32 writes in flight, about 1 MiB of packets
 
 ## Shell response time
 
+The terminal and SFTP share a session task. Downloads create the temporary file and publish the completed file on blocking workers so a slow local disk can delay the copy without holding up terminal input. Before publishing, the worker checks the destination folder, file length and cancellation state. If another program creates the destination in the meantime, the download leaves that file intact.
+
 ```powershell
 cargo test --locked -p rusterm-session --test transfer_latency -- --ignored --nocapture --test-threads=1
 ```
