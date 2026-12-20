@@ -118,8 +118,7 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
         };
         let copy = async {
             if upload {
-                // This future shares a task with the shell probe. A synchronous
-                // metadata lookup here also stalls delivery of an echoed key.
+                // Path checks can block the runtime worker that drives SSH.
                 let path = path.clone();
                 let source =
                     tokio::task::spawn_blocking(move || UploadSource::inspect(path)).await??;
