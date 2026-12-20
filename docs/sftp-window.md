@@ -2,11 +2,15 @@
 
 The copy loop uses 64 KiB buffers. The SFTP client also pipelines packets. Its default window is 16 reads and 16 writes. This test varies the request window while holding the SSH connection, packet limits and payload size constant.
 
+On a shared connection Rusterm runs the file queue in its own Tokio task. A shell can send and receive data while a file operation is running. The two tasks still use one SSH transport and the same transfer limits. A copy yields after eight blocks (at most 512 KiB) if there is more data to transfer. This gives cancellation and other channels a turn even when both buffers are ready.
+
 Run `cargo test --locked -p rusterm-session --test sftp_window -- --include-ignored --nocapture --test-threads=1`. The timing run is opt-in. The cancellation test runs by default.
 
 ## Delayed loopback
 
 Windows x64, unoptimized Rust test profile. The server and client ran on the same host. A bounded relay delays both TCP streams by half the requested round trip. Delays apply to bytes already in flight, so requests can overlap. Timer granularity and scheduling add to the requested delay. The echo samples below show the actual round trip under load.
+
+Each run reports the slowest completed echo in `max_us` as well as `p95_us`. During that echo, `relay_late_at_max_us` records the largest delay beyond a relay packet's scheduled send time, in either direction. A late packet can belong to the transfer or the shell. The reported echo times include the full delay. This test drives the protocol directly. Use [the session benchmark](sftp-connection.md#shell-response-time) to measure the application queue and its worker. Its `busy_echo_max_us` covers the same completed probes as `busy_echo_p95_us`.
 
 Each direction and window size ran three times in rotating order. The table shows median copy time and the median of each run's p95 shell echo time, in milliseconds. Each copy transferred 4 MiB plus 17 bytes. The timer starts after channel setup and includes publication. Every run compared the full result with the source.
 

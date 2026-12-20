@@ -417,6 +417,7 @@ async fn transfer<F: Future<Output = Result<()>>>(
     let mut resumed = false;
     let mut buffer = vec![0; 65536];
     let (mut count, total) = (range.start, range.end);
+    let mut blocks = 0;
     let mut last = Instant::now();
     progress.report(count, total);
     tokio::select! {
@@ -437,6 +438,13 @@ async fn transfer<F: Future<Output = Result<()>>>(
                 count += n as u64;
                 ensure!(count <= total, tr::source_grew());
                 output.write_all(&buffer[..n]).await?;
+                // Buffered reads and writes can both be ready for the entire copy.
+                // Give other channels and cancellation a turn at least every 512 KiB.
+                blocks += 1;
+                if blocks == 8 && count < total {
+                    blocks = 0;
+                    tokio::task::yield_now().await;
+                }
                 if last.elapsed() >= Duration::from_millis(100) {
                     progress.report(count, total);
                     last = Instant::now();
@@ -463,6 +471,35 @@ mod tests {
         }
         assert_eq!(join("/", "данные.txt").unwrap(), "/данные.txt");
     }
+    #[tokio::test]
+    async fn a_ready_copy_yields_before_it_can_starve_cancellation() {
+        let bytes = vec![0x5a; 1024 * 1024];
+        let mut dst = Vec::new();
+        let cancel = CancellationToken::new();
+        {
+            let copy = transfer(
+                &bytes[..],
+                &mut dst,
+                0..bytes.len() as u64,
+                &cancel,
+                |_, _| {},
+                || async { Ok(()) },
+            );
+            tokio::pin!(copy);
+            tokio::select! {
+                biased;
+                _ = &mut copy => panic!("copy finished in one poll"),
+                _ = std::future::ready(()) => cancel.cancel(),
+            }
+            assert_eq!(
+                copy.await.unwrap_err().to_string(),
+                tr::transfer_cancelled()
+            );
+        }
+        assert!((1..=512 * 1024).contains(&dst.len()));
+        assert_eq!(dst, &bytes[..dst.len()]);
+    }
+
     #[tokio::test]
     async fn pause_after_the_final_block_does_not_wait_for_resume() {
         struct LatePause(std::cell::Cell<u8>);
