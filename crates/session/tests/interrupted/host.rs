@@ -164,7 +164,17 @@ struct Payload {
 }
 
 pub(super) fn bytes(offset: usize, len: usize) -> Vec<u8> {
-    (offset..offset + len).map(|i| (i % 251) as u8).collect()
+    // Generate one period at the requested offset. Repeating it keeps large
+    // reads from spending a whole SSH worker turn on per-byte arithmetic.
+    const PERIOD: usize = 251;
+    let mut data = Vec::with_capacity(len);
+    let start = offset % PERIOD;
+    data.extend((start..start + len.min(PERIOD)).map(|i| (i % PERIOD) as u8));
+    while data.len() < len {
+        let n = data.len().min(len - data.len());
+        data.extend_from_within(..n);
+    }
+    data
 }
 
 fn payload_attrs(changed: bool) -> FileAttributes {
