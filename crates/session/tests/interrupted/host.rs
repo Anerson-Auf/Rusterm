@@ -10,12 +10,13 @@ use russh_sftp::protocol::{
 };
 use std::sync::{
     Arc, OnceLock,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 
 #[derive(Default)]
 pub(super) struct Upload {
+    pub writes: AtomicUsize,
     pub partial: Notify,
     pub source: AtomicBool,
     pub staged: std::sync::Mutex<Vec<u8>>,
@@ -271,6 +272,7 @@ impl russh_sftp::server::Handler for Payload {
                 let _ = self.upload.resumed_at.set(offset as usize);
             }
             staged.extend_from_slice(&data);
+            self.upload.writes.fetch_add(1, Ordering::Relaxed);
             staged.len()
         };
         if size >= 128 * 1024
