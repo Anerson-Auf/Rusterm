@@ -92,27 +92,87 @@ async fn relay(
     Ok(())
 }
 
+async fn forward(
+    listener: std::net::TcpListener,
+    destination: u16,
+    delay: Duration,
+    late: Arc<AtomicU64>,
+) -> Result<()> {
+    let listener = TcpListener::from_std(listener)?;
+    let (client, _) = timeout(Duration::from_secs(8), listener.accept()).await??;
+    let remote = TcpStream::connect(("127.0.0.1", destination)).await?;
+    client.set_nodelay(true)?;
+    remote.set_nodelay(true)?;
+    let (a, b) = client.into_split();
+    let (c, d) = remote.into_split();
+    tokio::try_join!(
+        relay(a, d, delay / 2, late.clone()),
+        relay(c, b, delay / 2, late)
+    )?;
+    Ok(())
+}
+
+fn delayed_port(destination: u16, delay: Duration, late: Arc<AtomicU64>) -> Result<u16> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    // Both SSH peers use the test runtime. A busy peer must not also stop
+    // the simulated network from reading bytes or releasing due packets.
+    tokio::spawn(async move {
+        let stop = CancellationToken::new();
+        let _guard = stop.clone().drop_guard();
+        let worker = tokio::task::spawn_blocking(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let serve = forward(listener, destination, delay, late);
+            runtime
+                .block_on(stop.run_until_cancelled(serve))
+                .unwrap_or(Ok(()))
+        });
+        use std::io::ErrorKind;
+        if let Err(error) = worker.await.map_err(anyhow::Error::from).and_then(|r| r)
+            && !matches!(
+                error.downcast_ref::<std::io::Error>().map(|e| e.kind()),
+                Some(
+                    ErrorKind::ConnectionAborted
+                        | ErrorKind::ConnectionReset
+                        | ErrorKind::BrokenPipe
+                )
+            )
+        {
+            eprintln!("loopback relay stopped: {error:#}");
+        }
+    });
+    Ok(port)
+}
+
+#[tokio::test]
+async fn relay_forwards_while_the_client_executor_is_busy() -> Result<()> {
+    use std::io::Read;
+
+    let target = TcpListener::bind("127.0.0.1:0").await?;
+    let delay = Duration::from_millis(30);
+    let port = delayed_port(target.local_addr()?.port(), delay, Arc::default())?;
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    client.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let (mut peer, _) = timeout(Duration::from_secs(2), target.accept()).await??;
+    let sent = Instant::now();
+    peer.write_all(b"echo").await?;
+    // This synchronous read holds the only client worker until the relay writes.
+    let mut reply = [0; 4];
+    client.read_exact(&mut reply)?;
+    assert_eq!(&reply, b"echo");
+    assert!(sent.elapsed() >= delay / 2);
+    Ok(())
+}
+
 async fn connect(
     server: &host::Endpoint,
     delay: Duration,
     late: Arc<AtomicU64>,
 ) -> Result<SshSession> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let port = listener.local_addr()?.port();
-    let destination = server.port;
-    tokio::spawn(async move {
-        let (client, _) = listener.accept().await?;
-        let remote = TcpStream::connect(("127.0.0.1", destination)).await?;
-        client.set_nodelay(true)?;
-        remote.set_nodelay(true)?;
-        let (a, b) = client.into_split();
-        let (c, d) = remote.into_split();
-        tokio::try_join!(
-            relay(a, d, delay / 2, late.clone()),
-            relay(c, b, delay / 2, late)
-        )?;
-        Ok::<_, std::io::Error>(())
-    });
+    let port = delayed_port(server.port, delay, late)?;
     Ok(SshSession::connect(Config {
         host: "127.0.0.1".into(),
         port,
