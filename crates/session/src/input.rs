@@ -30,6 +30,7 @@ pub struct InputStats {
 #[derive(Default)]
 struct Pending {
     bytes: Vec<u8>,
+    sent_resize: bool,
     closed: bool,
     first_write: Option<Instant>,
     peak: usize,
@@ -50,6 +51,7 @@ impl Pending {
 
     fn take(&mut self) -> Option<Vec<u8>> {
         let start = self.first_write.take()?;
+        self.sent_resize = false;
         self.record(start.elapsed().as_micros() as u64);
         Some(std::mem::take(&mut self.bytes))
     }
@@ -200,18 +202,30 @@ impl InputReader {
     pub async fn next(&mut self) -> Option<Input> {
         loop {
             tokio::select! {
+                biased;
                 _=self.stop.cancelled()=>return None,
+                _=self.queue.wake.notified()=>{}
                 updated=self.size.changed()=>{
                     updated.ok()?;
                     if self.stop.is_cancelled(){return None;}
                     return Some(Input::Resize(self.initial_size()));
                 }
-                _=self.queue.wake.notified()=>{
-                    let mut pending = self.queue.pending.lock().unwrap();
-                    if pending.closed || self.stop.is_cancelled() { return None; }
-                    if let Some(bytes) = pending.take() { return Some(Input::Data(bytes)); }
-                }
             }
+            let mut pending = self.queue.pending.lock().unwrap();
+            if pending.closed || self.stop.is_cancelled() {
+                return None;
+            }
+            if pending.bytes.is_empty() {
+                continue;
+            }
+            // A redraw needs the new grid. Yield at most once per batch
+            // so dragging the window cannot starve the queued keys.
+            if !pending.sent_resize && self.size.has_changed().unwrap_or(false) {
+                pending.sent_resize = true;
+                self.queue.wake.notify_one();
+                return Some(Input::Resize(*self.size.borrow_and_update()));
+            }
+            return pending.take().map(Input::Data);
         }
     }
 }
@@ -309,6 +323,32 @@ mod tests {
         }
         assert_eq!(queue.stats().wait_p95_us, Some(3));
         assert_eq!(queue.pending.lock().unwrap().waits.len(), SAMPLES);
+    }
+
+    #[tokio::test]
+    async fn resize_reaches_the_terminal_before_a_queued_redraw() {
+        let (tx, mut rx) = channel(CancellationToken::new(), Size::default());
+        for cols in 80..112 {
+            let size = Size { cols, rows: 24 };
+            tx.resize(size);
+            tx.write(vec![0x0c]).unwrap();
+            assert!(matches!(rx.next().await, Some(Input::Resize(s)) if s == size));
+            assert_eq!(tx.queue.stats().pending_bytes, 1);
+            assert!(matches!(rx.next().await, Some(Input::Data(bytes)) if bytes == [0x0c]));
+        }
+        assert_eq!(tx.queue.stats().batches, 32);
+    }
+
+    #[tokio::test]
+    async fn repeated_resize_does_not_starve_a_waiting_key() {
+        let (tx, mut rx) = channel(CancellationToken::new(), Size::default());
+        tx.resize(Size { cols: 82, rows: 24 });
+        tx.write(vec![b'G']).unwrap();
+        assert!(matches!(rx.next().await, Some(Input::Resize(_))));
+        let latest = Size { cols: 81, rows: 23 };
+        tx.resize(latest);
+        assert!(matches!(rx.next().await, Some(Input::Data(bytes)) if bytes == b"G"));
+        assert!(matches!(rx.next().await, Some(Input::Resize(s)) if s == latest));
     }
 
     #[tokio::test]

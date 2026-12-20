@@ -2,6 +2,10 @@
 
 A disconnected tab keeps its scrollback. Rusterm releases queued keystrokes and pasted text when the session closes. Reopening the tab creates a fresh queue. Check the remote shell before repeating a command if the connection broke while you were typing. The server may already have run it.
 
+## Resizing while typing
+
+When a window resize and keystrokes are waiting together, Rusterm sends the latest size before the queued input. A redraw command then sees the new grid. During a continuous drag, the input batch goes through before the next resize.
+
 ## Read the session log
 
 On Windows, look for `session_finished` in `%LOCALAPPDATA%\Rusterm\logs`. Match the session number with `session_started` in the same run.
