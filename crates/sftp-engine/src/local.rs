@@ -183,8 +183,7 @@ impl UploadSource {
 }
 
 pub(super) fn upload_reader<R: AsyncRead>(input: R, remaining: u64) -> Either<R, BufReader<R>> {
-    // Read up to four blocks per filesystem request without changing the
-    // copy loop's 64 KiB writes or its pause points.
+    // Keep filesystem reads independent of the copy loop's pause points.
     const BATCH: usize = 256 * 1024;
     if remaining < BATCH as u64 {
         Either::Left(input)
