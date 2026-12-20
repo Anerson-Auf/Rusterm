@@ -15,6 +15,25 @@ use tokio_util::sync::CancellationToken;
 const SIZE: usize = 64 * 1024 * 1024 + 17;
 const NAME: &str = "payload.bin";
 
+#[test]
+fn payload_matches_the_original_pattern_across_packet_boundaries() {
+    for (offset, len) in [
+        (0, 0),
+        (250, 1),
+        (249, 250),
+        (1, 251),
+        (250, 252),
+        (65535, 65536),
+        (SIZE - 17, 17),
+        (32768, 256 * 1024 - 13),
+    ] {
+        let data = host::bytes(offset, len);
+        assert_eq!(data.len(), len);
+        let expected = (offset..offset + len).map(|i| (i % 251) as u8);
+        assert!(data.into_iter().eq(expected), "offset={offset} len={len}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "echoes shell input during a 64 MiB download and upload on shared and separate SSH transports"]
 async fn shell_during_transfer() -> anyhow::Result<()> {
