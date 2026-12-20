@@ -185,11 +185,14 @@ async fn pager(program: &str, args: &[&str], exit: &[u8]) -> Result<()> {
     exercise(command, |mut console| async move {
         console.expect("record-0001").await?;
         if program == "vim.exe" {
-            console.expect("vim-rows-30").await?;
+            console.expect("vim-size-100x30").await?;
         }
         console.resize(Size { cols: 82, rows: 24 });
         if program == "vim.exe" {
-            console.expect("vim-rows-24").await?;
+            // Ask Vim to redraw without moving. A navigation key sent during
+            // the ConPTY resize can be consumed before the new grid is ready.
+            console.send(b"\x0c")?;
+            console.expect("vim-size-82x24").await?;
         }
         console.send(b"G")?;
         console.expect("record-0240").await?;
@@ -216,7 +219,7 @@ async fn vim_scroll_and_exit() -> Result<()> {
             "-R",
             "-X",
             "-c",
-            "set laststatus=2 statusline=vim-rows-%{&lines}",
+            "set laststatus=2 statusline=vim-size-%{&columns}x%{&lines}",
         ],
         b":q!\r",
     )
