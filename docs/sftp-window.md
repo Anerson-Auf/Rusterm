@@ -6,7 +6,7 @@ Run `cargo test --locked -p rusterm-session --test sftp_window -- --include-igno
 
 ## Delayed loopback
 
-On Windows, run at Normal process priority and record it with the results. The relay waits for each packet's original deadline on a blocking worker so a coarse runtime timer does not add a tick in each direction. Late packets leave in order as soon as the writer can send them. The echo times include any scheduling delays.
+On Windows, run at Normal process priority and record it with the results. Each direction has one blocking worker that waits for the original packet deadline and writes to the socket. A busy SSH task can no longer hold up the handoff from the timer to the writer. Late packets leave in order. The echo times include any scheduling delays.
 
 The table below predates the Windows timer change. Repeat the run on the same host when comparing window sizes.
 

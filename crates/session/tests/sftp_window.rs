@@ -20,27 +20,35 @@ use tokio::time::sleep_until;
 const SIZE: usize = 4 * 1024 * 1024 + 17;
 const NAME: &str = "payload.bin";
 
-// On Windows a coarse runtime timer can add a full tick to each half of the RTT.
-// Recheck the original packet deadline after the blocking worker gets scheduled.
+// Only called from the blocking writer on Windows. The same worker waits
+// and writes, so a ready packet never queues a second task after its timer.
 #[cfg(windows)]
 async fn sleep_until(due: Instant) {
-    if Instant::now() >= due {
-        return;
+    if let Some(wait) = due.checked_duration_since(Instant::now()) {
+        std::thread::sleep(wait);
     }
+}
+
+#[cfg(windows)]
+async fn run_writer(
+    write: impl Future<Output = std::io::Result<()>> + Send + 'static,
+) -> std::io::Result<()> {
+    // Dropping a blocking task's handle does not stop a pending socket write.
+    let stop = CancellationToken::new();
+    let _guard = stop.clone().drop_guard();
     tokio::task::spawn_blocking(move || {
-        if let Some(wait) = due.checked_duration_since(Instant::now()) {
-            std::thread::sleep(wait);
-        }
+        tokio::runtime::Handle::current()
+            .block_on(stop.run_until_cancelled(write))
+            .unwrap_or(Ok(()))
     })
-    .await
-    .expect("relay timer worker stopped");
+    .await?
 }
 
 // Delay each byte stream in order, not each read or write request. Sleeping
 // inside the SFTP handler would serialize independent outstanding requests.
 async fn relay(
     mut from: impl AsyncRead + Unpin,
-    mut to: impl AsyncWrite + Unpin,
+    mut to: impl AsyncWrite + Unpin + Send + 'static,
     delay: Duration,
 ) -> std::io::Result<()> {
     let (tx, mut rx) = mpsc::channel::<(Instant, Vec<u8>)>(128);
@@ -66,6 +74,8 @@ async fn relay(
         }
         to.shutdown().await
     };
+    #[cfg(windows)]
+    let write = run_writer(write);
     tokio::try_join!(read, write)?;
     Ok(())
 }
@@ -256,13 +266,37 @@ async fn cancel_partial(depth: usize) -> Result<()> {
 #[cfg(windows)]
 #[tokio::test]
 async fn relay_waits_for_the_deadline_and_immediately_forwards_overdue_packets() {
-    let due = Instant::now() + Duration::from_millis(5);
-    sleep_until(due).await;
-    assert!(Instant::now() >= due);
+    let caller = std::thread::current().id();
+    run_writer(async move {
+        assert_ne!(std::thread::current().id(), caller);
+        let due = Instant::now() + Duration::from_millis(5);
+        sleep_until(due).await;
+        assert!(Instant::now() >= due);
+        tokio::select! {
+            biased;
+            _ = sleep_until(due) => {}
+            _ = std::future::ready(()) => panic!("overdue packet queued another timer"),
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
 
-    tokio::select! {
-        biased;
-        _ = sleep_until(due) => {}
-        _ = std::future::ready(()) => panic!("overdue packet queued another timer"),
-    }
+#[cfg(windows)]
+#[tokio::test]
+async fn dropping_a_relay_releases_its_blocked_writer() {
+    let (mut writer, mut reader) = tokio::io::duplex(1);
+    let stopped = CancellationToken::new();
+    let guard = stopped.clone().drop_guard();
+    let task = tokio::spawn(run_writer(async move {
+        let _guard = guard;
+        writer.write_all(b"abc").await
+    }));
+    assert_eq!(reader.read_u8().await.unwrap(), b'a');
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    timeout(Duration::from_secs(3), stopped.cancelled())
+        .await
+        .unwrap();
 }
