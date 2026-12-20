@@ -29,4 +29,4 @@ Medians of three runs on Windows x64, Ryzen 9 9950X3D, unoptimized test build wi
 
 ## Local reads during uploads
 
-When at least 256 KiB remain at the start of an upload or resume, Rusterm reads ahead in 256 KiB batches. This reduces trips to the filesystem worker. The copy loop still checks for a pause between blocks, and the SSH request limits stay the same. Shorter uploads skip the extra buffer. A resumed upload starts reading ahead only after verifying the remote prefix.
+When at least 252 KiB remain at the start of an upload or resume, Rusterm reads ahead in 252 KiB batches. Each batch fits four 63 KiB blocks. The copy loop still checks for a pause between blocks, and the SSH request limits stay the same. Shorter uploads skip the extra buffer. A resumed upload starts reading ahead only after verifying the remote prefix.

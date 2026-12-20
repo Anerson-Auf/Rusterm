@@ -183,8 +183,8 @@ impl UploadSource {
 }
 
 pub(super) fn upload_reader<R: AsyncRead>(input: R, remaining: u64) -> Either<R, BufReader<R>> {
-    // Keep filesystem reads independent of the copy loop's pause points.
-    const BATCH: usize = 256 * 1024;
+    // Four 63 KiB writes drain a batch without a separate 4 KiB tail.
+    const BATCH: usize = 4 * 63 * 1024;
     if remaining < BATCH as u64 {
         Either::Left(input)
     } else {
@@ -207,21 +207,22 @@ mod tests {
         let Either::Right(mut reader) = upload_reader(tail, tail.len() as u64) else {
             panic!("large uploads should read ahead");
         };
-        let mut block = vec![0; 65536];
-        for expected in tail[..256 * 1024].chunks_exact(block.len()) {
-            reader.read_exact(&mut block).await?;
+        let mut block = vec![0; 63 * 1024];
+        let batch = 4 * block.len();
+        for (i, expected) in tail[..2 * batch].chunks_exact(block.len()).enumerate() {
+            assert_eq!(reader.read(&mut block).await?, block.len());
             assert_eq!(block, expected);
-            assert_eq!(reader.get_ref().len(), tail.len() - 256 * 1024);
+            assert_eq!(reader.get_ref().len(), tail.len() - (1 + i / 4) * batch);
         }
         let mut rest = Vec::new();
         reader.read_to_end(&mut rest).await?;
-        assert_eq!(rest, tail[256 * 1024..]);
+        assert_eq!(rest, tail[2 * batch..]);
         Ok(())
     }
 
     #[test]
     fn empty_files_and_short_upload_tails_skip_read_ahead() {
-        for size in [0, 1, 65536, 256 * 1024 - 1] {
+        for size in [0, 1, 65536, 252 * 1024 - 1] {
             assert!(matches!(
                 upload_reader(tokio::io::empty(), size),
                 Either::Left(_)
