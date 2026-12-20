@@ -12,6 +12,7 @@ use tokio::{
     sync::mpsc,
     time::{Instant, sleep_until, timeout},
 };
+use tokio_util::bytes::{Bytes, BytesMut};
 use tokio_util::sync::CancellationToken;
 
 const SIZE: usize = 4 * 1024 * 1024 + 17;
@@ -24,22 +25,8 @@ async fn relay(
     mut to: impl AsyncWrite + Unpin,
     delay: Duration,
 ) -> std::io::Result<()> {
-    let (tx, mut rx) = mpsc::channel::<(Instant, Vec<u8>)>(128);
-    let read = async move {
-        let mut block = vec![0; 65536];
-        loop {
-            let n = from.read(&mut block).await?;
-            if n == 0
-                || tx
-                    .send((Instant::now() + delay, block[..n].to_vec()))
-                    .await
-                    .is_err()
-            {
-                break;
-            }
-        }
-        Ok::<_, std::io::Error>(())
-    };
+    let (tx, mut rx) = mpsc::channel(128);
+    let read = queue_packets(&mut from, tx, delay);
     let write = async move {
         while let Some((due, bytes)) = rx.recv().await {
             sleep_until(due).await;
@@ -92,6 +79,52 @@ async fn files(ssh: &SshSession, window: usize) -> Result<Files> {
     Ok(SftpSession::new_with_config(ssh.open_sftp().await?, config)
         .await?
         .into())
+}
+
+async fn queue_packets(
+    from: &mut (impl AsyncRead + Unpin),
+    tx: mpsc::Sender<(Instant, Bytes)>,
+    delay: Duration,
+) -> std::io::Result<()> {
+    const CHUNK: usize = 64 * 1024;
+    let mut buffer = BytesMut::with_capacity(CHUNK);
+    loop {
+        // The writer can still own earlier slices while the next read is pending.
+        if buffer.capacity() == 0 && !buffer.try_reclaim(CHUNK) {
+            buffer = BytesMut::with_capacity(CHUNK);
+        }
+        if from.read_buf(&mut buffer).await? == 0 {
+            return Ok(());
+        }
+        let due = Instant::now() + delay;
+        if tx.send((due, buffer.split().freeze())).await.is_err() {
+            return Ok(());
+        }
+    }
+}
+
+#[tokio::test]
+async fn queued_relay_bytes_survive_refills_and_backpressure() {
+    let data = host::bytes(17, 3 * 65536 + 19);
+    let (tx, mut rx) = mpsc::channel(1);
+    let mut source = data.as_slice();
+    let delay = Duration::from_millis(75);
+    let earliest = Instant::now() + delay;
+    let read = queue_packets(&mut source, tx, delay);
+    let drain = async {
+        let mut packets = Vec::new();
+        let mut previous = earliest;
+        while let Some((due, bytes)) = rx.recv().await {
+            assert!(due >= previous);
+            assert!((1..=65536).contains(&bytes.len()));
+            previous = due;
+            packets.push(bytes);
+        }
+        assert_eq!(packets.len(), 4);
+        assert_eq!(packets.concat(), data);
+    };
+    let (result, ()) = tokio::join!(read, drain);
+    result.unwrap();
 }
 
 async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
