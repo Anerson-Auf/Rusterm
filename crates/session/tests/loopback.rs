@@ -146,6 +146,11 @@ impl server::Handler for Server {
             return session.disconnect(Disconnect::ByApplication, "test", "en");
         }
         if let Some(None) = self.0.get(&id) {
+            if bytes == b"large-reply" {
+                let mut reply = vec![0x5a; 63 * 1024];
+                reply.extend_from_slice(b"tail");
+                return session.data(id, reply);
+            }
             session.data(id, bytes.to_vec())?;
         }
         Ok(())
@@ -651,6 +656,12 @@ async fn exercise_connection() -> anyhow::Result<()> {
     assert_eq!(listing.entries[0].name, "home");
     assert_eq!(listing.skipped, 1);
     exercise_transfers(&files).await?;
+    // The loopback peer splits a single write at the advertised channel limit.
+    shell.input.write(b"large-reply".to_vec()).await?;
+    let first = shell.output.recv().await?.unwrap();
+    assert_eq!(first.len(), 63 * 1024);
+    assert!(first.iter().all(|&b| b == 0x5a));
+    assert_eq!(shell.output.recv().await?.unwrap().as_ref(), b"tail");
     shell.input.write(vec![0, 255, 1]).await?;
     assert_eq!(shell.output.read().await.unwrap().as_ref(), &[0, 255, 1]);
     shell.input.close().await?;

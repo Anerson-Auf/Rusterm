@@ -52,6 +52,9 @@ impl SshSession {
             keepalive_interval: (!cfg.keep_alive_cfg.interval.is_zero())
                 .then_some(cfg.keep_alive_cfg.interval),
             keepalive_max: cfg.keep_alive_cfg.max_attempts,
+            // Accept larger channel messages so a bulk reply takes fewer turns
+            // through the SSH reader. The peer still sets our send limit.
+            maximum_packet_size: 63 * 1024,
             ..Default::default()
         });
 
