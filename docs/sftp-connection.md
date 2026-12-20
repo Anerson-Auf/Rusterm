@@ -10,6 +10,8 @@ File-only tabs cannot receive commands or join a terminal split. Saving a startu
 
 File-only connections can have up to 32 writes in flight, about 1 MiB of packets per upload. Connections shared with a shell keep the default limit of 16. Both modes allow 16 outstanding reads. The number of simultaneous transfers stays the same.
 
+Direct SSH connections use `TCP_NODELAY` so small writes such as keystrokes can go out while earlier data is awaiting acknowledgment. Shell and file traffic still share the connection's bandwidth. If a copy saturates the link, try the separate SFTP connection described above.
+
 ## Shell response time
 
 On a shared SSH connection, downloads create the temporary file and publish the completed file on blocking workers. This keeps slow disk operations off the threads that handle terminal input. Before publishing, the worker checks the destination folder, file length and cancellation state. If another program creates the destination in the meantime, the download leaves that file intact.
