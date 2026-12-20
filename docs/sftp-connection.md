@@ -8,6 +8,8 @@ The new connection checks the host key independently and starts with an empty pa
 
 File-only tabs cannot receive commands or join a terminal split. Saving a startup layout preserves their mode. Reopen asks for a fresh login.
 
+Rusterm accepts up to 63 KiB of data per incoming SSH channel message. Servers that use the full allowance can deliver a large SFTP reply in fewer messages. A server can still send smaller chunks and sets its own limit for uploads.
+
 File-only connections can have up to 32 writes in flight, about 1 MiB of packets per upload. Connections shared with a shell keep the default limit of 16. Both modes allow 16 outstanding reads. The number of simultaneous transfers stays the same.
 
 Direct SSH connections use `TCP_NODELAY` so small writes such as keystrokes can go out while earlier data is awaiting acknowledgment. Shell and file traffic still share the connection's bandwidth. If a copy saturates the link, try the separate SFTP connection described above.
