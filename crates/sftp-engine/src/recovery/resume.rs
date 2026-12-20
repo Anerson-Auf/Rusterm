@@ -54,6 +54,7 @@ impl Interrupted {
         UploadSource::from_scan(self.local.clone(), self.total, self.modified)
             .open_file()
             .await
+            .map(|(file, _)| file)
     }
 
     async fn open_partial(&self, length: u64) -> Result<File> {

@@ -152,7 +152,7 @@ impl UploadSource {
         Ok(meta)
     }
 
-    pub(super) fn open(&self) -> Result<fs::File> {
+    pub(super) fn open(&self) -> Result<(fs::File, fs::Metadata)> {
         let before = self.inspect_path(false)?;
         let mut options = fs::OpenOptions::new();
         options.read(true);
@@ -172,13 +172,13 @@ impl UploadSource {
                 && self.expected.is_none_or(|s| s == snapshot),
             tr::item_changed()
         );
-        Ok(file)
+        Ok((file, meta))
     }
 
-    pub(super) async fn open_file(&self) -> Result<tokio::fs::File> {
+    pub(super) async fn open_file(&self) -> Result<(tokio::fs::File, fs::Metadata)> {
         let source = self.clone();
-        let file = tokio::task::spawn_blocking(move || source.open()).await??;
-        Ok(tokio::fs::File::from_std(file))
+        let (file, meta) = tokio::task::spawn_blocking(move || source.open()).await??;
+        Ok((tokio::fs::File::from_std(file), meta))
     }
 }
 
@@ -236,12 +236,28 @@ mod tests {
         let file = dir.path().join("input");
         fs::write(&file, b"first")?;
         let source = UploadSource::inspect(file.clone())?;
-        assert_eq!(source.open()?.metadata()?.len(), 5);
+        let (_, initial) = source.open()?;
+        assert_eq!(initial.len(), 5);
         fs::write(&file, b"changed")?;
         assert!(source.open().is_err());
         assert!(UploadSource::inspect(dir.path().into()).is_err());
         assert!(UploadSource::inspect(dir.path().join("..").join("input")).is_err());
         assert!(UploadSource::inspect(PathBuf::from("input")).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn upload_keeps_the_snapshot_checked_when_opening_the_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("input");
+        fs::write(&path, b"initial")?;
+        let source = UploadSource::inspect(path.clone())?;
+        let (file, initial) = source.open_file().await?;
+        fs::write(&path, b"changed length")?;
+        let snapshot = (initial.len(), initial.modified()?);
+        assert_eq!(Some(snapshot), source.expected());
+        assert_ne!(file.metadata().await?.len(), initial.len());
+        assert!(source.open_file().await.is_err());
         Ok(())
     }
 }
