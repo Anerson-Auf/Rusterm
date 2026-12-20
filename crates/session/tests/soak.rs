@@ -149,20 +149,23 @@ async fn open_tabs(
     for _ in 0..SERVERS {
         servers.push(start_server().await?);
     }
-    // Both ends share one runtime. Limit handshakes, not the number of open shells.
+    // Both peers share the runtime. Refill slots in launch order without
+    // waiting for an entire batch to finish.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    let mut tabs = Vec::with_capacity(SERVERS * PER_SERVER);
-    for round in 1..=PER_SERVER {
-        let start = tabs.len();
-        for target in &servers {
+    let total = SERVERS * PER_SERVER;
+    let mut tabs = Vec::with_capacity(total);
+    let mut targets = servers.iter().cycle().take(total);
+    for target in targets.by_ref().take(2 * SERVERS) {
+        tabs.push(manager.start(target(), Default::default()));
+    }
+    for i in 0..total {
+        tokio::time::timeout_at(deadline, wait_for_shell(&tabs[i].1))
+            .await
+            .context("30 second startup deadline elapsed")
+            .and_then(|result| result)
+            .with_context(|| format!("server {}, shell {}", i % SERVERS + 1, i / SERVERS + 1))?;
+        if let Some(target) = targets.next() {
             tabs.push(manager.start(target(), Default::default()));
-        }
-        for (index, (_, events)) in tabs[start..].iter().enumerate() {
-            tokio::time::timeout_at(deadline, wait_for_shell(events))
-                .await
-                .context("30 second startup deadline elapsed")
-                .and_then(|result| result)
-                .with_context(|| format!("server {}, shell {round}", index + 1))?;
         }
     }
     Ok(tabs)
@@ -184,7 +187,7 @@ async fn verify_tabs(tabs: &[(rusterm_session::Session, SessionEvents)]) -> anyh
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "set RUSTERM_IDLE_SECONDS=60 to sample the process with 30 idle SSH sessions"]
 async fn idle_session_resources() -> anyhow::Result<()> {
     let seconds = match std::env::var("RUSTERM_IDLE_SECONDS") {
@@ -224,7 +227,7 @@ async fn idle_session_resources() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "opens and drops ten batches of 30 loopback SSH sessions"]
 async fn repeated_tab_close() -> anyhow::Result<()> {
     let runtime = tokio::runtime::Handle::current();
@@ -261,7 +264,7 @@ async fn repeated_tab_close() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "30 loopback sessions, set RUSTERM_SOAK_SECONDS=28800 for eight hours"]
 async fn thirty_sessions() -> anyhow::Result<()> {
     let seconds = match std::env::var("RUSTERM_SOAK_SECONDS") {
