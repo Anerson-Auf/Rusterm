@@ -68,6 +68,21 @@ impl Console {
         self.screen.resize(size);
         self.input.resize(size);
     }
+
+    async fn wait_for_redraw(&mut self, marker: &str) -> Result<()> {
+        // ConPTY can deliver Ctrl-L before the pager sees the resize.
+        // Repeat only the repaint request, never a navigation command.
+        timeout(Duration::from_secs(10), async {
+            loop {
+                self.send(b"\x0c")?;
+                if let Ok(result) = timeout(Duration::from_millis(250), self.expect(marker)).await {
+                    return result;
+                }
+            }
+        })
+        .await
+        .with_context(|| format!("waiting for {marker:?}, visible grid {:?}", self.visible()))?
+    }
 }
 
 fn isolated(program: &Path, home: &Path) -> CommandBuilder {
@@ -186,14 +201,16 @@ async fn pager(program: &str, args: &[&str], exit: &[u8]) -> Result<()> {
         console.expect("record-0001").await?;
         if program == "vim.exe" {
             console.expect("vim-size-100x30").await?;
+        } else {
+            console.expect("less-bottom-29").await?;
         }
         console.resize(Size { cols: 82, rows: 24 });
-        if program == "vim.exe" {
-            // Ask Vim to redraw without moving. A navigation key sent during
-            // the ConPTY resize can be consumed before the new grid is ready.
-            console.send(b"\x0c")?;
-            console.expect("vim-size-82x24").await?;
-        }
+        let marker = if program == "vim.exe" {
+            "vim-size-82x24"
+        } else {
+            "less-bottom-23"
+        };
+        console.wait_for_redraw(marker).await?;
         console.send(b"G")?;
         console.expect("record-0240").await?;
         ensure!(!console.visible().contains("record-0001"));
@@ -229,5 +246,5 @@ async fn vim_scroll_and_exit() -> Result<()> {
 #[tokio::test]
 #[ignore = "runs less from Git for Windows in a private pseudoconsole"]
 async fn less_scroll_and_exit() -> Result<()> {
-    pager("less.exe", &["-X"], b"q").await
+    pager("less.exe", &["-X", "-Psless-bottom-%lb"], b"q").await
 }
