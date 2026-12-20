@@ -175,16 +175,28 @@ async fn measure(upload: bool, separate: bool) -> anyhow::Result<()> {
 
 fn check_bytes(mut source: impl Read) -> anyhow::Result<()> {
     let mut buffer = vec![0u8; 65536];
+    // Keep an independent reference block with room for every phase of the
+    // pattern. Verification then needs no per-block allocation or server code.
+    let reference: Vec<u8> = (0..buffer.len() + 250).map(|i| (i % 251) as u8).collect();
     for offset in (0..SIZE).step_by(buffer.len()) {
         let len = buffer.len().min(SIZE - offset);
         source.read_exact(&mut buffer[..len])?;
+        let start = offset % 251;
         anyhow::ensure!(
-            buffer[..len] == host::bytes(offset, len),
+            buffer[..len] == reference[start..start + len],
             "mismatch at block {offset}"
         );
     }
     assert_eq!(source.read(&mut buffer)?, 0);
     Ok(())
+}
+
+#[test]
+fn verification_reports_corruption_after_the_first_block() {
+    let mut data = host::bytes(0, 2 * 65536);
+    data[65536] ^= 1;
+    let error = check_bytes(data.as_slice()).unwrap_err();
+    assert_eq!(error.to_string(), "mismatch at block 65536");
 }
 
 async fn echoes(
