@@ -181,14 +181,12 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
         };
         let copy = async {
             if upload {
-                fs.upload(
-                    "/",
-                    &UploadSource::inspect(path.clone())?,
-                    &token,
-                    Conflict::Stop,
-                    progress,
-                )
-                .await
+                // Path checks can block the runtime worker that drives SSH.
+                let path = path.clone();
+                let source =
+                    tokio::task::spawn_blocking(move || UploadSource::inspect(path)).await??;
+                fs.upload("/", &source, &token, Conflict::Stop, progress)
+                    .await
             } else {
                 fs.download("/", NAME, dir.path(), &token, Conflict::Stop, progress)
                     .await
