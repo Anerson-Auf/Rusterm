@@ -143,16 +143,20 @@ async fn powershell_unicode_input_and_resize() -> Result<()> {
         .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
     let mut ps = isolated(&program, home.path());
     ps.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Console]::WriteLine('ready'); \
-         $clock=[Diagnostics.Stopwatch]::StartNew(); \
-         while ([Console]::WindowWidth -ne 81 -and $clock.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 10 }; \
-         [Console]::WriteLine(('size={0}x{1}' -f [Console]::WindowWidth,[Console]::WindowHeight)); \
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \
+         $size=$Host.UI.RawUI.WindowSize; \
+         [Console]::WriteLine(('initial={0}x{1} ready' -f $size.Width,$size.Height)); \
+         while ($size.Width -ne 81 -or $size.Height -ne 22) { \
+             [Threading.Thread]::Sleep(10); $size=$Host.UI.RawUI.WindowSize \
+         }; \
+         [Console]::WriteLine(('size={0}x{1}' -f $size.Width,$size.Height)); \
          $line=[Console]::ReadLine(); [Console]::WriteLine('reply='+$line+' Кириллица 東京 🚀 e\u{301}'); \
          [void][Console]::ReadLine()"]);
     exercise(ps, |mut console| async move {
         console.expect("ready").await?;
         console.resize(Size { cols: 81, rows: 22 });
         console.expect("size=81x22").await?;
+        ensure!(console.visible().contains("initial=100x30"));
         console.send(b"test\r")?;
         console.expect("e\u{301}").await?;
         let text = console.visible();
