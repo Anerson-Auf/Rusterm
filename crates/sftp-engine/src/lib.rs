@@ -366,7 +366,7 @@ impl Files {
         };
         let result = async {
             transfer(
-                &mut input,
+                local::upload_reader(&mut input, metadata.len()),
                 &mut output,
                 0..metadata.len(),
                 cancel,

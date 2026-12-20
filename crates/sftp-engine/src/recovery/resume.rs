@@ -240,7 +240,7 @@ impl Files {
             tr::item_changed()
         );
         transfer(
-            &mut input,
+            local::upload_reader(&mut input, item.total - offset),
             &mut output,
             offset..item.total,
             cancel,
