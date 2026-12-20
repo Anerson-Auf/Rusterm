@@ -8,6 +8,10 @@ Run `cargo test --locked -p rusterm-session --test sftp_window -- --include-igno
 
 ## Delayed loopback
 
+On Windows, run at Normal process priority and record it with the results. Each direction has one socket writer. A Windows worker and a Tokio timer wait for the same packet deadline. The first to wake lets the writer continue. If the worker falls behind, the writer uses the Tokio timer alone until the worker catches up. Packets stay in order and the echo times include scheduling delays.
+
+The table below predates the Windows timer change. Repeat the run on the same host when comparing window sizes.
+
 Windows x64, unoptimized Rust test profile. The server and client ran on the same host. A bounded relay delays both TCP streams by half the requested round trip. Delays apply to bytes already in flight, so requests can overlap. Timer granularity and scheduling add to the requested delay. The echo samples below show the actual round trip under load.
 
 Each run reports the slowest completed echo in `max_us` as well as `p95_us`. During that echo, `relay_late_at_max_us` records the largest delay beyond a relay packet's scheduled send time, in either direction. A late packet can belong to the transfer or the shell. The reported echo times include the full delay. This test drives the protocol directly. Use [the session benchmark](sftp-connection.md#shell-response-time) to measure the application queue and its worker. Its `busy_echo_max_us` covers the same completed probes as `busy_echo_p95_us`.

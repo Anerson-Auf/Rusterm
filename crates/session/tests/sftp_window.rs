@@ -16,12 +16,54 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::mpsc,
-    time::{Instant, sleep_until, timeout},
+    time::{Instant, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
+#[cfg(not(windows))]
+use tokio::time::sleep_until;
+
 const SIZE: usize = 4 * 1024 * 1024 + 17;
 const NAME: &str = "payload.bin";
+
+#[cfg(windows)]
+type Alarm = (Instant, tokio::sync::oneshot::Sender<()>);
+
+#[cfg(windows)]
+struct RelayClock(std::sync::mpsc::SyncSender<Alarm>);
+
+#[cfg(windows)]
+impl RelayClock {
+    fn new() -> Self {
+        let (send, alarms) = std::sync::mpsc::sync_channel::<Alarm>(1);
+        tokio::task::spawn_blocking(move || {
+            while let Ok((due, ready)) = alarms.recv() {
+                if let Some(wait) = due.checked_duration_since(Instant::now()) {
+                    std::thread::sleep(wait);
+                }
+                let _ = ready.send(());
+            }
+        });
+        Self(send)
+    }
+
+    async fn wait(&self, due: Instant) {
+        if due <= Instant::now() {
+            return;
+        }
+        // Either clock can wake up late under CPU load. Only the relay owns
+        // the socket, and each alarm can wake only its own packet.
+        let (ready, alarm) = tokio::sync::oneshot::channel();
+        if self.0.try_send((due, ready)).is_ok() {
+            tokio::select! {
+                Ok(()) = alarm => {}
+                _ = tokio::time::sleep_until(due) => {}
+            }
+        } else {
+            tokio::time::sleep_until(due).await;
+        }
+    }
+}
 
 // Delay each byte stream in order, not each read or write request. Sleeping
 // inside the SFTP handler would serialize independent outstanding requests.
@@ -48,6 +90,10 @@ async fn relay(
         Ok::<_, std::io::Error>(())
     };
     let write = async move {
+        #[cfg(windows)]
+        let clock = RelayClock::new();
+        #[cfg(windows)]
+        let sleep_until = |due| clock.wait(due);
         while let Some((due, bytes)) = rx.recv().await {
             sleep_until(due).await;
             late.fetch_max(due.elapsed().as_micros() as u64, Ordering::Relaxed);
@@ -259,4 +305,49 @@ async fn cancel_partial(depth: usize) -> Result<()> {
     gate.notify_one();
     assert!(std::fs::read_dir(dir.path())?.next().is_none());
     Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn relay_waits_for_the_deadline_and_immediately_forwards_overdue_packets() {
+    let clock = RelayClock::new();
+    let due = Instant::now() + Duration::from_millis(5);
+    clock.wait(due).await;
+    assert!(Instant::now() >= due);
+    tokio::select! {
+        biased;
+        _ = clock.wait(due) => {}
+        _ = std::future::ready(()) => panic!("overdue packet queued another timer"),
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_stalled_timer_cannot_hold_up_the_relay_or_wake_the_next_packet() {
+    let (sender, alarms) = std::sync::mpsc::sync_channel(1);
+    let clock = RelayClock(sender);
+    // Keep the first alarm queued so the second packet also sees a full queue.
+    for _ in 0..2 {
+        let due = Instant::now() + Duration::from_millis(5);
+        timeout(Duration::from_secs(2), clock.wait(due))
+            .await
+            .unwrap();
+        assert!(Instant::now() >= due);
+    }
+    let (_, stale) = alarms.try_recv().unwrap();
+    assert!(stale.send(()).is_err());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn cancelling_a_wait_releases_its_alarm() {
+    let (sender, alarms) = std::sync::mpsc::sync_channel(1);
+    let clock = RelayClock(sender);
+    tokio::select! {
+        biased;
+        _ = clock.wait(Instant::now() + Duration::from_secs(60)) => panic!("early delivery"),
+        _ = std::future::ready(()) => {}
+    }
+    let (_, stale) = alarms.try_recv().unwrap();
+    assert!(stale.send(()).is_err());
 }
