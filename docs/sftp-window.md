@@ -6,6 +6,8 @@ On a shared connection Rusterm runs the file queue in its own Tokio task. A shel
 
 Run `cargo test --locked -p rusterm-session --test sftp_window -- --include-ignored --nocapture --test-threads=1`. The timing run is opt-in. The cancellation test runs by default.
 
+The test prepares one upload source and uses a fresh directory for each download. A shell echo has 5 seconds to return. Channel setup and gaps between increases in the byte count each have a 30-second limit. A responsive shell cannot keep a stalled copy alive. Each case has an outer limit of 120 seconds, including final sync and publication. A timeout fails the run and identifies the direction, round, RTT and window size.
+
 ## Delayed loopback
 
 On Windows, run at Normal process priority and record it with the results. Each direction has one socket writer. A Windows worker and a Tokio timer wait for the same packet deadline. The first to wake lets the writer continue. If the worker falls behind, the writer uses the Tokio timer alone until the worker catches up. Packets stay in order and the echo times include scheduling delays.
