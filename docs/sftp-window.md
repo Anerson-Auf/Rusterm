@@ -10,6 +10,8 @@ The test prepares one upload source and uses a fresh directory for each download
 
 ## Delayed loopback
 
+The loopback relay runs both directions on its own single-threaded Tokio runtime. A busy SSH peer can delay its own work while the relay continues to read the sockets and release packets. The client still measures the entire round trip, including pauses in either peer.
+
 On Windows, run at Normal process priority and record it with the results. Each direction has one socket writer. A Windows worker and a Tokio timer wait for the same packet deadline. The first to wake lets the writer continue. If the worker falls behind, the writer uses the Tokio timer alone until the worker catches up. Packets stay in order and the echo times include scheduling delays.
 
 The table below predates the Windows timer change. Repeat the run on the same host when comparing window sizes.
