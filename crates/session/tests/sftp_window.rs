@@ -214,36 +214,90 @@ async fn cancelling_the_probe_aborts_its_transfer() {
         .unwrap();
 }
 
-async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join(NAME);
-    let payload = host::bytes(0, SIZE);
-    if upload {
-        std::fs::write(&path, &payload)?;
+async fn watch_copy(
+    copy: impl Future<Output = Result<()>>,
+    mut bytes: tokio::sync::watch::Receiver<u64>,
+    idle: Duration,
+) -> Result<()> {
+    tokio::pin!(copy);
+    loop {
+        let done = *bytes.borrow_and_update();
+        if done == SIZE as u64 {
+            // The final flush and publication have no more byte counts to report.
+            return copy.await;
+        }
+        tokio::select! {
+            result = &mut copy => return result,
+            next = timeout(idle, bytes.changed()) => {
+                if next.with_context(|| format!("no SFTP progress after {done} bytes"))?.is_err() {
+                    return copy.await;
+                }
+            }
+        }
     }
+}
+
+#[tokio::test]
+async fn a_stalled_copy_times_out_even_with_a_responsive_shell() {
+    let (_tx, rx) = tokio::sync::watch::channel(17);
+    let err = watch_copy(std::future::pending(), rx, Duration::ZERO)
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "no SFTP progress after 17 bytes");
+}
+
+#[tokio::test]
+async fn final_progress_still_waits_for_publication_errors() {
+    let (_tx, rx) = tokio::sync::watch::channel(SIZE as u64);
+    let failure = async {
+        tokio::task::yield_now().await;
+        anyhow::bail!("publication failed")
+    };
+    let err = watch_copy(failure, rx, Duration::ZERO).await.unwrap_err();
+    assert_eq!(err.to_string(), "publication failed");
+}
+
+async fn sample(
+    upload: bool,
+    rtt: u64,
+    window: usize,
+    dir: &std::path::Path,
+    payload: &[u8],
+) -> Result<()> {
+    let path = dir.join(NAME);
     let endpoint = host::Endpoint::bind().await?;
     let _peer = endpoint.accept(None);
     let late = Arc::new(AtomicU64::new(0));
-    let ssh = connect(&endpoint, Duration::from_millis(rtt), late.clone()).await?;
-    let mut shell = ssh.open_shell(80, 24).await?;
-    let fs = files(&ssh, window).await?;
+    let ssh = connect(&endpoint, Duration::from_millis(rtt), late.clone())
+        .await
+        .context("SSH connection")?;
+    let (mut shell, fs) = timeout(Duration::from_secs(30), async {
+        let shell = ssh.open_shell(80, 24).await?;
+        let fs = files(&ssh, window).await?;
+        Ok::<_, anyhow::Error>((shell, fs))
+    })
+    .await
+    .context("opening shell and SFTP channels")??;
     let token = CancellationToken::new();
+    let (advance, bytes) = tokio::sync::watch::channel(0);
     let start = Instant::now();
     let mut samples = vec![];
     let mut peak = (0, 0);
     let elapsed = {
         let path = path.clone();
-        let destination = dir.path().to_owned();
+        let destination = dir.to_owned();
         let copy = run_copy(async move {
             let mut last = 0;
             let progress = |done, total| {
                 assert_eq!(total, SIZE as u64);
                 assert!(done >= last && done <= total);
-                last = done;
+                if done > last {
+                    advance.send_replace(done);
+                    last = done;
+                }
             };
             if upload {
                 // Path checks can block the runtime worker that drives SSH.
-                let path = path.clone();
                 let source =
                     tokio::task::spawn_blocking(move || UploadSource::inspect(path)).await??;
                 fs.upload("/", &source, &token, Conflict::Stop, progress)
@@ -255,6 +309,7 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
             assert_eq!(last, SIZE as u64);
             Ok(())
         });
+        let copy = watch_copy(copy, bytes, Duration::from_secs(30));
         tokio::pin!(copy);
         loop {
             let tag = (samples.len() as u64).to_be_bytes();
@@ -272,8 +327,8 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
             };
             tokio::select! {
                 result=&mut copy => {result?; break start.elapsed();}
-                result = echo => {
-                    result?;
+                result = timeout(Duration::from_secs(5), echo) => {
+                    result.context("shell echo")??;
                     let elapsed = sent.elapsed().as_micros();
                     if elapsed > peak.0 {
                         peak = (elapsed, late.load(Ordering::Relaxed));
@@ -284,7 +339,7 @@ async fn sample(upload: bool, rtt: u64, window: usize) -> Result<()> {
         }
     };
     if upload {
-        assert!(endpoint.upload.published.get() == Some(&payload));
+        assert!(endpoint.upload.published.get().map(Vec::as_slice) == Some(payload));
     } else {
         assert!(std::fs::read(&path)? == payload);
     }
@@ -310,13 +365,26 @@ async fn compare_request_windows() -> Result<()> {
         (default.max_concurrent_reads, default.max_concurrent_writes),
         (16, 16)
     );
+    let payload = host::bytes(0, SIZE);
+    let source = tempfile::tempdir()?;
+    std::fs::write(source.path().join(NAME), &payload)?;
     let depths = [8, 16, 32];
     for round in 0..depths.len() {
         for rtt in [30, 80, 150] {
             for upload in [false, true] {
                 for i in 0..depths.len() {
                     let depth = depths[(i + round) % depths.len()];
-                    timeout(Duration::from_secs(30), sample(upload, rtt, depth)).await??;
+                    let destination = (!upload).then(tempfile::tempdir).transpose()?;
+                    let dir = destination.as_ref().unwrap_or(&source);
+                    let direction = if upload { "upload" } else { "download" };
+                    let run = sample(upload, rtt, depth, dir.path(), &payload);
+                    timeout(Duration::from_secs(120), run)
+                        .await
+                        .context("overall SFTP case deadline")
+                        .and_then(|result| result)
+                        .with_context(|| {
+                            format!("{direction} round={round} rtt_ms={rtt} depth={depth}")
+                        })?;
                 }
             }
         }
