@@ -439,6 +439,7 @@ async fn transfer_blocks<const BLOCK: usize, F: Future<Output = Result<()>>>(
     let (mut count, total) = (range.start, range.end);
     let mut blocks = 0;
     let mut last = Instant::now();
+    let mut turn = last;
     progress.report(count, total);
     tokio::select! {
         biased;
@@ -458,16 +459,19 @@ async fn transfer_blocks<const BLOCK: usize, F: Future<Output = Result<()>>>(
                 count += n as u64;
                 ensure!(count <= total, tr::source_grew());
                 output.write_all(&buffer[..n]).await?;
-                // Buffered reads and writes can both be ready for the entire copy.
-                // Give other channels and cancellation a turn at least every 512 KiB.
+                // A ready block can still take time under CPU pressure. Let the
+                // shell and cancellation run before starting another expensive block.
                 blocks += 1;
-                if blocks == 8 && count < total {
+                let now = Instant::now();
+                if now.duration_since(last) >= Duration::from_millis(100) {
+                    progress.report(count, total);
+                    last = now;
+                }
+                let yield_due = blocks == 8 || now.duration_since(turn) >= Duration::from_millis(2);
+                if count < total && yield_due {
                     blocks = 0;
                     tokio::task::yield_now().await;
-                }
-                if last.elapsed() >= Duration::from_millis(100) {
-                    progress.report(count, total);
-                    last = Instant::now();
+                    turn = Instant::now();
                 }
             }
             ensure!(count == total, tr::incomplete_transfer());
@@ -491,6 +495,52 @@ mod tests {
         }
         assert_eq!(join("/", "данные.txt").unwrap(), "/данные.txt");
     }
+
+    #[tokio::test]
+    async fn a_slow_ready_block_gives_the_shell_a_turn_before_the_next_read() {
+        struct SlowFirstRead(u8);
+        impl AsyncRead for SlowFirstRead {
+            fn poll_read(
+                mut self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+                buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                if self.0 == 0 {
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+                if self.0 < 3 {
+                    self.0 += 1;
+                    buf.put_slice(&[self.0]);
+                }
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+
+        let cancel = CancellationToken::new();
+        let mut dst = Vec::new();
+        {
+            let copy = transfer_blocks::<1, _>(
+                SlowFirstRead(0),
+                &mut dst,
+                0..3,
+                &cancel,
+                |_, _| {},
+                || async { Ok(()) },
+            );
+            tokio::pin!(copy);
+            tokio::select! {
+                biased;
+                _ = &mut copy => panic!("a second block ran before the shell"),
+                _ = std::future::ready(()) => cancel.cancel(),
+            }
+            assert_eq!(
+                copy.await.unwrap_err().to_string(),
+                tr::transfer_cancelled()
+            );
+        }
+        assert_eq!(dst, [1]);
+    }
+
     #[tokio::test]
     async fn a_ready_copy_yields_before_it_can_starve_cancellation() {
         let bytes = vec![0x5a; 1024 * 1024];

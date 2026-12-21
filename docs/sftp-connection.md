@@ -18,6 +18,8 @@ Direct SSH connections use `TCP_NODELAY` so small writes such as keystrokes can 
 
 ## Shell response time
 
+On a shared connection, a copy gives other tasks a turn after eight blocks or once a block ends at least 2 ms into the current batch, whichever comes first. This also applies to resumed copies. A single block, disk flush or network round trip can take longer.
+
 On a shared SSH connection, downloads create the temporary file and publish the completed file on blocking workers. This keeps slow disk operations off the threads that handle terminal input. Before publishing, the worker checks the destination folder, file length and cancellation state. If another program creates the destination in the meantime, the download leaves that file intact.
 
 ```powershell
