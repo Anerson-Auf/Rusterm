@@ -8,6 +8,14 @@ The Windows version resource carries the identifier. The package check compares 
 
 This catches accidental reuse of an old executable. It assumes a trusted local build environment. The identifier does not authenticate a third-party binary or cover the compiler, external environment or dependency cache.
 
+## Check the files before upload
+
+`release.ps1 -Doctor` checks for active Microsoft Defender Antivirus, current security intelligence and [MpCmdRun](https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus). Building and testing the app do not require Defender.
+
+`release.ps1 -Publish` records SHA-256 digests and scans the finished installer, ZIP, update and both signatures. A scan error, a missing file or a change to any asset stops the upload. The script holds the checked files open for reading during upload and verifies the size and SHA-256 digest of each asset reported by GitHub. If that last check fails, the release may already be public. Inspect the uploaded files before announcing it.
+
+If Defender reports a threat, stop distribution. Record the filename, SHA-256, detection name and security intelligence version. Check the build environment and the signed artifacts against the intended source revision. If the evidence points to a false positive, the publisher can [submit the exact file to Microsoft](https://www.microsoft.com/en-us/wdsi/filesubmission) as a software developer and [wait for the verdict](https://learn.microsoft.com/en-us/defender-xdr/developer-faq). A local scan cannot settle a separate detection on VirusTotal.
+
 ## Window icons
 
 The Windows build embeds `crates/app/assets/rusterm.ico` as icon group 1. Each window uses the small and large images from that group. From the repository root, run `cargo test --locked -p app --bin app window_icons::` to check both sizes on two message-only windows.
@@ -15,3 +23,5 @@ The Windows build embeds `crates/app/assets/rusterm.ico` as icon group 1. Each w
 ## Regression check
 
 Run `.\tests\build-inputs.ps1 -Binary <path-to-stamped-exe> -Fixture <new-scratch-directory>`. The test uses an isolated Git repository and does not sign, publish or launch the supplied binary.
+
+Run `.\tests\release-assets.ps1` for the offline publishing checks. Add `-LiveScan` to scan five harmless test files with the installed Defender engine. Both modes simulate the GitHub upload.
