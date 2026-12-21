@@ -29,6 +29,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..").Path
 $repo = 'Anerson-Auf/Rusterm'
 . "$PSScriptRoot\build-inputs.ps1"
+. "$PSScriptRoot\release-assets.ps1"
 $manifest = Join-Path $root 'Cargo.toml'
 $source = [IO.File]::ReadAllText($manifest)
 $section = [regex]::Match($source, '(?ms)^\[workspace\.package\][^\n]*\n(?<body>.*?)(?=^\[|\z)')
@@ -128,6 +129,7 @@ if ($Doctor) {
             }
         }
         'Inno Setup' = { if (!(Get-Command $Compiler -CommandType Application -ErrorAction SilentlyContinue)) { throw "Install Inno Setup 6 or specify -Compiler. Missing $Compiler" } }
+        'Microsoft Defender' = { $null = Get-RustermDefender }
         'GitHub' = { Test-GitHubPublisher }
         "Git v$current" = { $null = Assert-ReleaseTarget (Invoke-ReleaseGit rev-parse HEAD) $current }
         'Windows x64 EXE' = { & "$PSScriptRoot\package.ps1" @check }
@@ -195,17 +197,13 @@ foreach ($key in 'Binary','KeyPath','Compiler') {
     if ($PSBoundParameters.ContainsKey($key)) { $options[$key] = $PSBoundParameters[$key] }
 }
 & "$PSScriptRoot\package.ps1" @options
-foreach ($file in $files) {
-    if ((Get-Item -LiteralPath $file).Length -eq 0) { throw "Empty package asset: $file" }
-}
 
 & "$PSScriptRoot\package.ps1" -CheckOnly -Binary $update
 if ((Assert-ReleaseTarget $commit $current) -ne $tagExists) {
     throw 'The remote tag changed during packaging. Verify it and retry.'
 }
 [string[]]$targetArgs = if ($tagExists) { '--verify-tag' } else { '--target', $commit }
-& gh release create $tag @files --repo $repo @targetArgs --title "Rusterm $tag" --generate-notes --latest
-if ($LASTEXITCODE -ne 0) { throw "Release failed. Inspect GitHub Releases for an incomplete draft of $tag." }
+$expected = Publish-RustermAssets -Files $files -Repo $repo -Tag $tag -TargetArgs $targetArgs
 $json = & gh release view --repo $repo --json tagName,isDraft,isPrerelease,assets,url
 if ($LASTEXITCODE -ne 0) { throw "Published $tag but could not verify Latest." }
 $release = $json | ConvertFrom-Json
@@ -214,11 +212,5 @@ if ($release.tagName -cne $tag -or $release.isDraft -or $release.isPrerelease) {
 }
 $remote = Invoke-ReleaseGit ls-remote --refs origin "refs/tags/$tag"
 if ($remote -ne "$commit$([char]9)refs/tags/$tag") { throw "Verify the target of remote tag $tag." }
-foreach ($file in $files) {
-    $local = Get-Item -LiteralPath $file
-    $asset = $release.assets | Where-Object { $_.name -ceq $local.Name }
-    if (!$asset -or $asset.state -ne 'uploaded' -or $asset.size -ne $local.Length) {
-        throw "Check published asset $($local.Name) on $($release.url)"
-    }
-}
+Assert-RustermPublishedAssets -Release $release -Expected $expected
 Write-Output "Verified $tag at $($release.url)"
