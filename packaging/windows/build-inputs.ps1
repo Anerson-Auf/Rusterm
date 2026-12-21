@@ -2,6 +2,12 @@
 
 $RustermBuildPaths = @('Cargo.toml', 'Cargo.lock', '.cargo', 'rust-toolchain', 'rust-toolchain.toml', 'crates')
 
+function Get-CommittedBuildId([string]$Root) {
+    $tree = git -C $Root rev-parse 'HEAD^{tree}'
+    if ($LASTEXITCODE -or $tree -cnotmatch '^[a-f0-9]{40}$') { throw 'Missing source tree.' }
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($tree)))
+}
+
 function Get-RustermBuildId([string]$Root) {
     # Release builds can precede the version commit. Hash file names and bytes
     # so staging or committing the same inputs preserves the identifier.

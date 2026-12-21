@@ -15,6 +15,8 @@ param(
     [Parameter(Mandatory, ParameterSetName='Doctor')]
     [switch]$Doctor,
     [Parameter(ParameterSetName='Doctor')]
+    [switch]$FromActions,
+    [Parameter(ParameterSetName='Doctor')]
     [Parameter(ParameterSetName='Publish')]
     [string]$Binary,
     [Parameter(ParameterSetName='Doctor')]
@@ -122,6 +124,7 @@ if ($Doctor) {
     if (!$Compiler) { $Compiler = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe' }
     $check = @{ CheckOnly = $true }
     if ($Binary) { $check.Binary = $Binary }
+    if ($FromActions) { $check.FromActions = $true }
     $checks = [ordered]@{
         'Signing key file' = {
             if (!(Test-Path -LiteralPath $KeyPath -PathType Leaf) -or !(Get-Item -LiteralPath $KeyPath).Length) {
@@ -135,6 +138,7 @@ if ($Doctor) {
         'Windows x64 EXE' = { & "$PSScriptRoot\package.ps1" @check }
     }
     $failed = 0
+    if ($FromActions) { $checks.Remove('Inno Setup') }
     foreach ($item in $checks.GetEnumerator()) {
         try {
             & $item.Value

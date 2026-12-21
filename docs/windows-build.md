@@ -1,5 +1,19 @@
 # Check a Windows build before publishing
 
+## Tagged Windows releases
+
+Push a fresh lightweight `vMAJOR.MINOR.PATCH` tag at the tip of `main` after committing the matching workspace version and lockfile. The Windows release workflow builds with `--locked` and the checked-in public update key. It saves a Windows x64 artifact for 14 days. A separate job attests the installer, ZIP and update and uploads them to an unpublished GitHub release. Keep the DPAPI signing key on the original Windows account.
+
+After the workflow succeeds, finish from a clean checkout of that same commit in PowerShell 7.4 or newer.
+
+    .\packaging\windows\finish-actions.ps1 -Tag "v$version" -Commit (git rev-parse HEAD)
+
+Set `$version` to the workspace version first. This command verifies the three GitHub attestations against the repository, workflow, tag and commit. It runs Doctor, signs the two binaries, scans all five files with Defender and verifies the draft before making it Latest. The local `Release.ps1` launcher automates these steps. Inno Setup is required only for local packaging.
+
+If a run stops, inspect the workflow and draft. Resume the same tag after resolving the cause. The finalizer accepts matching signatures already uploaded. A mismatched file, unexpected asset or moved branch stops publication. Never move an existing release tag. For an independent check, download the installer and run the following command.
+
+    gh attestation verify .\Rusterm-$version-windows-x64-setup.exe --repo Anerson-Auf/Rusterm --source-ref "refs/tags/v$version" --deny-self-hosted-runners
+
 From `packaging/windows`, run `.\release.ps1 -Build` on Windows x64. If a version change is already in the tree, leave out `-Next`. Commit and push the release inputs, then run `.\release.ps1 -Doctor`. To inspect a particular binary, pass `-Binary` with its path.
 
 The build resolves Cargo.lock, computes a SHA-256 identifier from repository-relative file names and contents, and invokes Cargo with `--locked`. The inputs include Cargo.toml, Cargo.lock, the crates directory, repository Cargo configuration and Rust toolchain files. Git-ignored files are outside the snapshot. Staging and committing the same bytes leave the identifier unchanged.
