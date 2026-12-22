@@ -89,7 +89,7 @@ labels! {
     certificate_error: "Check the user certificate, its dates and the selected private key.", "Проверь сертификат пользователя, срок действия и выбранный приватный ключ.";
     certificate_paths: "Choose separate absolute paths for the private key and certificate.", "Укажи разные абсолютные пути к ключу и сертификату.";
     key_hint: "Private key path", "Путь к приватному ключу";
-    secret_hint: "Not saved", "Не сохраняется";
+    secret_hint: "Password or passphrase", "Пароль или фраза ключа";
     invalid_port: "Enter a port from 1 to 65535", "Порт должен быть числом от 1 до 65535";
     ssh_connection: "SSH connection", "SSH-подключение";
     server: "Server", "Сервер";
@@ -168,6 +168,9 @@ labels! {
     remove_server: "Remove", "Удалить";
     remove_server_prompt: "Remove this server from the saved list?", "Удалить сервер из сохранённых?";
     server_import: "Import OpenSSH, Rusterm or Electerm", "Импорт из OpenSSH, Rusterm или Electerm";
+    electerm_local: "Choose servers from this PC’s Electerm bookmarks", "Выбрать серверы из Electerm на этом компьютере";
+    electerm_missing: "No local Electerm bookmarks found. Import an exported JSON file instead.", "Закладки Electerm не найдены. Выбери JSON через импорт из файла.";
+    electerm_multiple: "Multiple Electerm accounts found. Choose an electerm.bookmarks.nedb file using Import.", "Найдено несколько учётных записей Electerm. Через импорт выбери нужный файл electerm.bookmarks.nedb.";
     server_export: "Export all saved servers as JSON", "Экспорт всех сохранённых серверов в JSON";
     server_file_large: "The limit is 5,000 servers and 8 MiB per file.", "Один файл может содержать до 5 000 серверов и весить до 8 МиБ.";
     server_extension: "Choose a .json file.", "Выбери файл с расширением .json.";
@@ -177,7 +180,7 @@ labels! {
     server_file_exists: "This file already exists. Choose a new name.", "Такой файл уже есть. Выбери другое имя.";
     server_preview: "Review servers", "Проверка серверов";
     server_identity_skipped: "Skipped", "Пропущено";
-    server_import_note: "Keys and passwords stay out of the import. Verify host keys when you connect.", "Ключи и пароли не переносятся. Сверь ключи серверов при подключении.";
+    server_import_note: "Select the servers to add. Set up authentication on first login.", "Выбери серверы для добавления. Способ входа можно настроить при первом подключении.";
     server_export_note: "The file contains addresses, usernames and labels. Keep it private.", "В файле есть адреса, логины и метки. Храни его в закрытом месте.";
     server_check_all: "Select all", "Выбрать все";
     server_uncheck_all: "Clear selection", "Снять выбор";

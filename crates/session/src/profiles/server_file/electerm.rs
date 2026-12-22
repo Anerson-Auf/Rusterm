@@ -4,6 +4,8 @@ use rusterm_i18n as tr;
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use std::collections::{HashMap, HashSet};
 
+pub(super) mod local;
+
 #[cfg(test)]
 mod tests;
 
@@ -168,7 +170,9 @@ fn folders(groups: &[Group]) -> Result<HashMap<&Id, String>> {
 impl Bookmark {
     fn server(self, folder: String, fallback: &str) -> Option<Server> {
         let kind = self.kind.as_deref().unwrap_or_default().trim();
-        if (!kind.is_empty() && !kind.eq_ignore_ascii_case("ssh"))
+        if (!kind.is_empty()
+            && !kind.eq_ignore_ascii_case("ssh")
+            && !kind.eq_ignore_ascii_case("sftp"))
             || self.enable_ssh == Some(false)
             || self.proxy
             || self.proxy_command
@@ -183,6 +187,19 @@ impl Bookmark {
             Some(Id::Number(n)) => u16::try_from(n).ok()?,
         };
         let host = self.host.as_deref()?.trim();
+        let host = match host.split_once("://") {
+            Some((scheme, address))
+                if scheme.eq_ignore_ascii_case("sftp") || scheme.eq_ignore_ascii_case("ssh") =>
+            {
+                let address = address.strip_suffix('/').unwrap_or(address);
+                if address.contains(['@', '/', '\\']) || address != address.trim() {
+                    return None;
+                }
+                address
+            }
+            Some(_) => return None,
+            None => host,
+        };
         let host = host
             .strip_prefix('[')
             .and_then(|s| s.strip_suffix(']'))
@@ -244,6 +261,10 @@ pub(super) fn json(text: &str, fallback: &str) -> Result<(Vec<Server>, usize)> {
             }
         }
     };
+    servers(data, fallback)
+}
+
+fn servers(data: Export, fallback: &str) -> Result<(Vec<Server>, usize)> {
     let rows = data.bookmarks.0;
     let count = rows.len();
     ensure!(
@@ -262,8 +283,8 @@ pub(super) fn json(text: &str, fallback: &str) -> Result<(Vec<Server>, usize)> {
         let folder = row
             .id
             .as_ref()
-            .or(row.old_id.as_ref())
             .and_then(|id| folders.get(id))
+            .or_else(|| row.old_id.as_ref().and_then(|id| folders.get(id)))
             .cloned()
             .unwrap_or_else(|| "Electerm".into());
         if let Some(server) = row.server(folder, fallback) {

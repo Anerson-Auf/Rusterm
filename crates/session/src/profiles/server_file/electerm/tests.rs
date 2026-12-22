@@ -4,6 +4,85 @@ use anyhow::Result;
 use std::fs;
 
 #[test]
+fn electerm_address_prefixes_keep_the_explicit_port_and_reject_embedded_users() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("servers.json");
+    fs::write(
+        &path,
+        r#"[
+        {"host":"sftp://db.example","port":2022},
+        {"host":"SSH://[2001:db8::1]/"},
+        {"host":"sftp://user@host"},
+        {"host":"sftp://host/folder"},
+        {"host":"sftp://host:23"},
+        {"host":"http://other"}
+    ]"#,
+    )?;
+    let data = preview(&path, &[], "ops")?;
+    assert_eq!((data.entries.len(), data.unsupported), (2, 4));
+    assert_eq!(data.entries[0].profile.host, "db.example");
+    assert_eq!(data.entries[0].profile.port, 2022);
+    assert_eq!(data.entries[1].profile.host, "2001:db8::1");
+    Ok(())
+}
+
+#[test]
+fn local_database_replays_updates_deletions_and_legacy_groups() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let user = root.path().join("users/one");
+    fs::create_dir_all(&user)?;
+    let path = user.join("electerm.bookmarks.nedb");
+    fs::write(
+        &path,
+        r#"{"$$indexCreated":{"fieldName":"title"}}
+{"_id":"a","host":"old","username":"old"}
+{"_id":"b","host":"gone","username":"old"}
+{"_id":"a","id":"alias","host":"db.example","username":"ops","port":2222,"title":"Main","passwordEncrypted":true,"password":"omit","privateKey":"omit"}
+{"_id":"b","$$deleted":true}
+{"_id":"c","enableSsh":false,"host":"disabled"}
+{"_id":"d","host":"db.example","username":"ops","port":2222,"title":"Main"}
+{"$$indexRemoved":"title"}"#,
+    )?;
+    fs::write(
+        user.join("electerm.bookmarkGroups.nedb"),
+        r#"{"_id":"1","id":"g","title":"Old","bookmarkIds":["a"]}
+{"_id":"1","id":"g","title":"Database","bookmarkIds":["a","d"]}"#,
+    )?;
+    assert_eq!(super::local::find(root.path())?, path);
+    let data = preview(&path, &[], "")?;
+    assert_eq!(
+        (data.entries.len(), data.skipped, data.unsupported),
+        (1, 1, 1)
+    );
+    let db = &data.entries[0];
+    assert_eq!(db.folder, "Database");
+    assert_eq!(db.profile.host, "db.example");
+    assert_eq!(db.profile.port, 2222);
+    assert!(db.profile.key.is_none());
+    let mut writer = Profiles::open(root.path())?.writer.unwrap();
+    let (saved, _) = writer.edit(data.select(&[true]))?;
+    assert!(preview(&path, &saved.saved, "")?.entries.is_empty());
+    assert!(saved.password_reference(saved.saved[0].id).is_none());
+    assert!(saved.recent.is_empty());
+    Ok(())
+}
+
+#[test]
+fn local_accounts_are_never_combined_or_partially_loaded() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    assert!(super::local::find(root.path()).is_err());
+    for name in ["one", "two"] {
+        let user = root.path().join("users").join(name);
+        fs::create_dir_all(&user)?;
+        let path = user.join("electerm.bookmarks.nedb");
+        fs::write(&path, "{\"_id\":1,\"host\":\"a\"}\n{\"_id\":")?;
+        assert!(preview(&path, &[], "ops").is_err());
+    }
+    assert!(super::local::find(root.path()).is_err());
+    Ok(())
+}
+
+#[test]
 fn nested_groups_survive_selective_import_without_credentials() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("electerm.json");

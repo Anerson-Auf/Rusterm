@@ -133,17 +133,38 @@ pub(in crate::profiles) fn new_only(saved: &[SavedServer], incoming: Vec<Server>
         .collect()
 }
 
-pub fn preview(path: &Path, saved: &[SavedServer], default_user: &str) -> Result<Preview> {
+fn read_file(path: &Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
     let file = File::open(path)?;
     ensure!(file.metadata()?.is_file(), tr::server_file_invalid());
     let mut bytes = zeroize::Zeroizing::new(Vec::new());
     file.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= MAX_BYTES, tr::server_file_large());
-    let text = std::str::from_utf8(&bytes)
+    Ok(bytes)
+}
+
+fn utf8(bytes: &[u8]) -> Result<&str> {
+    Ok(std::str::from_utf8(bytes)
         .map_err(|_| anyhow::anyhow!(tr::server_file_invalid()))?
-        .trim_start_matches('\u{feff}');
+        .trim_start_matches('\u{feff}'))
+}
+
+pub fn preview_electerm(saved: &[SavedServer], default_user: &str) -> Result<Preview> {
+    let root = dirs::config_dir()
+        .ok_or_else(|| anyhow::anyhow!(tr::electerm_missing()))?
+        .join("electerm");
+    preview(&electerm::local::find(&root)?, saved, default_user)
+}
+
+pub fn preview(path: &Path, saved: &[SavedServer], default_user: &str) -> Result<Preview> {
+    let bytes = read_file(path)?;
+    let text = utf8(&bytes)?;
     let mut identities = std::collections::BTreeMap::new();
-    let (mut entries, unsupported) = if text.trim_start().starts_with(['{', '[']) {
+    let (mut entries, unsupported) = if path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("nedb"))
+    {
+        electerm::local::read(path, text, default_user.trim())?
+    } else if text.trim_start().starts_with(['{', '[']) {
         electerm::json(text.trim_start(), default_user.trim())?
     } else {
         (
