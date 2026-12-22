@@ -549,9 +549,50 @@ async fn password_lookup_waits_for_the_pinned_host() -> anyhow::Result<()> {
 
     let (port, pin, server) = loopback_server().await?;
     let login = profile(port);
-    // Each login owns its vault and pin. Prepare all six SQLite profiles
-    // before starting the shared deadline for SSH and the shell echoes.
-    let mut attempts = Vec::new();
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("id_ed25519");
+    let user = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+    user.write_openssh_file(&path, russh::keys::ssh_key::LineEnding::LF)?;
+    let mut identity = login.clone();
+    identity.user = user.public_key().fingerprint(HashAlg::Sha256).to_string();
+    identity.key = Some(rusterm_session::LoginKey::File(path.clone()));
+    let vault = Arc::new(Vault::default());
+    let mut writer = Profiles::open_with_store(dir.path(), Some(vault.clone()))?
+        .writer
+        .unwrap();
+    writer.trust(&identity, &pin)?;
+    let (profiles, _) = writer.edit(ServerChange::Save(
+        None,
+        rusterm_session::Server {
+            name: "Key".into(),
+            folder: String::new(),
+            tags: vec![],
+            color: None,
+            favorite: false,
+            options: Default::default(),
+            profile: identity.clone(),
+        },
+    ))?;
+    let pending = profiles.save_on_login(1, &identity, "")?;
+    let manager = SessionManager::new(tokio::runtime::Handle::current());
+    let (tab, events) = manager.start(pending.key_target().unwrap(), Default::default());
+    timeout(Duration::from_secs(10), async {
+        loop {
+            match events.recv().await? {
+                Event::State(SessionState::Ready) => break anyhow::Ok(()),
+                Event::State(state) if !state.closed() => (),
+                _ => anyhow::bail!("key login failed"),
+            }
+        }
+    })
+    .await??;
+    drop(tab);
+    manager.shutdown().await;
+    assert!(vault.blob.lock().unwrap().is_none());
+    std::fs::remove_file(path)?;
+    let saved = writer.remember_login(&identity, &pin, Some(pending))?;
+    let stored_key = Target::Saved(saved.saved_login(1, &identity).unwrap());
+    let mut attempts = vec![(stored_key, vault, None, 1)];
     for manual in [true, false] {
         for (fingerprint, expected, reads) in [
             ("different", Some(Failure::HostKeyChanged), 0),

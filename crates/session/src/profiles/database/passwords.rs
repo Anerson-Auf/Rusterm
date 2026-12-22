@@ -15,6 +15,7 @@ pub struct PasswordSave {
     profile: Profile,
     pin: Option<String>,
     secret: Zeroizing<String>,
+    copy: Option<Arc<std::sync::OnceLock<Zeroizing<String>>>>,
 }
 
 #[derive(Clone)]
@@ -42,10 +43,13 @@ pub(super) fn references(db: &Connection) -> Result<BTreeMap<i64, CredentialId>>
 
 impl Profiles {
     fn password_entry(&self, id: i64, profile: &Profile) -> bool {
-        profile.key.is_none()
-            && self.saved.iter().any(|s| {
-                s.id == id && s.server.profile == *profile && s.server.options.via.is_empty()
-            })
+        matches!(
+            profile.key,
+            None | Some(crate::LoginKey::File(_) | crate::LoginKey::Certificate { .. })
+        ) && self
+            .saved
+            .iter()
+            .any(|s| s.id == id && s.server.profile == *profile && s.server.options.via.is_empty())
     }
 
     pub fn can_store_passwords(&self) -> bool {
@@ -61,11 +65,12 @@ impl Profiles {
             self.vault.is_some()
                 && self.password_entry(id, profile)
                 && !self.passwords.contains_key(&id)
-                && !secret.is_empty()
+                && (profile.key.is_some() || !secret.is_empty())
                 && secret.len() <= 2560,
             tr::password_save_failed()
         );
         Ok(PasswordSave {
+            copy: profile.key.is_some().then(Default::default),
             server: Some(id),
             profile: profile.clone(),
             pin: self.fingerprint(profile),
@@ -83,6 +88,7 @@ impl Profiles {
             tr::password_save_failed()
         );
         Ok(PasswordSave {
+            copy: None,
             server: None,
             profile: profile.clone(),
             pin: self.fingerprint(profile),
@@ -115,6 +121,11 @@ impl Profiles {
 
 // Bind each blob to the original account and verified host even if SQLite is edited.
 fn binding(server: i64, key: Uuid, profile: &Profile, pin: &str) -> Result<Vec<u8>> {
+    if profile.key.is_some() {
+        let mut bytes = serde_json::to_vec(&(2, server, key.to_string(), profile, pin))?;
+        bytes.push(0);
+        return Ok(bytes);
+    }
     let mut bytes = serde_json::to_vec(&(
         1,
         server,
@@ -149,6 +160,26 @@ impl SavedLogin {
     }
 
     pub(crate) fn read(self) -> Option<String> {
+        if self.profile.key.is_some() {
+            return None;
+        }
+        self.payload().map(|mut s| std::mem::take(&mut *s))
+    }
+
+    pub(crate) fn read_key(self) -> Option<(Zeroizing<String>, Zeroizing<String>)> {
+        self.profile.key.as_ref()?;
+        let payload = self.payload()?;
+        let (key, phrase) = payload.split_once('\0')?;
+        if key.is_empty() {
+            return None;
+        }
+        Some((
+            Zeroizing::new(key.to_owned()),
+            Zeroizing::new(phrase.to_owned()),
+        ))
+    }
+
+    fn payload(self) -> Option<Zeroizing<String>> {
         let bytes = self.vault.get(self.id).ok()??;
         let password = match self.id.0 {
             Address::Account(_) => {
@@ -165,7 +196,9 @@ impl SavedLogin {
         if password.is_empty() {
             return None;
         }
-        Some(std::str::from_utf8(password).ok()?.to_owned())
+        Some(Zeroizing::new(
+            std::str::from_utf8(password).ok()?.to_owned(),
+        ))
     }
 }
 
@@ -206,6 +239,15 @@ pub(super) struct Write<'a> {
 }
 
 impl PasswordSave {
+    pub fn key_target(&self) -> Option<crate::Target> {
+        Some(crate::Target::RememberKey {
+            profile: self.profile.clone(),
+            secret: self.secret.clone(),
+            pin: self.pin.clone(),
+            copy: self.copy.clone()?,
+        })
+    }
+
     pub fn trust(&mut self, fingerprint: &str) {
         self.pin.get_or_insert_with(|| fingerprint.to_owned());
     }
@@ -245,11 +287,17 @@ impl PasswordSave {
         let key = Uuid::new_v4();
         let id = CredentialId(Address::Server(server, key));
         let mut data = Zeroizing::new(binding(server, key, profile, pin)?);
-        ensure!(
-            data.len() + self.secret.len() <= 2560,
-            tr::password_save_failed()
-        );
+        if let Some(copy) = self.copy {
+            let key = copy.get().ok_or_else(failed)?;
+            ensure!(
+                !key.is_empty() && !key.contains('\0'),
+                tr::password_save_failed()
+            );
+            data.extend_from_slice(key.as_bytes());
+            data.push(0);
+        }
         data.extend_from_slice(self.secret.as_bytes());
+        ensure!(data.len() <= 65536, tr::password_save_failed());
         db.execute(
             "INSERT INTO credential_refs VALUES (?1, ?2)",
             (server, key.to_string()),

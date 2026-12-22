@@ -8,6 +8,13 @@ use zeroize::Zeroizing;
 
 use crate::{errors::SshError, handler::SshHandler};
 
+type KeyReader = Box<dyn FnOnce() -> Option<(Zeroizing<String>, Zeroizing<String>)> + Send + Sync>;
+
+enum KeySource {
+    File(PathBuf, Option<Zeroizing<String>>),
+    Stored(KeyReader),
+}
+
 pub enum AuthMethod {
     KeyboardInteractive,
 
@@ -18,6 +25,10 @@ pub enum AuthMethod {
 
     /// Called only after host verification. Never run a blocking vault read on Tokio.
     SavedPassword(Box<dyn FnOnce() -> Option<String> + Send + Sync>),
+    SavedKey {
+        certificate: Option<PathBuf>,
+        read: KeyReader,
+    },
 
     /// Only offer the selected agent key after the server key has been verified.
     Agent {
@@ -82,14 +93,23 @@ fn user_certificate(
 async fn file_login(
     handle: &mut Handle<SshHandler>,
     username: &str,
-    path: PathBuf,
-    passphrase: Option<String>,
+    source: KeySource,
     certificate: Option<PathBuf>,
 ) -> Result<russh::client::AuthResult, SshError> {
-    let passphrase = passphrase.map(Zeroizing::new);
     let (key, certificate) = tokio::task::spawn_blocking(move || {
-        let key = load_secret_key(path, passphrase.as_deref().map(String::as_str))
-            .map_err(SshError::PrivateKeyLoadFailed)?;
+        let key = match source {
+            KeySource::File(path, phrase) => {
+                load_secret_key(path, phrase.as_deref().map(String::as_str))
+            }
+            KeySource::Stored(read) => {
+                let (key, phrase) = read().ok_or(SshError::PasswordUnavailable)?;
+                russh::keys::decode_secret_key(
+                    &key,
+                    (!phrase.is_empty()).then_some(phrase.as_str()),
+                )
+            }
+        }
+        .map_err(SshError::PrivateKeyLoadFailed)?;
         let certificate = certificate
             .map(|file| user_certificate(&file, &key).ok_or(SshError::CertificateInvalid))
             .transpose()?;
@@ -124,15 +144,14 @@ impl AuthMethod {
                 .map_err(SshError::AuthenticationFailed)?,
 
             Self::SavedPassword(read) => {
-                let mut password = tokio::task::spawn_blocking(move || read().map(Zeroizing::new))
-                    .await
-                    .ok()
-                    .flatten()
-                    .ok_or(SshError::PasswordUnavailable)?;
+                let mut password = read_secret(read).await?;
                 handle
                     .authenticate_password(username, std::mem::take(&mut *password))
                     .await
                     .map_err(SshError::AuthenticationFailed)?
+            }
+            Self::SavedKey { certificate, read } => {
+                file_login(handle, username, KeySource::Stored(read), certificate).await?
             }
 
             Self::Agent { agent, fingerprint } => {
@@ -140,13 +159,27 @@ impl AuthMethod {
             }
 
             Self::PrivateKey { path, passphrase } => {
-                file_login(handle, username, path, passphrase, None).await?
+                file_login(
+                    handle,
+                    username,
+                    KeySource::File(path, passphrase.map(Zeroizing::new)),
+                    None,
+                )
+                .await?
             }
             Self::Certificate {
                 path,
                 certificate,
                 passphrase,
-            } => file_login(handle, username, path, passphrase, Some(certificate)).await?,
+            } => {
+                file_login(
+                    handle,
+                    username,
+                    KeySource::File(path, passphrase.map(Zeroizing::new)),
+                    Some(certificate),
+                )
+                .await?
+            }
         };
 
         match res {
@@ -160,4 +193,14 @@ impl AuthMethod {
             _ => Err(SshError::AuthenticationRejected),
         }
     }
+}
+
+async fn read_secret(
+    read: Box<dyn FnOnce() -> Option<String> + Send + Sync>,
+) -> Result<Zeroizing<String>, SshError> {
+    tokio::task::spawn_blocking(move || read().map(Zeroizing::new))
+        .await
+        .ok()
+        .flatten()
+        .ok_or(SshError::PasswordUnavailable)
 }

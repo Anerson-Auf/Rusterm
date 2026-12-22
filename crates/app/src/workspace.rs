@@ -427,7 +427,9 @@ impl Workspace {
         let profile = match &target {
             Target::Local | Target::Serial(_) => None,
             Target::Saved(login) => Some(login.profile().clone()),
-            Target::Ssh { profile, .. } => Some(profile.clone()),
+            Target::Ssh { profile, .. } | Target::RememberKey { profile, .. } => {
+                Some(profile.clone())
+            }
         };
         let file_only = profile.is_some() && std::mem::take(&mut self.form.file_only);
         let (server_id, mut options) = profile

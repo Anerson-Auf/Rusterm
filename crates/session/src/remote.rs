@@ -17,6 +17,7 @@ pub(super) struct Login {
     recovery: Option<PathBuf>,
     secret: zeroize::Zeroizing<String>,
     password: Option<SavedLogin>,
+    pub(super) copy: Option<std::sync::Arc<std::sync::OnceLock<zeroize::Zeroizing<String>>>>,
     pin: Option<String>,
     keepalive: u16,
 }
@@ -36,6 +37,7 @@ impl Login {
 
     pub fn manual(profile: Profile, secret: String, pin: Option<String>, keepalive: u16) -> Self {
         Self {
+            copy: None,
             via: None,
             program: RemoteProgram::Shell(None),
             recovery: None,
@@ -49,6 +51,7 @@ impl Login {
 
     pub fn saved(login: SavedLogin, keepalive: u16) -> Self {
         Self {
+            copy: None,
             via: None,
             program: RemoteProgram::Shell(None),
             recovery: None,
@@ -61,11 +64,27 @@ impl Login {
     }
 }
 
+fn load_key_copy(path: &std::path::Path) -> Option<zeroize::Zeroizing<String>> {
+    use std::io::Read;
+    const LIMIT: usize = 48 * 1024;
+    let file = std::fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > LIMIT as u64 {
+        return None;
+    }
+    let mut key = zeroize::Zeroizing::new(String::with_capacity(LIMIT + 1));
+    file.take((LIMIT + 1) as u64)
+        .read_to_string(&mut key)
+        .ok()?;
+    (!key.is_empty() && key.len() <= LIMIT && !key.contains('\0')).then_some(key)
+}
+
 async fn connect(
     Login {
         via,
         profile,
         mut secret,
+        copy,
         password,
         pin,
         keepalive,
@@ -74,7 +93,7 @@ async fn connect(
     tx: &Sender<Event>,
 ) -> Result<SshSession> {
     profile.validate()?;
-    if via.is_some() && password.is_some() {
+    if via.is_some() && (password.is_some() || copy.is_some()) {
         return Err(SshError::PasswordUnavailable.into());
     }
     let gateway = via
@@ -89,6 +108,29 @@ async fn connect(
         (None, Some(login)) => {
             let login = login.clone();
             AuthMethod::SavedPassword(Box::new(move || login.read()))
+        }
+        (Some(LoginKey::File(path) | LoginKey::Certificate { key: path, .. }), login)
+            if login.is_some() || copy.is_some() =>
+        {
+            let login = login.cloned();
+            let copy = copy.clone();
+            let path = path.clone();
+            let phrase = std::mem::take(&mut secret);
+            AuthMethod::SavedKey {
+                certificate: match &profile.key {
+                    Some(LoginKey::Certificate { certificate, .. }) => Some(certificate.clone()),
+                    _ => None,
+                },
+                read: Box::new(move || {
+                    if let Some(login) = login {
+                        return login.read_key();
+                    }
+                    let copy = copy?;
+                    let key = load_key_copy(&path)?;
+                    copy.set(key.clone()).ok()?;
+                    Some((key, phrase))
+                }),
+            }
         }
         (None, None) => AuthMethod::WithPassword {
             password: std::mem::take(&mut *secret),

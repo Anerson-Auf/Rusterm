@@ -43,6 +43,75 @@ impl CredentialStore for Memory {
 }
 
 const TEXT: &str = "local проба🚦";
+
+#[test]
+fn saved_key_and_phrase_are_scoped_to_the_verified_server_and_path() -> Result<()> {
+    let dir = tempdir()?;
+    let vault = Arc::new(Memory::default());
+    let open = || Profiles::open_with_store(dir.path(), Some(vault.clone()));
+    let mut writer = open()?.writer.unwrap();
+    let mut entry = server();
+    entry.profile.key = Some(crate::LoginKey::File(dir.path().join("identity")));
+    let profile = entry.profile.clone();
+    let (view, _) = writer.edit(ServerChange::Save(None, entry))?;
+    let mut pending = view.save_on_login(1, &profile, TEXT)?;
+    let Some(crate::Target::RememberKey { copy, .. }) = pending.key_target() else {
+        panic!()
+    };
+    let sample = "sample identity".repeat(300);
+    copy.set(Zeroizing::new(sample.clone())).unwrap();
+    assert!(vault.entry.lock().unwrap().is_none());
+    writer.trust(&profile, "verified")?;
+    pending.trust("verified");
+    writer.remember_login(&profile, "verified", Some(pending))?;
+    let login = open()?.saved_login(1, &profile).unwrap();
+    assert!(login.clone().read().is_none());
+    let (key, phrase) = login.clone().read_key().unwrap();
+    assert_eq!(*key, sample);
+    assert_eq!(*phrase, TEXT);
+    for file in std::fs::read_dir(dir.path())? {
+        let bytes = std::fs::read(file?.path())?;
+        assert!(!bytes.windows(15).any(|w| w == b"sample identity"));
+    }
+    let mut altered = login.clone();
+    altered.profile.key = None;
+    assert!(altered.read().is_none());
+    let mut altered = login.clone();
+    altered.profile.key = Some(crate::LoginKey::File(dir.path().join("other")));
+    assert!(altered.read_key().is_none());
+    let mut altered = login;
+    altered.pin.push('x');
+    assert!(altered.read_key().is_none());
+    let (view, _) = writer.edit(ServerChange::ForgetPassword(
+        open()?.password_reference(1).unwrap(),
+    ))?;
+    assert!(vault.entry.lock().unwrap().is_none());
+    let missing = view.save_on_login(1, &profile, "")?;
+    assert!(
+        writer
+            .remember_login(&profile, "verified", Some(missing))
+            .is_err()
+    );
+    let empty = view.save_on_login(1, &profile, "")?;
+    empty
+        .copy
+        .as_ref()
+        .unwrap()
+        .set(Zeroizing::new(sample))
+        .unwrap();
+    let saved = writer.remember_login(&profile, "verified", Some(empty))?;
+    assert!(
+        saved
+            .saved_login(1, &profile)
+            .unwrap()
+            .read_key()
+            .unwrap()
+            .1
+            .is_empty()
+    );
+    Ok(())
+}
+
 fn server() -> Server {
     Server {
         name: "Lab".into(),

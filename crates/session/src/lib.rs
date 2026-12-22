@@ -62,6 +62,12 @@ pub enum Target {
     Serial(serial::Config),
     Local,
     Saved(SavedLogin),
+    RememberKey {
+        profile: Profile,
+        secret: zeroize::Zeroizing<String>,
+        pin: Option<String>,
+        copy: std::sync::Arc<std::sync::OnceLock<zeroize::Zeroizing<String>>>,
+    },
     Ssh {
         profile: Profile,
         secret: String,
@@ -236,26 +242,33 @@ impl SessionManager {
             let result = match target {
                 Target::Serial(port) => serial::run(port, rx, tx.clone(), cancel.clone()).await,
                 Target::Local => local::run(rx, tx.clone(), cancel.clone()).await,
-                Target::Saved(login) => {
+                target => {
+                    let login = match target {
+                        Target::Saved(login) => remote::Login::saved(login, keepalive),
+                        Target::RememberKey {
+                            profile,
+                            mut secret,
+                            pin,
+                            copy,
+                        } => {
+                            let mut login = remote::Login::manual(
+                                profile,
+                                std::mem::take(&mut *secret),
+                                pin,
+                                keepalive,
+                            );
+                            login.copy = Some(copy);
+                            login
+                        }
+                        Target::Ssh {
+                            profile,
+                            secret,
+                            pin,
+                        } => remote::Login::manual(profile, secret, pin, keepalive),
+                        Target::Local | Target::Serial(_) => unreachable!(),
+                    };
                     remote::run(
-                        remote::Login::saved(login, keepalive).with_session(via, program, recovery),
-                        rx,
-                        (jobs, queries),
-                        tx.clone(),
-                        cancel.clone(),
-                        timing,
-                        link,
-                    )
-                    .await
-                }
-                Target::Ssh {
-                    profile,
-                    secret,
-                    pin,
-                } => {
-                    remote::run(
-                        remote::Login::manual(profile, secret, pin, keepalive)
-                            .with_session(via, program, recovery),
+                        login.with_session(via, program, recovery),
                         rx,
                         (jobs, queries),
                         tx.clone(),
