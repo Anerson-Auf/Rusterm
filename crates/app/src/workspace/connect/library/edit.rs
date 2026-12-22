@@ -5,6 +5,8 @@ mod tmux;
 
 pub(super) struct Editor {
     profile: Profile,
+    connect_after_save: bool,
+    remember_secret: Option<bool>,
     via: Vec<rusterm_session::Hop>,
     name: Entity<InputState>,
     folder: Entity<InputState>,
@@ -97,7 +99,7 @@ impl Editor {
                             .as_ref()
                             .is_some_and(|e| e.confirm || e.options_page) =>
                     {
-                        this.save_server(false, cx)
+                        this.save_server(false, false, cx)
                     }
                     _ => return,
                 }
@@ -230,42 +232,85 @@ impl Editor {
                             .child(self.swatches(list.busy, cx)),
                     )
             };
-            panel = panel.child(
-                row()
-                    .when(saved, |buttons| {
-                        buttons.child(
-                            Button::new("remove-server")
+            if let Some(remember) = self.remember_secret {
+                panel = panel.child(
+                    Button::new("remember-server-secret")
+                        .small()
+                        .ghost()
+                        .icon(if remember {
+                            IconName::CircleCheck
+                        } else {
+                            IconName::Square
+                        })
+                        .aria_selected(remember)
+                        .label(if self.profile.key.is_some() {
+                            tr::remember_key_copy()
+                        } else {
+                            tr::remember_secret()
+                        })
+                        .tooltip(if self.profile.key.is_some() {
+                            tr::copy_destination()
+                        } else {
+                            tr::password_destination()
+                        })
+                        .disabled(list.busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(editor) = this.form.library.editor.as_mut()
+                                && let Some(remember) = &mut editor.remember_secret
+                            {
+                                *remember = !*remember;
+                                cx.notify();
+                            }
+                        })),
+                );
+            }
+            panel = panel
+                .child(
+                    row()
+                        .when(saved, |buttons| {
+                            buttons.child(
+                                Button::new("remove-server")
+                                    .small()
+                                    .ghost()
+                                    .label(tr::remove_server())
+                                    .disabled(list.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(editor) = this.form.library.editor.as_mut() {
+                                            editor.confirm = true;
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                        })
+                        .child(div().flex_1())
+                        .when(saved, |buttons| {
+                            buttons.child(
+                                icon("copy-server", IconName::Copy, tr::duplicate_server())
+                                    .disabled(list.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.save_server(true, false, cx)
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("commit-server")
                                 .small()
-                                .ghost()
-                                .label(tr::remove_server())
+                                .label(if list.busy { tr::saving() } else { tr::save() })
                                 .disabled(list.busy)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(editor) = this.form.library.editor.as_mut() {
-                                        editor.confirm = true;
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                    })
-                    .child(div().flex_1())
-                    .when(saved, |buttons| {
-                        buttons.child(
-                            Button::new("copy-server")
-                                .small()
-                                .icon(IconName::Copy)
-                                .label(tr::duplicate_server())
-                                .disabled(list.busy)
-                                .on_click(cx.listener(|this, _, _, cx| this.save_server(true, cx))),
-                        )
-                    })
-                    .child(
-                        Button::new("commit-server")
-                            .primary()
-                            .label(if list.busy { tr::saving() } else { tr::save() })
-                            .disabled(list.busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_server(false, cx))),
-                    ),
-            );
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.save_server(false, false, cx)
+                                    }),
+                                ),
+                        ),
+                )
+                .child(
+                    Button::new("save-and-connect")
+                        .primary()
+                        .label(tr::save_and_connect())
+                        .disabled(list.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_server(false, true, cx))),
+                );
         }
         panel.when_some(error, |panel, error| {
             panel.child(muted(cx).text_color(rgb(colors(cx).error)).child(error))
@@ -453,7 +498,22 @@ impl Workspace {
         let options = saved.map(|s| s.options.clone()).unwrap_or_default();
         let keepalive =
             cx.new(|cx| InputState::new(w, cx).default_value(options.keepalive.to_string()));
+        let remember_secret = (self.profiles.can_store_passwords()
+            && !self.form.file_only
+            && self.form.via.path.is_empty()
+            && (profile.key.is_some() || !self.form.secret.read(cx).value().is_empty())
+            && !matches!(
+                profile.key,
+                Some(LoginKey::Agent { .. } | LoginKey::Interactive { .. })
+            )
+            && list
+                .selected
+                .and_then(|id| self.profiles.password_reference(id))
+                .is_none())
+        .then_some(profile.key.is_none());
         list.editor = Some(Editor {
+            connect_after_save: false,
+            remember_secret,
             via: self.form.via.path.clone(),
             options_page: false,
             keepalive,
@@ -504,14 +564,17 @@ impl Workspace {
         cx.notify();
     }
 
-    fn save_server(&mut self, duplicate: bool, cx: &mut Context<Self>) {
+    fn save_server(&mut self, duplicate: bool, connect: bool, cx: &mut Context<Self>) {
         let list = &mut self.form.library;
         let Some(editor) = list.editor.as_mut() else {
             return;
         };
         let id = if duplicate { None } else { list.selected };
         match editor.server(cx) {
-            Ok(server) => self.queue_edit(ServerChange::Save(id, server), cx),
+            Ok(server) => {
+                editor.connect_after_save = connect;
+                self.queue_edit(ServerChange::Save(id, server), cx);
+            }
             Err(error) => {
                 editor.options_page = true;
                 self.form.error = Some(error.to_string());
@@ -545,13 +608,13 @@ impl Workspace {
     ) {
         let list = &mut self.form.library;
         list.busy = false;
-        if let Some(super::transfer::Notice::Importing(count)) = list.notice {
+        if let Some(super::transfer::Notice::Importing(count, folder)) = &list.notice {
             match result {
                 Err(error) => list.notice = Some(super::transfer::Notice::Error(error.to_string())),
                 Ok((profiles, _)) => {
-                    list.notice = Some(super::transfer::Notice::Imported(count));
+                    list.index.folder = folder.clone();
+                    list.notice = Some(super::transfer::Notice::Imported(*count));
                     list.index.filter = Filter::Saved;
-                    list.index.folder.clear();
                     list.search
                         .update(cx, |input, cx| input.set_value("", w, cx));
                     self.show_profiles(profiles, cx);
@@ -563,7 +626,8 @@ impl Workspace {
         match result {
             Err(error) => self.form.error = Some(tr::save_profile(error)),
             Ok((profiles, id)) => {
-                let editing = list.editor.take().is_some();
+                let editor = list.editor.take();
+                let editing = editor.is_some();
                 if editing {
                     list.selected = id;
                     list.index.filter = Filter::Saved;
@@ -594,6 +658,18 @@ impl Workspace {
                         list.scroll.scroll_to_item(pos, ScrollStrategy::Nearest);
                     }
                     if self.active.is_none() && !self.equipment.visible && self.editor.is_none() {
+                        if let Some(editor) = editor.filter(|e| e.connect_after_save)
+                            && let Some(id) = id
+                            && self.form.profile(cx).ok().as_ref() == Some(&editor.profile)
+                            && self.server_for(&editor.profile).is_some_and(|s| s.id == id)
+                        {
+                            if editor.remember_secret == Some(true) {
+                                self.login(LoginAction::Save(id), w, cx);
+                            } else {
+                                self.connect(w, cx);
+                            }
+                            return;
+                        }
                         self.form.host.update(cx, |state, cx| state.focus(w, cx));
                     }
                 }

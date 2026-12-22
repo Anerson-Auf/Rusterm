@@ -191,7 +191,8 @@ fn labeled(cx: &App, label: &'static str, field: impl IntoElement) -> Div {
 
 impl Workspace {
     fn connect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.login(LoginAction::Manual, w, cx);
+        let action = self.saved_action(cx).unwrap_or(LoginAction::Manual);
+        self.login(action, w, cx);
     }
 
     fn login(&mut self, action: LoginAction, w: &mut Window, cx: &mut Context<Self>) {
@@ -526,21 +527,25 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, w, cx| this.edit_server(w, cx))),
                     )
                     .child(
-                        Button::new("connect")
-                            .primary()
-                            .label(tr::connect())
-                            .icon(IconName::ArrowRight)
-                            .disabled(
-                                self.storage_error.is_some()
-                                    || (!self.form.via.path.is_empty()
-                                        && self.form.via.choose(&self.tabs).is_none())
-                                    || self
-                                        .form
-                                        .agent
-                                        .as_ref()
-                                        .is_some_and(|picker| picker.fingerprint(cx).is_none()),
-                            )
-                            .on_click(cx.listener(|this, _, w, cx| this.connect(w, cx))),
+                        Button::new(if self.saved_action(cx).is_some() {
+                            "use-password"
+                        } else {
+                            "connect"
+                        })
+                        .primary()
+                        .label(tr::connect())
+                        .icon(IconName::ArrowRight)
+                        .disabled(
+                            self.storage_error.is_some()
+                                || (!self.form.via.path.is_empty()
+                                    && self.form.via.choose(&self.tabs).is_none())
+                                || self
+                                    .form
+                                    .agent
+                                    .as_ref()
+                                    .is_some_and(|picker| picker.fingerprint(cx).is_none()),
+                        )
+                        .on_click(cx.listener(|this, _, w, cx| this.connect(w, cx))),
                     ),
             );
         self.connection_layout(wide, form, cx)

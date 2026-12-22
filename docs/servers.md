@@ -1,6 +1,6 @@
 # Saved servers
 
-Open the SSH form, enter the host, port and username, and choose a login method. You can save the server before connecting. Choose Save server, enter a display name and save. Leave the name blank to use the account and host.
+Open the SSH form, enter the host, port and username, and choose a login method. Choose Save server and enter a display name or leave it blank to use the account and host. Choose Save to keep the profile for later or Save and connect to open it now.
 
 Enter a path such as `Production/Databases` to create nested folders. To move a server, change its folder. A folder disappears when its last server moves out. Separate tags with commas. A color label changes the server icon, and the star adds the entry to Favorites.
 
@@ -11,7 +11,7 @@ Use Ctrl+K anywhere to find a saved server, including by folder and tag. The pal
 Choose Servers on the left or press `Ctrl+F` in the connection form. In a narrow window you can also use the search icon. Search matches names, logins, hosts, ports, folders and tags. For example, `prod sql` can match a folder and a tag on the same server. Use the arrow keys to select a result.
 
 - Click a server to load its details and clear the previous password.
-- Press Enter in search, use the arrow on a row or double-click to connect with a saved key. For password login, type the password in the empty field. If a key file needs a passphrase, select the row once, enter the passphrase and choose Connect.
+- Press Enter in search, use the arrow on a row or double-click to connect. Rusterm uses the saved login for that entry. To enter a password or key passphrase manually, click once and fill in the field.
 - Open Recent for the last 20 successful connections. Saving a server does not add it to Recent or confirm its SSH host key.
 
 ## Change a saved entry
@@ -46,14 +46,16 @@ Check the account and host above the message. The server supplies the instructio
 
 A prompt exchange can take up to two minutes, with up to eight rounds of eight fields each. Rusterm remembers the login method. It never saves the answers in the profile or uses them for equipment checks. Reconnecting requests fresh answers.
 
-## Saved passwords on Windows
+## Saved passwords and key passphrases on Windows
 
-1. Save a server with a username and no key. Enter its password and choose Save password and connect. Ordinary Connect and Enter leave the password unsaved.
-2. Check the SSH fingerprint before accepting a new host. Rusterm stores the password in [Windows Credential Manager](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credwritew) after the shell opens. Cancelling the connection first leaves no password behind.
-3. On your next visit select the saved server and choose Use saved password. Rusterm checks the host key before it reads the password. The password field stays empty. You can still enter another password for one connection.
-4. To replace a password, choose Forget password, confirm and then save the new one. Forget the password before deleting the entry or changing the host, port, user or login method. You can rename the server and edit its folder, labels or session options at any time.
+1. Enter the password or select a private key file and enter its passphrase. For a new server, choose Save server, check Remember password or Keep a copy of the key and passphrase and choose Save and connect. For an existing entry, use its save-and-connect button.
+2. Check the SSH fingerprint before accepting a new host. Rusterm stores the password or the private key and its optional passphrase in [Windows Credential Manager](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credwritew) after the shell opens.
+3. Next time, double-click the entry or choose Connect. Rusterm checks the host key before reading the saved credential. The field stays empty. Typing a different value overrides the saved one for this connection.
+4. To replace a credential, choose Forget password or Forget key, confirm and save the new one. Forget the credential before deleting the entry or changing the host, port, user, key path or login method. You can rename the server and edit its folder, labels or session options at any time.
 
-A saved password belongs to one entry and Windows account on this computer. Other programs running as that Windows user can access generic credentials. Avoid saving passwords on shared Windows accounts. SQLite keeps a random reference. Duplicating or exporting a server leaves the reference behind. Equipment checks, Recent and key passphrases do not use the store.
+By default the profile remembers only the key path. If you opt in to a copy, Rusterm keeps the exact key file used for login (up to 48 KiB) in Windows. Replacing the original file does not rotate that copy. Forget it first to switch keys. Keep the original as a backup and keep any separate certificate file in place.
+
+A saved credential belongs to one entry and Windows account on this computer. Other programs running as that Windows user can access generic credentials. Avoid saving credentials on shared Windows accounts. SQLite keeps a random reference. Duplicating or exporting a server leaves the reference behind. Equipment checks and Recent do not use the entry's credential.
 
 If an entry was removed outside Rusterm, forget the stale reference and save the password again. If Windows or Rusterm stops during a save, an unlinked generic credential may remain under `Rusterm/SSH/` in Credential Manager.
 
@@ -91,7 +93,9 @@ Changes apply on the next connection. Reopen uses the latest settings for the sa
 
 ## Import and export
 
-Use the down arrow beside Servers to open a UTF-8 OpenSSH config or a JSON file exported by Rusterm or Electerm. Review the addresses first. Use the arrow keys to move and Space to toggle a row. Import saves the selected rows together without connecting. Esc cancels the import.
+Choose Electerm beside Servers to preview local bookmarks. If you have multiple Electerm accounts, use the down arrow to choose the account's `electerm.bookmarks.nedb` file. Rusterm reads groups from `electerm.bookmarkGroups.nedb` in the same directory. The down arrow also accepts a UTF-8 OpenSSH config or a JSON file exported by Rusterm or Electerm.
+
+Review the addresses first. Use Ctrl+F to search, the arrow keys to move and Space to toggle a row. Selecting or clearing all affects only visible matches. Clear the selection before filtering to import just a few entries. Import saves the selected rows together without connecting. Esc cancels the import.
 
 For Electerm, choose the exported bookmarks array, a single SSH bookmark or a full export with `bookmarks` and `bookmarkGroups`. Rusterm follows nested group membership and puts ungrouped entries in the Electerm folder. Check the name, folder, address, port and username before saving. The default port is 22. Fill in the SSH username first to supply a missing login.
 

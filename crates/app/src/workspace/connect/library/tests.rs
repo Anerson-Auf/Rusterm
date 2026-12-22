@@ -43,6 +43,7 @@ fn electerm_bookmarks_require_review_and_do_not_start_sessions(cx: &mut TestAppC
     for first in [true, false] {
         cx.update_window(handle, |_, w, cx| {
             w.render_frame(cx);
+            assert!(w.find("import-electerm").visible());
             w.click("import-servers", cx);
         })
         .unwrap();
@@ -61,6 +62,7 @@ fn electerm_bookmarks_require_review_and_do_not_start_sessions(cx: &mut TestAppC
                 assert!(app.form.library.review.is_none());
                 assert_eq!(app.profiles.saved.len(), 1);
                 assert_eq!(app.profiles.saved[0].server.folder, "Electerm");
+                assert!(w.find(("saved-server", 1usize)).visible());
                 assert!(app.tabs.is_empty());
                 assert!(app.profiles.recent.is_empty());
             }
@@ -105,6 +107,25 @@ fn import_review_and_export_stay_local_until_confirmed(cx: &mut TestAppContext) 
                     .contains("IdentityFile")
             );
             if !accept {
+                w.click("select-servers", cx);
+                w.press("ctrl-f", cx);
+                w.render_frame(cx);
+                w.input("db-4900", cx);
+                let review = view.read(cx).form.library.review.as_ref().unwrap();
+                assert_eq!(review.search.read(cx).value(), "db-4900");
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            if !accept {
+                assert!(w.find(("import-server", 4900usize)).visible());
+                assert!(w.find_all(("import-server", 0usize)).is_empty());
+                w.click("select-servers", cx);
+                w.render_frame(cx);
+                let review = view.read(cx).form.library.review.as_ref().unwrap();
+                assert_eq!(review.count, 1);
                 w.press("escape", cx);
                 assert!(view.read(cx).form.library.review.is_none());
                 return;
@@ -651,7 +672,7 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
         assert!(w.find_all("remember-password").is_empty());
         assert!(w.find_all("use-account-password").is_empty());
         assert!(
-            w.find("use-password").bounds().right() <= w.find("forget-password").bounds().left()
+            w.find("forget-password").bounds().bottom() <= w.find("use-password").bounds().top()
         );
         w.click("host", cx);
         w.input("changed", cx);
@@ -662,6 +683,11 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
         w.click("use-password", cx);
         assert!(view.read(cx).form.secret.read(cx).value().is_empty());
         assert!(view.read(cx).current().unwrap().save_password.is_none());
+        view.update(cx, |v, cx| v.remove(v.tabs[0].id, w, cx));
+        w.render_frame(cx);
+        w.double_click(("saved-server", 1usize), cx);
+        assert_eq!(view.read(cx).tabs.len(), 1);
+        assert!(view.read(cx).form.secret.read(cx).value().is_empty());
         view.update(cx, |v, cx| v.remove(v.tabs[0].id, w, cx));
     })
     .unwrap();
@@ -681,6 +707,22 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
     cx.update_window(handle, |_, w, cx| {
         w.render_frame(cx);
         assert!(w.find("save-password").visible());
+        w.click("secret", cx);
+        w.input("login sample", cx);
+        w.click("save-server", cx);
+        w.render_frame(cx);
+        assert!(w.find("remember-server-secret").visible());
+        w.click("save-and-connect", cx);
+        assert!(view.read(cx).tabs.is_empty());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        let app = view.read(cx);
+        assert_eq!(app.profiles.saved.len(), 1);
+        assert!(app.current().unwrap().save_password.is_some());
+        assert!(app.form.secret.read(cx).value().is_empty());
+        assert!(vault.0.lock().unwrap().is_none());
         w.remove_window();
     })
     .unwrap();
@@ -809,6 +851,7 @@ fn editor_writes_only_saved_fields_and_requires_delete_confirmation(cx: &mut Tes
         w.render_frame(cx);
         assert!(w.find_all("secret").is_empty());
         assert_eq!(w.find("server-name").value(), Some("ops@db.example"));
+        assert!(w.find("save-and-connect").visible());
         w.click("server-folder", cx);
         w.input("Production/SQL", cx);
         w.click("server-tags", cx);

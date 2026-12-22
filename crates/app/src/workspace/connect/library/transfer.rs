@@ -7,7 +7,7 @@ use rusterm_session::{
 pub(super) enum Notice {
     Working,
     Error(String),
-    Importing(usize),
+    Importing(usize, String),
     Imported(usize),
     Exported(usize),
     Skipped(usize, usize),
@@ -16,7 +16,7 @@ pub(super) enum Notice {
 impl Notice {
     pub fn label(&self) -> String {
         match self {
-            Self::Working | Self::Importing(_) => tr::server_file_busy().into(),
+            Self::Working | Self::Importing(..) => tr::server_file_busy().into(),
             Self::Error(error) => tr::server_file_error(error),
             Self::Imported(n) => tr::server_imported(*n),
             Self::Exported(n) => tr::server_exported(*n),
@@ -31,17 +31,44 @@ impl Notice {
 
 pub(super) struct Review {
     data: Preview,
+    pub(super) search: Entity<InputState>,
+    fields: Vec<String>,
+    visible: Vec<usize>,
     selected: Vec<bool>,
-    count: usize,
+    pub(super) count: usize,
     cursor: usize,
     scroll: UniformListScrollHandle,
     pub(super) focus: FocusHandle,
 }
 
 impl Review {
-    fn new(data: Preview, cx: &Context<Workspace>) -> Self {
+    fn new(data: Preview, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let count = data.entries.len();
+        let search = field(w, cx, tr::server_search());
+        cx.subscribe(&search, |this, input, event: &InputEvent, cx| {
+            if let Some(review) = &mut this.form.library.review
+                && review.search == input
+                && matches!(event, InputEvent::Change)
+            {
+                let query = input.read(cx).value().trim().to_lowercase();
+                review.visible = review
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, text)| index::rank(text, &query).map(|_| i))
+                    .collect();
+                review.cursor = 0;
+                if !review.visible.is_empty() {
+                    review.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
+            search,
+            fields: data.entries.iter().map(index::searchable).collect(),
+            visible: (0..count).collect(),
             data,
             selected: vec![true; count],
             count,
@@ -51,9 +78,12 @@ impl Review {
         }
     }
 
-    fn toggle(&mut self, i: usize) {
+    fn toggle(&mut self, pos: usize) {
+        let Some(&i) = self.visible.get(pos) else {
+            return;
+        };
         if let Some(selected) = self.selected.get_mut(i) {
-            self.cursor = i;
+            self.cursor = pos;
             *selected = !*selected;
             if *selected {
                 self.count += 1;
@@ -63,7 +93,8 @@ impl Review {
         }
     }
 
-    fn item(&self, index: usize, cx: &Context<Workspace>) -> impl IntoElement + use<> {
+    fn item(&self, pos: usize, cx: &Context<Workspace>) -> impl IntoElement + use<> {
+        let index = self.visible[pos];
         let server = &self.data.entries[index];
         let checked = self.selected[index];
         let via = &server.options.via;
@@ -94,7 +125,7 @@ impl Review {
             .aria_selected(checked)
             .aria_label(format!("{}, {detail}", server.name))
             .cursor_pointer()
-            .when(self.cursor == index, |d| d.bg(rgb(colors(cx).selection)))
+            .when(self.cursor == pos, |d| d.bg(rgb(colors(cx).selection)))
             .hover(|d| d.bg(rgb(colors(cx).hover)))
             .child(
                 Icon::new(if checked {
@@ -138,7 +169,7 @@ impl Review {
             )
             .on_click(cx.listener(move |this, _, w, cx| {
                 if let Some(review) = &mut this.form.library.review {
-                    review.toggle(index);
+                    review.toggle(pos);
                     review.focus.focus(w, cx);
                     cx.notify();
                 }
@@ -148,13 +179,13 @@ impl Review {
 
     pub fn panel(&self, wide: bool, cx: &Context<Workspace>) -> impl IntoElement + use<> {
         let view = cx.entity();
-        let all = self.count == self.selected.len();
+        let all = self.visible.iter().all(|&i| self.selected[i]);
         column()
             .w(px(if wide { 680. } else { 460. }))
             .h(px(if wide { 460. } else { 308. }))
             .gap_2()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Workspace::review_keys))
+            .capture_key_down(cx.listener(Workspace::review_keys))
             .child(
                 row()
                     .child(
@@ -166,6 +197,7 @@ impl Review {
                     .child(
                         Button::new("select-servers")
                             .small()
+                            .disabled(self.visible.is_empty())
                             .label(if all {
                                 tr::server_uncheck_all()
                             } else {
@@ -173,8 +205,10 @@ impl Review {
                             })
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 if let Some(review) = &mut this.form.library.review {
-                                    review.selected.fill(!all);
-                                    review.count = if all { 0 } else { review.selected.len() };
+                                    for &i in &review.visible {
+                                        review.selected[i] = !all;
+                                    }
+                                    review.count = review.selected.iter().filter(|&&v| v).count();
                                     review.focus.focus(w, cx);
                                     cx.notify();
                                 }
@@ -182,25 +216,30 @@ impl Review {
                     ),
             )
             .child(muted(cx).child(tr::server_import_note()))
+            .child(
+                Input::new(&self.search)
+                    .id("import-search")
+                    .cleanable(true)
+                    .aria_label(tr::server_search()),
+            )
+            .when(self.visible.is_empty(), |d| {
+                d.child(muted(cx).child(tr::no_servers()))
+            })
             .when(self.data.unsupported > 0, |d| {
                 d.child(muted(cx).child(tr::server_unsupported(self.data.unsupported)))
             })
             .child(
-                uniform_list(
-                    "import-list",
-                    self.data.entries.len(),
-                    move |range, _, cx| {
-                        view.update(cx, |this, cx| {
-                            let Some(review) = &this.form.library.review else {
-                                return vec![];
-                            };
-                            range
-                                .filter(|&i| i < review.data.entries.len())
-                                .map(|i| review.item(i, cx))
-                                .collect()
-                        })
-                    },
-                )
+                uniform_list("import-list", self.visible.len(), move |range, _, cx| {
+                    view.update(cx, |this, cx| {
+                        let Some(review) = &this.form.library.review else {
+                            return vec![];
+                        };
+                        range
+                            .filter(|&i| i < review.visible.len())
+                            .map(|i| review.item(i, cx))
+                            .collect()
+                    })
+                })
                 .track_scroll(&self.scroll)
                 .flex_1()
                 .min_h_0(),
@@ -229,7 +268,12 @@ impl Review {
 }
 
 impl Workspace {
-    pub(super) fn import_servers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn import_servers(
+        &mut self,
+        electerm: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.form.library.busy {
             return;
         }
@@ -237,17 +281,23 @@ impl Workspace {
         self.form.library.notice = Some(Notice::Working);
         let saved = self.profiles.saved.clone();
         let user = self.form.user.read(cx).value().to_string();
-        let selection = pick_path(false, cx);
+        let selection = (!electerm).then(|| pick_path(false, cx));
         cx.notify();
         cx.spawn_in(w, async move |view, cx| {
-            let result = if let Some(path) = selection.await {
-                Some(
+            let result = match selection {
+                Some(pick) => match pick.await {
+                    Some(path) => Some(
+                        cx.background_executor()
+                            .spawn(async move { server_file::preview(&path, &saved, &user) })
+                            .await,
+                    ),
+                    None => None,
+                },
+                None => Some(
                     cx.background_executor()
-                        .spawn(async move { server_file::preview(&path, &saved, &user) })
+                        .spawn(async move { server_file::preview_electerm(&saved, &user) })
                         .await,
-                )
-            } else {
-                None
+                ),
             };
             let _ = view.update_in(cx, |this, w, cx| {
                 let list = &mut this.form.library;
@@ -259,7 +309,7 @@ impl Workspace {
                         Some(Notice::Skipped(data.skipped, data.unsupported))
                     }
                     Some(Ok(data)) => {
-                        let review = Review::new(data, cx);
+                        let review = Review::new(data, w, cx);
                         if this.active.is_none() && !this.equipment.visible && this.editor.is_none()
                         {
                             review.focus.focus(w, cx);
@@ -279,13 +329,21 @@ impl Workspace {
             return;
         };
         match e.keystroke.key.as_str() {
-            "up" => review.cursor = review.cursor.saturating_sub(1),
-            "down" => review.cursor = (review.cursor + 1).min(review.selected.len() - 1),
-            "space" => review.toggle(review.cursor),
+            "f" if e.keystroke.modifiers.control => {
+                review.search.update(cx, |input, cx| input.focus(w, cx));
+            }
             "escape" => self.finish_import(false, w, cx),
+            _ if review.visible.is_empty() => return,
+            "enter" | "down" if !review.focus.is_focused(w) => review.focus.focus(w, cx),
+            _ if !review.focus.is_focused(w) => return,
+            "up" => review.cursor = review.cursor.saturating_sub(1),
+            "down" => review.cursor = (review.cursor + 1).min(review.visible.len() - 1),
+            "space" => review.toggle(review.cursor),
             _ => return,
         }
-        if let Some(review) = &self.form.library.review {
+        if let Some(review) = &self.form.library.review
+            && !review.visible.is_empty()
+        {
             review
                 .scroll
                 .scroll_to_item(review.cursor, ScrollStrategy::Nearest);
@@ -301,10 +359,21 @@ impl Workspace {
             return;
         };
         if accept && review.count != 0 {
+            let mut folders = review
+                .data
+                .entries
+                .iter()
+                .zip(&review.selected)
+                .filter_map(|(s, &checked)| checked.then_some(&s.folder));
+            let folder = folders
+                .next()
+                .filter(|first| folders.all(|f| f == *first))
+                .cloned()
+                .unwrap_or_default();
             let change = review.data.select(&review.selected);
             if self.store.edit(change) {
                 list.busy = true;
-                list.notice = Some(Notice::Importing(review.count));
+                list.notice = Some(Notice::Importing(review.count, folder));
             } else {
                 list.notice = Some(Notice::Error(tr::store_unavailable().into()));
             }

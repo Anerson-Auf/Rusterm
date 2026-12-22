@@ -52,6 +52,11 @@ impl Library {
         self.search.update(cx, |input, cx| {
             input.set_placeholder(tr::server_search(), w, cx)
         });
+        if let Some(review) = &self.review {
+            review.search.update(cx, |input, cx| {
+                input.set_placeholder(tr::server_search(), w, cx)
+            });
+        }
         if let Some(editor) = &self.editor {
             editor.refresh_language(w, cx);
         }
@@ -248,7 +253,7 @@ impl Workspace {
         self.load_profile(&profile, w, cx);
         self.form.via = via;
         self.form.library.selected = selected;
-        if connect && !changed && profile.key.is_some() {
+        if connect && !changed && (profile.key.is_some() || self.saved_action(cx).is_some()) {
             self.connect(w, cx);
         }
         cx.notify();
@@ -310,6 +315,17 @@ impl Workspace {
                 color = s.color;
                 selected = library.selected == Some(*id);
                 let mut detail = format!("{}, {}", s.profile.label(), s.profile.port);
+                if self.profiles.password_reference(*id).is_some() {
+                    detail.push_str(", ");
+                    detail.push_str(if s.profile.key.is_some() {
+                        tr::key_saved()
+                    } else {
+                        tr::password_saved()
+                    });
+                } else if s.profile.key.is_some() {
+                    detail.push_str(", ");
+                    detail.push_str(tr::key());
+                }
                 if !s.options.via.is_empty() {
                     detail.push_str(", ProxyJump");
                 }
@@ -402,17 +418,29 @@ impl Workspace {
         let index = &list.index;
         let view = cx.entity();
         let searching = !list.search.read(cx).value().trim().is_empty();
+        let cannot_import = list.busy || list.editor.is_some() || self.storage_error.is_some();
         let mut top = row()
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr::servers()),
             )
             .child(
+                Button::new("import-electerm")
+                    .xsmall()
+                    .ghost()
+                    .label("Electerm")
+                    .tooltip(tr::electerm_local())
+                    .disabled(cannot_import)
+                    .on_click(cx.listener(|this, _, w, cx| this.import_servers(true, w, cx))),
+            )
+            .child(
                 icon("import-servers", IconName::ArrowDown, tr::server_import())
-                    .disabled(list.busy || list.editor.is_some() || self.storage_error.is_some())
-                    .on_click(cx.listener(|this, _, w, cx| this.import_servers(w, cx))),
+                    .disabled(cannot_import)
+                    .on_click(cx.listener(|this, _, w, cx| this.import_servers(false, w, cx))),
             )
             .child(
                 icon("export-servers", IconName::ArrowUp, tr::server_export())

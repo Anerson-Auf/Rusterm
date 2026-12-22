@@ -10,6 +10,18 @@ pub(super) enum LoginAction {
 }
 
 impl Workspace {
+    pub(super) fn saved_action(&self, cx: &App) -> Option<LoginAction> {
+        if !self.form.secret.read(cx).value().is_empty() || !self.form.via.path.is_empty() {
+            return None;
+        }
+        let profile = self.form.profile(cx).ok()?;
+        let id = self.server_for(&profile)?.id;
+        Some(LoginAction::Saved(
+            id,
+            self.profiles.password_reference(id)?,
+        ))
+    }
+
     pub(super) fn login_target(
         &self,
         action: LoginAction,
@@ -65,7 +77,11 @@ impl Workspace {
                     !self.form.file_only && selected() == Some(id) && !self.form.library.busy(),
                     tr::password_save_failed()
                 );
-                Some(self.profiles.save_on_login(id, &profile, &typed)?)
+                let save = self.profiles.save_on_login(id, &profile, &typed)?;
+                if let Some(target) = save.key_target() {
+                    return Ok((target, Some(save)));
+                }
+                Some(save)
             }
         };
         let secret = if self.form.interactive || self.form.agent.is_some() {
@@ -93,9 +109,13 @@ impl Workspace {
         }
         self.form.library.selected_id()?;
         let profile = self.form.profile(cx).ok()?;
-        if profile.key.is_some() {
+        if matches!(
+            profile.key,
+            Some(LoginKey::Interactive { .. } | LoginKey::Agent { .. })
+        ) {
             return None;
         }
+        let key = profile.key.is_some();
         let id = self.server_for(&profile)?.id;
         let empty = self.form.secret.read(cx).value().is_empty();
         let busy = self.form.library.busy();
@@ -107,9 +127,17 @@ impl Workspace {
                 row().child(
                     Button::new("save-password")
                         .small()
-                        .label(tr::save_password())
-                        .tooltip(tr::password_destination())
-                        .disabled(empty || busy)
+                        .label(if key {
+                            tr::save_key_copy()
+                        } else {
+                            tr::save_password()
+                        })
+                        .tooltip(if key {
+                            tr::copy_destination()
+                        } else {
+                            tr::password_destination()
+                        })
+                        .disabled((empty && !key) || busy)
                         .on_click(cx.listener(move |this, _, w, cx| {
                             this.login(LoginAction::Save(id), w, cx)
                         })),
@@ -119,20 +147,22 @@ impl Workspace {
         Some(
             row()
                 .justify_between()
-                .child(
-                    Button::new("use-password")
-                        .small()
-                        .label(tr::use_saved_password())
-                        .disabled(!empty || busy)
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.login(LoginAction::Saved(id, reference), w, cx)
-                        })),
-                )
+                .child(muted(cx).child(if !empty {
+                    tr::use_typed_secret()
+                } else if key {
+                    tr::key_saved()
+                } else {
+                    tr::password_saved()
+                }))
                 .child(
                     Button::new("forget-password")
                         .small()
                         .ghost()
-                        .label(tr::forget_password())
+                        .label(if key {
+                            tr::forget_key()
+                        } else {
+                            tr::forget_password()
+                        })
                         .disabled(busy)
                         .on_click(cx.listener(move |_, _, w, cx| {
                             Self::confirm_forget(id, reference, profile.clone(), w, cx);
@@ -153,7 +183,14 @@ impl Workspace {
             PromptLevel::Warning,
             tr::confirm_forget(),
             Some(&detail),
-            &[tr::cancel(), tr::forget_password()],
+            &[
+                tr::cancel(),
+                if profile.key.is_some() {
+                    tr::forget_key()
+                } else {
+                    tr::forget_password()
+                },
+            ],
             cx,
         );
 

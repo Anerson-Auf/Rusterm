@@ -1,4 +1,4 @@
-use rusterm_session::{Profile, Profiles, SavedServer};
+use rusterm_session::{Profile, Profiles, Server};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,8 +28,7 @@ fn address(p: &Profile) -> String {
     format!("{}\0{}", p.label(), p.port).to_lowercase()
 }
 
-fn searchable(item: &SavedServer) -> String {
-    let s = &item.server;
+pub(super) fn searchable(s: &Server) -> String {
     format!(
         "{}\0{}\0{}\0{}",
         s.name,
@@ -42,7 +41,7 @@ fn searchable(item: &SavedServer) -> String {
 
 // A match cannot start in one field and finish in the next. In particular,
 // a port must never supply missing digits in a host name.
-fn rank(fields: &str, query: &str) -> Option<(usize, usize)> {
+pub(super) fn rank(fields: &str, query: &str) -> Option<(usize, usize)> {
     let mut total = (0, 0);
     for term in query.split_whitespace() {
         let (kind, gaps) = fields.split('\0').filter_map(|s| score(s, term)).min()?;
@@ -85,7 +84,11 @@ impl Index {
     }
 
     pub fn rebuild(&mut self, profiles: &Profiles) {
-        self.search = profiles.saved.iter().map(searchable).collect();
+        self.search = profiles
+            .saved
+            .iter()
+            .map(|item| searchable(&item.server))
+            .collect();
     }
 
     pub fn quick_matches(&self, profiles: &Profiles, query: &str) -> Vec<usize> {
