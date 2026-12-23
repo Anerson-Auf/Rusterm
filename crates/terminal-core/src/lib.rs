@@ -244,11 +244,27 @@ impl Screen {
         key.encode(self.term.mode().contains(TermMode::APP_CURSOR))
     }
 
+    pub fn alternate_screen(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
+    pub fn bracketed_paste(&self) -> bool {
+        self.term.mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
     pub fn paste(&self, text: &str) -> Vec<u8> {
+        self.encode_paste(text, self.bracketed_paste())
+    }
+
+    pub fn paste_plain(&self, text: &str) -> Vec<u8> {
+        self.encode_paste(text, false)
+    }
+
+    fn encode_paste(&self, text: &str, bracketed: bool) -> Vec<u8> {
         let text = text
             .replace("\r\n", "\n")
             .replace(['\x1b', '\0', '\u{9b}'], "");
-        if self.term.mode().contains(TermMode::BRACKETED_PASTE) {
+        if bracketed {
             format!("\x1b[200~{text}\x1b[201~").into_bytes()
         } else {
             text.replace('\n', "\r").into_bytes()

@@ -309,7 +309,6 @@ impl Workspace {
             Ok(text) => {
                 self.paste = Some(paste::Preview::new(tab, text, w, cx));
                 self.snippets = None;
-                self.focus.focus(w, cx);
             }
             Err(err) => self.snippets.as_mut().unwrap().error = Some(err.to_string()),
         }

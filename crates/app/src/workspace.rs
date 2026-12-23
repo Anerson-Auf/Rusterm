@@ -927,6 +927,24 @@ impl Workspace {
             return;
         }
         let k = &event.keystroke;
+        if self.paste.is_some() {
+            let confirm = k.key == "enter"
+                && k.modifiers.control
+                && !k.modifiers.shift
+                && !k.modifiers.alt
+                && !k.modifiers.platform;
+            if confirm || k.key == "escape" {
+                if !event.is_held {
+                    self.finish_paste(confirm, w, cx);
+                }
+                cx.stop_propagation();
+                w.prevent_default();
+                return;
+            }
+            if !(k.key == "tab" && k.modifiers.control) {
+                return;
+            }
+        }
         if self.commands.is_some() {
             self.command_keys(event, w, cx);
             return;
@@ -957,8 +975,6 @@ impl Workspace {
         } else if self.language.open && k.key == "escape" {
             self.language.open = false;
             cx.notify();
-        } else if k.key == "escape" && self.paste.is_some() {
-            self.finish_paste(false, w, cx);
         } else if k.key == "escape"
             && (self.finish_relay(false, w, cx)
                 || self.finish_drop(false, w, cx)

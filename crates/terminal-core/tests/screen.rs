@@ -13,6 +13,18 @@ fn vt_sequences_across_chunks_and_cursor_reports() {
 }
 
 #[test]
+fn paste_plain_is_a_single_override_and_preserves_indentation() {
+    let mut screen = Screen::default();
+    assert!(!screen.bracketed_paste());
+    screen.feed(b"\x1b[?2004h");
+    let text = "echo 'a\r\n\tb~'\0\x1b";
+    assert_eq!(screen.paste_plain(text), b"echo 'a\r\tb~'");
+    assert_eq!(screen.paste(text), b"\x1b[200~echo 'a\n\tb~'\x1b[201~");
+    screen.feed(b"\x1b[?2004l");
+    assert_eq!(screen.paste(text), b"echo 'a\r\tb~'");
+}
+
+#[test]
 fn full_screen_modes_and_keys() {
     let mut screen = Screen::default();
     screen.feed(b"original\x1b[?1049h\x1b[?1h\x1b[?2004h");

@@ -197,8 +197,13 @@ labels! {
     trust_connect: "Trust and connect", "Доверять и подключиться";
     paste_limit: "Paste up to 1 MiB of text", "Для вставки выбери текст до 1 МиБ";
     paste_control: "Paste blocked. Remove control characters from the text.", "Вставка заблокирована. Убери управляющие символы из текста.";
-    paste_warning: "Line breaks can run commands immediately. Check the text and destination before pasting.", "Переносы строк могут сразу запустить команды. Перед вставкой проверь текст и адрес подключения.";
-    paste_marks: "↵ marks a line break, ⇥ marks a tab", "↵ означает перенос строки, ⇥ означает табуляцию";
+    paste_warning: "Plain paste. Line breaks can run commands immediately.", "Обычная вставка. Переносы строк могут сразу запустить команды.";
+    paste_bracketed: "If you see ^[[200~ in the shell, try pasting without markers.", "Если в оболочке видно ^[[200~, попробуй вставку без маркеров.";
+    paste_plain: "Without markers", "Без маркеров";
+    paste_changed: "The terminal mode changed. Review the paste again.", "Режим терминала изменился. Проверь вставку ещё раз.";
+    paste_busy: "Input queue full. Wait a moment and paste again.", "Очередь ввода заполнена. Подожди немного и повтори вставку.";
+    paste_trim: "Trailing line breaks are omitted.", "Переносы в конце не отправляются.";
+    edit_paste: "Edit paste…   Ctrl+Alt+V", "Изменить вставку…   Ctrl+Alt+V";
     copy_action: "Copy", "Копировать";
     paste_action: "Paste", "Вставить";
     select_all: "Select all", "Выделить всё";
@@ -342,7 +347,7 @@ labels! {
     find_previous: "Previous match (Shift+Enter)", "Предыдущее совпадение (Shift+Enter)";
     find_none: "No matches", "Нет совпадений";
     find_limit: "Up to 1024 characters", "До 1024 символов";
-    paste_content: "Clipboard preview", "Предпросмотр вставки";
+    paste_content: "Command editor", "Редактор команды";
     details: "Details", "Детали";
     session_error: "Session error", "Ошибка сеанса";
     inactive: "Inactive", "Не запущено";
@@ -815,7 +820,8 @@ messages! {
     shortcut_used(action: &str): "Already in use by {action}", "Уже назначено для действия «{action}»";
     shortcut_save(error: impl Display): "Could not save shortcuts. {error}", "Не удалось сохранить сочетания. {error}";
     save_palette(error: impl Display): "Could not save the palette. {error}", "Не удалось сохранить палитру. {error}";
-    paste_to(target: &str): "Paste into {target}?", "Вставить в {target}?";
+    paste_to(target: &str): "Paste into {target}", "Вставка в {target}";
+    paste_size(lines: usize, bytes: usize): "Lines {lines} · {bytes} B", "Строк {lines} · {bytes} Б";
     save_language(error: impl Display): "Could not save the language. {error}", "Не удалось сохранить язык. {error}";
     hex_digits(index: usize): "Enter six hex digits in field {index}", "Укажи шесть цифр HEX в поле {index}";
     bytes(count: u64): "{count} B", "{count} Б";

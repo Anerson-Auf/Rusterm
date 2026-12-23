@@ -373,6 +373,10 @@ impl Session {
         }
     }
 
+    pub fn try_paste(&self, data: Vec<u8>) -> Result<(), InputError> {
+        self.input.write(data)
+    }
+
     pub fn write(&self, data: Vec<u8>) -> Result<(), InputError> {
         let result = self.input.write(data);
         if matches!(result, Err(InputError::Full)) {

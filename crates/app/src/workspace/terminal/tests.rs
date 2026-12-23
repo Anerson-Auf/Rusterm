@@ -583,12 +583,23 @@ fn paste_preview_requires_the_original_active_session(cx: &mut TestAppContext) {
         w.press("ctrl-shift-v", cx);
         w.render_frame(cx);
         assert!(w.find("input-state").visible());
-        assert_eq!(w.find("input-state").value(), Some("one↵\ntwo⇥2↵\n"));
+        assert_eq!(w.find("input-state").value(), Some("one\ntwo\t2\n"));
         assert!(w.find("paste-confirm").bounds().bottom() <= px(430.));
-        w.click("input-state", cx);
-        w.input("not inserted", cx);
+        w.press("ctrl-a", cx);
+        w.input("changed", cx);
+        w.press("enter", cx);
+        w.input("line", cx);
         w.render_frame(cx);
-        assert_eq!(w.find("input-state").value(), Some("one↵\ntwo⇥2↵\n"));
+        assert_eq!(w.find("input-state").value(), Some("changed\nline"));
+        assert_eq!(
+            view.read(cx)
+                .current()
+                .unwrap()
+                .session
+                .input_stats()
+                .pending_bytes,
+            0
+        );
         assert_eq!(
             view.read(cx)
                 .current()
@@ -624,6 +635,15 @@ fn paste_preview_requires_the_original_active_session(cx: &mut TestAppContext) {
         w.render_frame(cx);
         assert!(view.read(cx).paste.is_none());
         assert!(view.read(cx).current().unwrap().screen.selected().is_none());
+        assert_eq!(
+            view.read(cx)
+                .current()
+                .unwrap()
+                .session
+                .input_stats()
+                .pending_bytes,
+            b"one\rtwo\t2".len()
+        );
         cx.write_to_clipboard(ClipboardItem::new_string("single line".into()));
         w.press("ctrl-shift-v", cx);
         w.render_frame(cx);
@@ -634,6 +654,132 @@ fn paste_preview_requires_the_original_active_session(cx: &mut TestAppContext) {
         assert!(w.find("paste-cancel").visible());
         w.click("paste-cancel", cx);
         w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn paste_editor_sends_only_reviewed_input_and_checks_the_terminal_mode(cx: &mut TestAppContext) {
+    use gpui_kit::ClipboardItem;
+    let (_runtime, view, handle) = workspace_size(cx, 520., 400., Profiles::default());
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = rusterm_session::SessionState::Ready;
+            tab.screen.feed(b"\x1b[?2004h");
+        });
+        let pending = |cx: &gpui_kit::App| {
+            view.read(cx)
+                .current()
+                .unwrap()
+                .session
+                .input_stats()
+                .pending_bytes
+        };
+        w.render_frame(cx);
+        cx.write_to_clipboard(ClipboardItem::new_string("not sent".into()));
+        w.press("ctrl-alt-v", cx);
+        w.render_frame(cx);
+        assert!(w.find("paste-plain").visible());
+        assert!(w.find("paste-confirm").bounds().bottom() <= px(400.));
+        assert!(w.find("paste-confirm").bounds().right() <= px(520.));
+        w.press("ctrl-a", cx);
+        w.input("echo \u{202e}unsafe", cx);
+        w.press("ctrl-enter", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_some());
+        assert_eq!(pending(cx), 0);
+        w.press("ctrl-a", cx);
+        w.input("echo 'a\nb'\n", cx);
+        w.click("paste-plain", cx);
+        w.render_frame(cx);
+        w.press("ctrl-enter", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_none());
+        let first = b"echo 'a\rb'".len();
+        assert_eq!(pending(cx), first);
+        cx.write_to_clipboard(ClipboardItem::new_string("a\r\nb\r\n".into()));
+        w.press(
+            if cfg!(windows) {
+                "ctrl-v"
+            } else {
+                "ctrl-shift-v"
+            },
+            cx,
+        );
+        w.render_frame(cx);
+        assert_eq!(pending(cx), first);
+        w.press("ctrl-enter", cx);
+        w.render_frame(cx);
+        let total = first + b"\x1b[200~a\nb\x1b[201~".len();
+        assert_eq!(pending(cx), total);
+        cx.write_to_clipboard(ClipboardItem::new_string("x".repeat(256)));
+        w.press("shift-insert", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_some());
+        view.read(cx).current().unwrap().screen.feed(b"\x1b[?2004l");
+        w.press("ctrl-enter", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).paste.is_some());
+        assert_eq!(pending(cx), total);
+        w.press("escape", cx);
+        w.render_frame(cx);
+        view.read(cx).current().unwrap().screen.feed(b"\x1b[?1049h");
+        w.press("ctrl-v", cx);
+        assert_eq!(pending(cx), total + 1);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn paste_keeps_the_draft_and_session_when_the_queue_is_full(cx: &mut TestAppContext) {
+    use gpui_kit::ClipboardItem;
+    use rusterm_session::appearance::Palette;
+    let (_runtime, view, handle) = workspace_size(cx, 390., 460., Profiles::default());
+    cx.update_window(handle, |_, w, cx| {
+        appearance::apply(
+            Palette::from_values([0xf1f3f5, 0xffffff, 0x1c2936, 0x245d9c, 0xf9fafc, 0x182b3e]),
+            cx,
+        );
+        let capacity = 2 * 1024 * 1024;
+        view.update(cx, |v, cx| {
+            v.start(Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.state = rusterm_session::SessionState::Ready;
+            tab.profile = Some(rusterm_session::Profile {
+                host: "long-host".repeat(25),
+                user: "ops".into(),
+                port: 22,
+                key: None,
+            });
+            tab.screen.feed(b"\x1b[?2004h");
+            tab.session.write(vec![b'x'; capacity]).unwrap();
+        });
+        w.render_frame(cx);
+        cx.write_to_clipboard(ClipboardItem::new_string("echo x".into()));
+        w.press("ctrl-shift-v", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("input-state").value(), Some("echo x"));
+        w.press("ctrl-a", cx);
+        w.input("changed\ntext", cx);
+        w.press("ctrl-enter", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("input-state").value(), Some("changed\ntext"));
+        let confirm = w.find("paste-confirm").bounds();
+        assert!(confirm.right() <= px(390.) && confirm.bottom() <= px(460.));
+        assert!(w.find("input-state").bounds().bottom() <= confirm.top());
+        let stats = view.read(cx).current().unwrap().session.input_stats();
+        assert_eq!(stats.pending_bytes, capacity);
+        assert_eq!(stats.discarded_bytes, 0);
+        w.press("escape", cx);
+        w.render_frame(cx);
+        cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+        w.press("ctrl-alt-v", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("input-state").value(), Some(""));
+        w.press("ctrl-enter", cx);
         assert!(view.read(cx).paste.is_none());
     })
     .unwrap();

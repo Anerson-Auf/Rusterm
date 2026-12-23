@@ -49,7 +49,8 @@ On first use Rusterm imports `profiles.json`, keeps the original and saves a [ba
 | Focus the other terminal pane | `F6` |
 | Close the active tab | `Ctrl+Shift+W` |
 | Copy the selection | `Ctrl+Shift+C` |
-| Paste | `Ctrl+Shift+V` or `Shift+Insert` |
+| [Paste](docs/terminal-paste.md) | `Ctrl+Shift+V` or `Shift+Insert`, also `Ctrl+V` in Windows shell tabs |
+| Edit before pasting | `Ctrl+Alt+V`, then `Ctrl+Enter` to paste or `Esc` to cancel |
 | Scroll one page | `Shift+PageUp` or `Shift+PageDown` |
 
 ## Build from source

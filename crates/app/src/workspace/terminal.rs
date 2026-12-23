@@ -233,6 +233,7 @@ impl Preview {
 enum Edit {
     Copy,
     Paste,
+    EditPaste,
     SelectAll,
 }
 
@@ -247,12 +248,14 @@ impl Workspace {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }
-            Edit::Paste if tab.state.ready() => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.paste_text(text, w, cx);
-                }
+            Edit::Paste | Edit::EditPaste if tab.shell_ready() => {
+                let text = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .unwrap_or_default();
+                self.paste_text(text, matches!(action, Edit::EditPaste), w, cx);
             }
-            Edit::Paste => return,
+            Edit::Paste | Edit::EditPaste => return,
             Edit::SelectAll => tab.screen.with(Screen::select_all),
         }
         cx.notify();
@@ -326,8 +329,24 @@ impl Workspace {
             self.close_find(w, cx);
         } else if chord && key.key == "c" {
             self.edit_terminal(Edit::Copy, w, cx);
-        } else if (chord && key.key == "v") || (m.shift && key.key == "insert") {
-            self.edit_terminal(Edit::Paste, w, cx);
+        } else if m.control && m.alt && !m.shift && key.key == "v" {
+            self.edit_terminal(Edit::EditPaste, w, cx);
+        } else if (m.shift && key.key == "insert")
+            || (chord && key.key == "v")
+            || (cfg!(windows)
+                && m.control
+                && !m.alt
+                && key.key == "v"
+                && tab.session.serial.is_none()
+                && tab.screen.with(|screen| !screen.alternate_screen()))
+        {
+            if !event.is_held {
+                self.edit_terminal(Edit::Paste, w, cx);
+            }
+        } else if event.is_held && m.control && key.key == "enter" {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
         } else if m.shift && matches!(key.key.as_str(), "pageup" | "pagedown") {
             let delta = if key.key == "pageup" { 1 } else { -1 };
             tab.screen.with(|screen| {
@@ -411,7 +430,7 @@ impl Workspace {
         let owner = cx.weak_entity();
         let session = tab.session.id;
         let can_copy = tab.screen.with(|screen| screen.has_selection());
-        let can_paste = tab.state.ready();
+        let can_paste = tab.shell_ready();
         div()
             .id(("terminal", id))
             .flex_1()
@@ -487,6 +506,7 @@ impl Workspace {
                 };
                 menu.item(item(tr::copy_action(), Edit::Copy, can_copy))
                     .item(item(tr::paste_action(), Edit::Paste, can_paste))
+                    .item(item(tr::edit_paste(), Edit::EditPaste, can_paste))
                     .separator()
                     .item(item(tr::select_all(), Edit::SelectAll, true))
             })

@@ -117,13 +117,6 @@ impl Worker {
         self.with(|s| s.selected())
     }
 
-    pub(in crate::workspace) fn paste(&self, text: &str) -> Vec<u8> {
-        self.with(|screen| {
-            screen.bottom();
-            screen.paste(text)
-        })
-    }
-
     // One foreground consumer awaits each batch before submitting the next.
     // Yield the grid between slices so a long paste echo cannot monopolize input.
     pub(in crate::workspace) fn parse(&self, packets: Vec<Bytes>, visible: bool) -> Vec<u8> {
