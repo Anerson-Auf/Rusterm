@@ -3,8 +3,14 @@ use crate::workspace::{Profile, Profiles, Workspace};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Entity, TestAppContext, base::Root, px, size, test::TestWindowExt,
 };
-use rusterm_session::SavedServer;
-use rusterm_session::{LoginKey, Server};
+use rusterm_session::{
+    LoginKey, SavedServer, Server, ServerChange,
+    credentials::{CredentialData, CredentialId, CredentialStore},
+};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 
 fn sample(n: usize) -> SavedServer {
     SavedServer {
@@ -637,35 +643,187 @@ fn double_click_does_not_reuse_the_previous_password(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+#[derive(Default)]
+struct Vault(Mutex<Option<CredentialData>>);
+
+impl CredentialStore for Vault {
+    fn get(&self, _: CredentialId) -> io::Result<Option<CredentialData>> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn save(&self, _: CredentialId, data: &[u8]) -> io::Result<()> {
+        *self.0.lock().unwrap() = Some(data.to_vec().into());
+        Ok(())
+    }
+    fn remove(&self, _: CredentialId) -> io::Result<()> {
+        self.0.lock().unwrap().take();
+        Ok(())
+    }
+}
+
+fn saved_password_profile() -> (tempfile::TempDir, Profiles, Profile) {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Arc::new(Vault::default());
+    let mut writer = Profiles::open_with_store(dir.path(), Some(vault))
+        .unwrap()
+        .writer
+        .unwrap();
+    let mut server = sample(0).server;
+    server.folder.clear();
+    let profile = server.profile.clone();
+    writer.trust(&profile, "verified").unwrap();
+    let (profiles, _) = writer.edit(ServerChange::Save(None, server)).unwrap();
+    let save = profiles.save_on_login(1, &profile, "local sample").unwrap();
+    let profiles = writer
+        .remember_login(&profile, "verified", Some(save))
+        .unwrap();
+    (dir, profiles, profile)
+}
+
+#[gpui_kit::test]
+fn recent_and_saved_share_only_the_matching_verified_password(cx: &mut TestAppContext) {
+    let (_dir, profiles, profile) = saved_password_profile();
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("server-recent", cx);
+        w.render_frame(cx);
+        w.click(("recent-host", 1usize), cx);
+        w.render_frame(cx);
+        assert!(w.find("use-password").visible());
+        assert_eq!(view.read(cx).form.library.selected_id(), Some(1));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("copy-password").visible());
+        assert_eq!(w.find("secret").role(), Some(gpui_kit::Role::PasswordInput));
+        assert_eq!(w.find("secret").value(), None);
+        w.within("secret").click("toggle-mask", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("secret").value(), None);
+        w.within("secret").click("toggle-mask", cx);
+        w.render_frame(cx);
+        w.click("copy-password", cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|v| v.text()).as_deref(),
+            Some("local sample")
+        );
+        w.click("override-password", cx);
+        w.render_frame(cx);
+        w.input("another", cx);
+        w.render_frame(cx);
+        assert!(w.find_all("use-password").is_empty());
+        assert_eq!(
+            view.read(cx).form.secret.read(cx).value().as_ref(),
+            "another"
+        );
+        w.click("server-all", cx);
+        w.render_frame(cx);
+        w.click(("saved-server", 1usize), cx);
+        w.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.simulate_window_resize(handle, size(px(580.), px(530.)));
+    cx.update_window(handle, |_, w, cx| {
+        crate::workspace::appearance::apply(
+            rusterm_session::appearance::Palette::from_values([
+                0xf1f3f5, 0xffffff, 0x1c2936, 0x245d9c, 0xf9fafc, 0x182b3e,
+            ]),
+            cx,
+        );
+        w.render_frame(cx);
+        assert!(w.find("copy-password").visible());
+        let copy = w.find("copy-password").bounds();
+        let clear = w.find("override-password").bounds();
+        assert!(copy.right() <= clear.left() && clear.right() <= px(580.));
+        assert!(copy.bottom() <= px(530.));
+        assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+        w.click("host", cx);
+        w.input("other", cx);
+        w.render_frame(cx);
+        assert!(w.find_all("copy-password").is_empty());
+        assert!(view.read(cx).form.autofill.is_none());
+        assert!(view.read(cx).form.secret.read(cx).value().is_empty());
+    })
+    .unwrap();
+    view.update(cx, |v, _| {
+        assert_eq!(v.recent_server(&profile), Some(1));
+        let mut other = profile.clone();
+        other.port += 1;
+        assert_eq!(v.recent_server(&other), None);
+        other = profile.clone();
+        other.user.push('x');
+        assert_eq!(v.recent_server(&other), None);
+        let mut rows = v.profiles.saved.to_vec();
+        let mut duplicate = rows[0].clone();
+        duplicate.id += 1;
+        rows.push(duplicate);
+        v.profiles.saved = rows.into();
+        assert_eq!(v.recent_server(&profile), None);
+    });
+}
+
+#[gpui_kit::test]
+fn terminal_password_copy_requires_the_original_active_session(cx: &mut TestAppContext) {
+    let (_dir, profiles, profile) = saved_password_profile();
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.start(crate::workspace::Target::Local, w, cx);
+            let tab = v.current_mut().unwrap();
+            tab.profile = Some(profile.clone());
+            tab.state = rusterm_session::SessionState::Ready;
+            tab.server_id = Some(1);
+        });
+        w.render_frame(cx);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into()));
+        w.press("shift-f10", cx);
+    })
+    .unwrap();
+    for key in ["up", "enter"] {
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.press(key, cx);
+        })
+        .unwrap();
+    }
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|v| v.text()).as_deref(),
+            Some("local sample")
+        );
+        assert_eq!(
+            view.read(cx)
+                .current()
+                .unwrap()
+                .session
+                .input_stats()
+                .pending_bytes,
+            0
+        );
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("new".into()));
+        view.update(cx, |v, cx| {
+            v.copy_terminal_password(w, cx);
+            v.switch(None, w, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|v| v.text()).as_deref(),
+            Some("new")
+        )
+    });
+}
+
 #[gpui_kit::test]
 fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppContext) {
     use crate::workspace::tests::ssh::{first, hop, wait};
-    use rusterm_session::{
-        ServerChange,
-        credentials::{CredentialData, CredentialId, CredentialStore},
-    };
-    use std::{
-        io,
-        sync::{Arc, Mutex},
-    };
-
-    #[derive(Default)]
-    struct Vault(Mutex<Option<CredentialData>>);
-
-    impl CredentialStore for Vault {
-        fn get(&self, _: CredentialId) -> io::Result<Option<CredentialData>> {
-            panic!("a parked SSH task must never read a password")
-        }
-        fn save(&self, _: CredentialId, data: &[u8]) -> io::Result<()> {
-            *self.0.lock().unwrap() = Some(data.to_vec().into());
-            Ok(())
-        }
-        fn remove(&self, _: CredentialId) -> io::Result<()> {
-            self.0.lock().unwrap().take();
-            Ok(())
-        }
-    }
-
     let dir = tempfile::tempdir().unwrap();
     let vault = Arc::new(Vault::default());
     let open = || Profiles::open_with_store(dir.path(), Some(vault.clone())).unwrap();

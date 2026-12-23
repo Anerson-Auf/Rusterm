@@ -111,6 +111,18 @@ impl Library {
 }
 
 impl Workspace {
+    fn recent_server(&self, profile: &Profile) -> Option<i64> {
+        let mut matches = self.profiles.saved.iter().filter(|entry| {
+            entry.server.profile == *profile && entry.server.options.via.is_empty()
+        });
+        let id = matches.next()?.id;
+        if matches.next().is_some() {
+            return None;
+        }
+        self.profiles.password_reference(id)?;
+        Some(id)
+    }
+
     pub(in crate::workspace) fn matching_servers(&self, query: &str) -> Vec<usize> {
         self.form.library.index.quick_matches(&self.profiles, query)
     }
@@ -231,7 +243,7 @@ impl Workspace {
                 self.browse_servers(Filter::Saved, path.clone(), w, cx);
                 return;
             }
-            Item::Recent(_, profile) => (profile.clone(), None),
+            Item::Recent(_, profile) => (profile.clone(), self.recent_server(profile)),
             Item::Saved(index, id) => {
                 let Some(entry) = self.profiles.saved.get(*index).filter(|s| s.id == *id) else {
                     return;
@@ -343,7 +355,11 @@ impl Workspace {
                 )
             }
             Item::Recent(id, p) => {
+                let saved = self.recent_server(p);
+                selected = saved.is_some() && library.selected == saved;
                 let method = match &p.key {
+                    None if saved.is_some() => tr::password_saved(),
+                    Some(_) if saved.is_some() => tr::key_saved(),
                     Some(LoginKey::Agent { agent, .. }) => agent.label(),
                     Some(LoginKey::Certificate { .. }) => tr::certificate(),
                     Some(LoginKey::File(_)) => tr::key(),

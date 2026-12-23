@@ -27,6 +27,7 @@ pub(super) struct Form {
     key: Entity<InputState>,
     certificate: Entity<InputState>,
     secret: Entity<InputState>,
+    autofill: Option<passwords::Autofill>,
     agent: Option<agent::Picker>,
     interactive: bool,
     pub(super) via: JumpRoute,
@@ -55,6 +56,7 @@ impl Form {
                     .masked(true)
                     .placeholder(tr::secret_hint())
             }),
+            autofill: None,
             agent: None,
             interactive: false,
             via: JumpRoute::default(),
@@ -114,7 +116,8 @@ impl Form {
         form
     }
 
-    pub(super) fn cancel_route(&mut self) {
+    pub(super) fn leave_connection_form(&mut self) {
+        self.autofill = None;
         self.launch = None;
     }
 
@@ -474,10 +477,7 @@ impl Workspace {
                 None => form.child(self.identity_files(cx)).child(labeled(
                     cx,
                     tr::password_or_passphrase(),
-                    Input::new(&self.form.secret)
-                        .id("secret")
-                        .aria_label(tr::password_or_passphrase())
-                        .mask_toggle(),
+                    self.password_field(cx),
                 )),
             })
             .when_some(

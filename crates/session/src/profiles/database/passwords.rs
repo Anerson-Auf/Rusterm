@@ -163,6 +163,13 @@ impl SavedLogin {
             .map_err(|_| anyhow::anyhow!(tr::password_delete_failed()))
     }
 
+    pub fn read_saved_password(self) -> Option<Zeroizing<String>> {
+        if !matches!(self.id.0, Address::Server(..)) || self.profile.key.is_some() {
+            return None;
+        }
+        self.payload()
+    }
+
     pub(crate) fn read(self) -> Option<String> {
         if self.profile.key.is_some() {
             return None;

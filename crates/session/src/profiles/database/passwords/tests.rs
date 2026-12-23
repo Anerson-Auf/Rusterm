@@ -66,6 +66,7 @@ fn saved_key_and_phrase_are_scoped_to_the_verified_server_and_path() -> Result<(
     writer.remember_login(&profile, "verified", Some(pending))?;
     let login = open()?.saved_login(1, &profile).unwrap();
     assert!(login.clone().read().is_none());
+    assert!(login.clone().read_saved_password().is_none());
     let (key, phrase) = login.clone().read_key().unwrap();
     assert_eq!(*key, sample);
     assert_eq!(*phrase, TEXT);
@@ -148,6 +149,7 @@ fn manual_logins_keep_their_account_and_host_key_scope() -> Result<()> {
         Some(TEXT)
     );
     let login = saved.account_login(&profile).unwrap();
+    assert!(login.clone().read_saved_password().is_none());
     let mut changed = login.clone();
     changed.pin.push('x');
     assert!(changed.read().is_none());
@@ -198,6 +200,11 @@ fn only_a_confirmed_login_can_persist_a_secret() -> Result<()> {
     writer.trust(&profile, "correct")?;
     let saved = writer.remember_login(&profile, "correct", Some(pending))?;
     let request = saved.password_reference(1).unwrap();
+    let login = saved.saved_login(1, &profile).unwrap();
+    assert_eq!(login.clone().read_saved_password().unwrap().as_str(), TEXT);
+    let mut stale = login;
+    stale.pin.push('x');
+    assert!(stale.read_saved_password().is_none());
     assert!(saved.save_on_login(1, &profile, TEXT).is_err());
     assert_eq!(
         open()?.saved_login(1, &profile).unwrap().read().as_deref(),

@@ -446,6 +446,10 @@ labels! {
     password_destination: "Remember in Windows after successful login", "Запомнить в Windows после успешного входа";
     use_typed_secret: "Using the value you entered", "Вход с введёнными данными";
     password_saved: "Password saved", "Пароль сохранён";
+    password_copy: "Copy password", "Скопировать пароль";
+    password_copied: "Password copied", "Пароль скопирован";
+    password_copy_failed: "Clipboard unavailable. Try copying again.", "Буфер обмена занят. Повтори копирование.";
+    password_override: "Enter another password for this connection", "Ввести другой пароль для этого подключения";
     key_saved: "Key saved in Windows", "Ключ сохранён в Windows";
     forget_key: "Forget key", "Забыть ключ";
     forget_password: "Forget password", "Забыть пароль";

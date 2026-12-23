@@ -6,13 +6,13 @@ Enter a path such as `Production/Databases` to create nested folders. To move a 
 
 ## Find and connect
 
-Use Ctrl+K anywhere to find a saved server, including by folder and tag. The palette shows up to five favorites before you type and up to 32 matches as you type. Enter loads the saved connection and clears the password field. Use the full library to see every match.
+Use Ctrl+K anywhere to find a saved server, including by folder and tag. The palette shows up to five favorites before you type and up to 32 matches as you type. Enter loads the selected profile and its saved login. Use the full library to see every match.
 
 Choose Servers on the left or press `Ctrl+F` in the connection form. In a narrow window you can also use the search icon. Search matches names, logins, hosts, ports, folders and tags. For example, `prod sql` can match a folder and a tag on the same server. Use the arrow keys to select a result.
 
 - Click a server to load its details and clear the previous password.
-- Press Enter in search, use the arrow on a row or double-click to connect. Rusterm uses the saved login for that entry. To enter a password or key passphrase manually, click once and fill in the field.
-- Open Recent for the last 20 successful connections. Saving a server does not add it to Recent or confirm its SSH host key.
+- Press Enter in search, use the arrow on a row or double-click to connect. Rusterm uses the saved login for that entry.
+- Recent lists the last 20 successful connections. If exactly one direct saved profile matches the host, port, username and login method and has a stored credential, Recent opens that profile. For duplicate profiles, select the intended entry in Saved.
 
 ## Change a saved entry
 
@@ -50,12 +50,14 @@ A prompt exchange can take up to two minutes, with up to eight rounds of eight f
 
 1. Enter the password or select a private key file and enter its passphrase. For a new server, choose Save server, check Remember password or Keep a copy of the key and passphrase and choose Save and connect. For an existing entry, use its save-and-connect button.
 2. Check the SSH fingerprint before accepting a new host. Rusterm stores the password or the private key and its optional passphrase in [Windows Credential Manager](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credwritew) after the shell opens.
-3. Next time, double-click the entry or choose Connect. Rusterm checks the host key before reading the saved credential. The field stays empty. Typing a different value overrides the saved one for this connection.
+3. Select a verified profile to fill the masked password field. The eye shows the password. Use the × in the field to type a different password for this connection. The saved value stays in Windows. Imported passwords become available in the field after the first host key verification.
 4. To replace a credential, choose Forget password or Forget key, confirm and save the new one. Forget the credential before deleting the entry or changing the host, port, user, key path or login method. You can rename the server and edit its folder, labels or session options at any time.
 
 By default the profile remembers only the key path. If you opt in to a copy, Rusterm keeps the exact key file used for login (up to 48 KiB) in Windows. Replacing the original file does not rotate that copy. Forget it first to switch keys. Keep the original as a backup and keep any separate certificate file in place.
 
-A saved credential belongs to one entry and Windows account on this computer. Other programs running as that Windows user can access generic credentials. Avoid saving credentials on shared Windows accounts. SQLite keeps a random reference. Duplicating or exporting a server leaves the reference behind. Equipment checks and Recent do not use the entry's credential.
+Use Copy password in the field or right-click a connected SSH terminal and choose Copy password. This copies the saved SSH password, even if you typed a temporary override. It never submits input. The button requests [exclusion from Windows clipboard history and sync](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history-formats). While Rusterm is running it attempts to clear that clipboard item after 45 seconds. Copying anything else cancels the cleanup. Other clipboard tools can still read the password.
+
+A saved credential belongs to one entry and Windows account on this computer. Other programs running as that Windows user can access generic credentials. Avoid saving credentials on shared Windows accounts. SQLite keeps a random reference. Duplicating or exporting a server leaves the reference behind. Equipment checks do not use the entry's credential.
 
 If an entry was removed outside Rusterm, forget the stale reference and save the password again. If Windows or Rusterm stops during a save, an unlinked generic credential may remain under `Rusterm/SSH/` in Credential Manager.
 

@@ -232,6 +232,7 @@ impl Preview {
 #[derive(Clone, Copy)]
 enum Edit {
     Copy,
+    CopyPassword,
     Paste,
     EditPaste,
     SelectAll,
@@ -248,6 +249,7 @@ impl Workspace {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }
+            Edit::CopyPassword => self.copy_terminal_password(w, cx),
             Edit::Paste | Edit::EditPaste if tab.shell_ready() => {
                 let text = cx
                     .read_from_clipboard()
@@ -431,6 +433,7 @@ impl Workspace {
         let session = tab.session.id;
         let can_copy = tab.screen.with(|screen| screen.has_selection());
         let can_paste = tab.shell_ready();
+        let can_copy_password = self.can_copy_password(tab);
         div()
             .id(("terminal", id))
             .flex_1()
@@ -504,11 +507,16 @@ impl Workspace {
                             });
                         })
                 };
-                menu.item(item(tr::copy_action(), Edit::Copy, can_copy))
+                let menu = menu.item(item(tr::copy_action(), Edit::Copy, can_copy))
                     .item(item(tr::paste_action(), Edit::Paste, can_paste))
                     .item(item(tr::edit_paste(), Edit::EditPaste, can_paste))
                     .separator()
-                    .item(item(tr::select_all(), Edit::SelectAll, true))
+                    .item(item(tr::select_all(), Edit::SelectAll, true));
+                if can_copy_password {
+                    menu.separator().item(item(tr::password_copy(), Edit::CopyPassword, true))
+                } else {
+                    menu
+                }
             })
             .occlude(true)
     }

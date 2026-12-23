@@ -383,7 +383,7 @@ impl Workspace {
             tab.files.close_location();
         }
         self.commands = None;
-        self.form.cancel_route();
+        self.form.leave_connection_form();
         self.retry = None;
         self.forwarding = None;
         self.paste = None;
@@ -1097,7 +1097,10 @@ impl Render for Workspace {
                     self.challenge_page(tab, cx).into_any_element()
                 }
                 None if self.equipment.visible => self.equipment_page(cx).into_any_element(),
-                None => self.connect_page(window, cx).into_any_element(),
+                None => {
+                    self.sync_password_field(window, cx);
+                    self.connect_page(window, cx).into_any_element()
+                }
                 Some(tab) if tab.trust.is_some() => self.verify_page(tab, cx).into_any_element(),
                 Some(tab) if !tab.state.ready() && !tab.state.closed() => column()
                     .flex_1()

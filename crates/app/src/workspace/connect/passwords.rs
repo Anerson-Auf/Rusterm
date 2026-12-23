@@ -1,6 +1,9 @@
 use super::*;
 use rusterm_session::{ForgetPassword, PasswordSave, ServerChange};
 
+mod autofill;
+pub(super) use autofill::Autofill;
+
 pub(super) enum LoginAction {
     Manual,
     #[cfg(windows)]
