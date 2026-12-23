@@ -113,7 +113,11 @@ impl Profiles {
         Some(SavedLogin {
             id: *self.passwords.get(&id)?,
             profile: profile.clone(),
-            pin: self.fingerprint(profile)?,
+            pin: match self.fingerprint(profile) {
+                Some(pin) => pin,
+                None if profile.key.is_none() => String::new(),
+                None => return None,
+            },
             vault: self.vault.clone()?,
         })
     }
@@ -179,7 +183,18 @@ impl SavedLogin {
         ))
     }
 
+    pub(crate) fn approved(mut self, pin: &str) -> Option<Self> {
+        if pin.is_empty() || !self.pin.is_empty() {
+            return None;
+        }
+        self.pin = pin.to_owned();
+        Some(self)
+    }
+
     fn payload(self) -> Option<Zeroizing<String>> {
+        if self.pin.is_empty() {
+            return None;
+        }
         let bytes = self.vault.get(self.id).ok()??;
         let password = match self.id.0 {
             Address::Account(_) => {
@@ -236,6 +251,111 @@ pub(super) struct Write<'a> {
     id: CredentialId,
     vault: &'a dyn CredentialStore,
     data: Zeroizing<Vec<u8>>,
+}
+
+pub(super) fn import<'a>(
+    db: &Connection,
+    vault: Option<&'a dyn CredentialStore>,
+    server: i64,
+    profile: &Profile,
+    password: Zeroizing<String>,
+) -> Result<Write<'a>> {
+    let vault = vault.ok_or_else(|| anyhow::anyhow!(tr::password_save_failed()))?;
+    ensure!(
+        profile.key.is_none() && current_login(db, server)? == *profile && !password.is_empty(),
+        tr::server_import_changed()
+    );
+    let pin: Option<String> = db
+        .query_row(
+            "SELECT fingerprint FROM known_hosts WHERE endpoint=?1",
+            [profile.endpoint()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let key = Uuid::new_v4();
+    let id = CredentialId(Address::Server(server, key));
+    let mut data = Zeroizing::new(binding(
+        server,
+        key,
+        profile,
+        pin.as_deref().unwrap_or_default(),
+    )?);
+    data.extend_from_slice(password.as_bytes());
+    ensure!(data.len() <= 2450, tr::password_save_failed());
+    db.execute(
+        "INSERT INTO credential_refs VALUES (?1, ?2)",
+        (server, key.to_string()),
+    )
+    .map_err(|_| anyhow::anyhow!(tr::server_import_changed()))?;
+    Ok(Write { id, vault, data })
+}
+
+pub(super) fn commit_batch(tx: Transaction<'_>, writes: Vec<Write<'_>>) -> Result<()> {
+    let mut count = 0;
+    let result = (|| {
+        for w in &writes {
+            w.vault
+                .save(w.id, &w.data)
+                .map_err(|_| anyhow::anyhow!(tr::password_save_failed()))?;
+            count += 1;
+        }
+        tx.commit()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let mut failed = false;
+        for w in &writes[..count] {
+            failed |= w.vault.remove(w.id).is_err();
+        }
+        ensure!(!failed, tr::password_delete_failed());
+    }
+    result
+}
+
+pub(super) fn bind_imports(
+    db: &Connection,
+    profiles: &Profiles,
+    endpoint: &str,
+    pin: &str,
+) -> Result<()> {
+    ensure!(!pin.is_empty(), tr::host_changed());
+    for entry in profiles.saved.iter() {
+        let server = entry.id;
+        if entry.server.profile.key.is_some() || entry.server.profile.endpoint() != endpoint {
+            continue;
+        }
+        let Some(&id) = profiles.passwords.get(&server) else {
+            continue;
+        };
+        let Address::Server(_, key) = id.0 else {
+            continue;
+        };
+        let profile = current_login(db, server)?;
+        ensure!(profile == entry.server.profile, tr::server_import_changed());
+        let unavailable = || anyhow::anyhow!(tr::password_unavailable());
+        let vault = profiles.vault.as_deref().ok_or_else(unavailable)?;
+        let bytes = vault
+            .get(id)
+            .map_err(|_| unavailable())?
+            .ok_or_else(unavailable)?;
+        let pending = binding(server, key, &profile, "")?;
+        let mut data = Zeroizing::new(binding(server, key, &profile, pin)?);
+        if bytes.starts_with(&data) {
+            continue;
+        }
+        let password = bytes
+            .strip_prefix(pending.as_slice())
+            .ok_or_else(unavailable)?;
+        ensure!(
+            !password.is_empty() && data.len() + password.len() <= 2560,
+            tr::password_save_failed()
+        );
+        data.extend_from_slice(password);
+        vault
+            .save(id, &data)
+            .map_err(|_| anyhow::anyhow!(tr::password_save_failed()))?;
+    }
+    Ok(())
 }
 
 impl PasswordSave {

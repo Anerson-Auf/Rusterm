@@ -11,6 +11,8 @@ use std::{
 
 mod config;
 mod electerm;
+mod passwords;
+pub use passwords::{PasswordImport, preview_file};
 #[cfg(test)]
 mod tests;
 
@@ -108,6 +110,8 @@ pub fn export(path: &Path, saved: &[SavedServer]) -> Result<()> {
 }
 
 pub struct Preview {
+    passwords: std::collections::HashMap<usize, PasswordImport>,
+    pub local_electerm: bool,
     identities: std::collections::BTreeMap<String, config::Hints>,
     pub entries: Vec<Server>,
     pub skipped: usize,
@@ -157,7 +161,15 @@ pub fn preview_electerm(saved: &[SavedServer], default_user: &str) -> Result<Pre
 
 pub fn preview(path: &Path, saved: &[SavedServer], default_user: &str) -> Result<Preview> {
     let bytes = read_file(path)?;
-    let text = utf8(&bytes)?;
+    preview_text(path, utf8(&bytes)?, saved, default_user)
+}
+
+fn preview_text(
+    path: &Path,
+    text: &str,
+    saved: &[SavedServer],
+    default_user: &str,
+) -> Result<Preview> {
     let mut identities = std::collections::BTreeMap::new();
     let (mut entries, unsupported) = if path
         .extension()
@@ -180,6 +192,10 @@ pub fn preview(path: &Path, saved: &[SavedServer], default_user: &str) -> Result
     }
     let entries = new_only(saved, entries);
     Ok(Preview {
+        passwords: Default::default(),
+        local_electerm: path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("nedb")),
         identities,
         skipped: count - entries.len(),
         unsupported,
@@ -195,11 +211,16 @@ impl Preview {
     }
 
     pub fn select(self, selected: &[bool]) -> ServerChange {
+        let passwords = self.passwords;
         let rows = self
             .entries
             .into_iter()
             .zip(selected)
-            .filter_map(|(server, enabled)| enabled.then_some(server))
+            .enumerate()
+            .filter_map(|(i, (server, enabled))| {
+                (*enabled && !passwords.get(&i).is_some_and(|p| p.existing.is_some()))
+                    .then_some(server)
+            })
             .collect();
         ServerChange::Import(rows)
     }

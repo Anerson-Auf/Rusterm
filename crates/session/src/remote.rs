@@ -56,7 +56,7 @@ impl Login {
             program: RemoteProgram::Shell(None),
             recovery: None,
             profile: login.profile().clone(),
-            pin: Some(login.pin().to_owned()),
+            pin: (!login.pin().is_empty()).then(|| login.pin().to_owned()),
             password: Some(login),
             keepalive,
             secret: Default::default(),
@@ -104,10 +104,15 @@ async fn connect(
         let _ = tx.send(Event::State(SessionState::Authenticating)).await;
     };
     let ask = |challenge| tx.try_send(Event::Challenge(challenge)).is_ok();
+    let approved = std::sync::OnceLock::<String>::new();
     let mut credentials = || match (&profile.key, password.as_ref()) {
         (None, Some(login)) => {
             let login = login.clone();
-            AuthMethod::SavedPassword(Box::new(move || login.read()))
+            let accepted = approved.get().cloned();
+            AuthMethod::SavedPassword(Box::new(move || match accepted {
+                None => login.read(),
+                Some(pin) => login.approved(&pin)?.read(),
+            }))
         }
         (Some(LoginKey::File(path) | LoginKey::Certificate { key: path, .. }), login)
             if login.is_some() || copy.is_some() =>
@@ -167,8 +172,9 @@ async fn connect(
         SshSession::connect_with_prompts(config, authenticating, Some(&ask), gateway.as_deref())
             .await
     };
+    let unknown = pin.is_none();
     match open(pin).await {
-        Err(SshError::UnknownHost(key)) if password.is_none() => {
+        Err(SshError::UnknownHost(key)) if unknown => {
             let (reply, decision) = oneshot::channel();
             tx.send(Event::Verify(key.clone(), reply))
                 .await
@@ -177,6 +183,7 @@ async fn connect(
             tx.send(Event::State(SessionState::Connecting))
                 .await
                 .map_err(|_| anyhow::anyhow!(tr::tab_closed()))?;
+            let _ = approved.set(key.clone());
             Ok(open(Some(key)).await?)
         }
         result => Ok(result?),

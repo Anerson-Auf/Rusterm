@@ -593,6 +593,38 @@ async fn password_lookup_waits_for_the_pinned_host() -> anyhow::Result<()> {
     let saved = writer.remember_login(&identity, &pin, Some(pending))?;
     let stored_key = Target::Saved(saved.saved_login(1, &identity).unwrap());
     let mut attempts = vec![(stored_key, vault, None, 1)];
+    let imported = Arc::new(Vault::default());
+    let folder = tempfile::tempdir()?;
+    let file = folder.path().join("bookmarks.json");
+    let json = serde_json::json!({"bookmarks":[{"host":"127.0.0.1","port":port,"username":"test","password":"test"}]});
+    std::fs::write(&file, json.to_string())?;
+    let mut profiles = Profiles::open_with_store(folder.path(), Some(imported.clone()))?;
+    let mut db = profiles.writer.take().unwrap();
+    let review = rusterm_session::server_file::preview_file(&file, &profiles, "")?;
+    let (profiles, _) = db.edit(review.select_with_passwords(&[true]))?;
+    timeout(Duration::from_secs(12), async {
+        let manager = SessionManager::new(tokio::runtime::Handle::current());
+        let target = Target::Saved(profiles.saved_login(1, &login).unwrap());
+        let (tab, events) = manager.start(target, Default::default());
+        let Event::Verify(actual, approve) = events.recv().await? else {
+            anyhow::bail!("expected host verification")
+        };
+        assert_eq!(imported.reads.load(Ordering::Relaxed), 0);
+        assert_eq!(actual, pin);
+        db.trust(&login, &actual)?;
+        approve.send(()).unwrap();
+        loop {
+            match events.recv().await? {
+                Event::State(SessionState::Ready) => break,
+                Event::State(s) if !s.closed() => (),
+                _ => anyhow::bail!("imported login failed"),
+            }
+        }
+        drop(tab);
+        manager.shutdown().await;
+        anyhow::Ok(())
+    })
+    .await??;
     for manual in [true, false] {
         for (fingerprint, expected, reads) in [
             ("different", Some(Failure::HostKeyChanged), 0),

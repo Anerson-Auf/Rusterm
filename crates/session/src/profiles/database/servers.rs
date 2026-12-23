@@ -87,6 +87,7 @@ pub enum ServerChange {
     Remove(i64),
     ForgetPassword(super::passwords::ForgetPassword),
     Import(Vec<Server>),
+    ImportPasswords(Vec<Server>, Vec<crate::server_file::PasswordImport>),
 }
 
 impl Server {
@@ -250,6 +251,7 @@ impl ProfileWriter {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut writes = vec![];
         let selected = match change {
             ServerChange::Save(id, server) => Some(save(&tx, id, server)?),
             ServerChange::Tunnel {
@@ -278,6 +280,56 @@ impl ProfileWriter {
                     params![serde_json::to_string(&options)?, expected.id],
                 )?;
                 Some(expected.id)
+            }
+            ServerChange::ImportPasswords(plain, imports) => {
+                let current = read(&tx)?;
+                let mut seen = std::collections::HashMap::new();
+                for saved in current.iter() {
+                    seen.entry(crate::server_file::identity(&saved.server))
+                        .and_modify(|s| *s = None)
+                        .or_insert(Some(saved));
+                }
+                ensure!(!imports.is_empty(), tr::server_import_changed());
+                for mut server in plain {
+                    server.normalize()?;
+                    ensure!(
+                        server.profile.key.is_none()
+                            && seen
+                                .insert(crate::server_file::identity(&server), None)
+                                .is_none(),
+                        tr::server_import_changed()
+                    );
+                    save(&tx, None, server)?;
+                }
+                for import in imports {
+                    let server = import.server;
+                    let profile = server.profile.clone();
+                    let identity = crate::server_file::identity(&server);
+                    let id = if let Some(id) = import.existing {
+                        ensure!(
+                            seen.get(&identity)
+                                .copied()
+                                .flatten()
+                                .is_some_and(|s| s.id == id && s.server.profile == profile),
+                            tr::server_import_changed()
+                        );
+                        id
+                    } else {
+                        ensure!(
+                            seen.insert(identity, None).is_none(),
+                            tr::server_import_changed()
+                        );
+                        save(&tx, None, server)?
+                    };
+                    writes.push(super::passwords::import(
+                        &tx,
+                        self.vault.as_deref(),
+                        id,
+                        &profile,
+                        import.password,
+                    )?);
+                }
+                None
             }
             ServerChange::Import(mut servers) => {
                 for server in &mut servers {
@@ -312,7 +364,7 @@ impl ProfileWriter {
         )?;
         let mut next = snapshot(&tx, &self.vault)?;
         next.saved = read(&tx)?;
-        tx.commit()?;
+        super::passwords::commit_batch(tx, writes)?;
         self.saved = next.saved.clone();
         Ok((next, selected))
     }

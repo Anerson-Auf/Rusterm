@@ -265,6 +265,26 @@ pub(super) fn json(text: &str, fallback: &str) -> Result<(Vec<Server>, usize)> {
 }
 
 fn servers(data: Export, fallback: &str) -> Result<(Vec<Server>, usize)> {
+    collect(data, fallback, |_| {})
+}
+
+pub(super) fn exported(
+    text: &str,
+    fallback: &str,
+    accepted: impl FnMut(usize),
+) -> Result<Option<(Vec<Server>, usize)>> {
+    let shape: Shape = decode(text)?;
+    if shape.format || shape.servers || !shape.bookmarks {
+        return Ok(None);
+    }
+    collect(decode(text)?, fallback, accepted).map(Some)
+}
+
+fn collect(
+    data: Export,
+    fallback: &str,
+    mut accepted: impl FnMut(usize),
+) -> Result<(Vec<Server>, usize)> {
     let rows = data.bookmarks.0;
     let count = rows.len();
     ensure!(
@@ -279,7 +299,7 @@ fn servers(data: Export, fallback: &str) -> Result<(Vec<Server>, usize)> {
             ensure!(ids.insert(id), tr::server_file_invalid());
         }
     }
-    for row in rows {
+    for (index, row) in rows.into_iter().enumerate() {
         let folder = row
             .id
             .as_ref()
@@ -288,6 +308,7 @@ fn servers(data: Export, fallback: &str) -> Result<(Vec<Server>, usize)> {
             .cloned()
             .unwrap_or_else(|| "Electerm".into());
         if let Some(server) = row.server(folder, fallback) {
+            accepted(index);
             entries.push(server);
         }
     }

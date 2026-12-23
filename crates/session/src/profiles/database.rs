@@ -317,7 +317,7 @@ impl ProfileWriter {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute(
+        let inserted = tx.execute(
             "INSERT INTO known_hosts VALUES (?1, ?2) ON CONFLICT(endpoint) DO NOTHING",
             (profile.endpoint(), fingerprint),
         )?;
@@ -328,6 +328,10 @@ impl ProfileWriter {
             tr::host_changed()
         );
         let logins = Logins::capture(&tx, &next)?;
+        if inserted == 1 && !next.passwords.is_empty() {
+            next.saved = servers::read(&tx)?;
+            passwords::bind_imports(&tx, &next, &profile.endpoint(), fingerprint)?;
+        }
         tx.commit()?;
         self.logins = logins;
         Ok(next)
