@@ -7,10 +7,11 @@ use rusterm_session::{
 pub(super) enum Notice {
     Working,
     Error(String),
-    Importing(usize, String),
-    Imported(usize),
+    Importing(usize, usize, String),
+    Imported(usize, usize),
     Exported(usize),
     Skipped(usize, usize),
+    LocalBookmarksPresent,
 }
 
 impl Notice {
@@ -18,8 +19,10 @@ impl Notice {
         match self {
             Self::Working | Self::Importing(..) => tr::server_file_busy().into(),
             Self::Error(error) => tr::server_file_error(error),
-            Self::Imported(n) => tr::server_imported(*n),
+            Self::Imported(n, 0) => tr::server_imported(*n),
+            Self::Imported(n, p) => tr::passwords_imported(*n, *p),
             Self::Exported(n) => tr::server_exported(*n),
+            Self::LocalBookmarksPresent => tr::electerm_import_note().into(),
             Self::Skipped(0, n) => tr::server_unsupported(*n),
             Self::Skipped(n, 0) => tr::server_skipped(*n),
             Self::Skipped(n, m) => {
@@ -35,6 +38,7 @@ pub(super) struct Review {
     fields: Vec<String>,
     visible: Vec<usize>,
     selected: Vec<bool>,
+    include_passwords: bool,
     pub(super) count: usize,
     cursor: usize,
     scroll: UniformListScrollHandle,
@@ -70,6 +74,7 @@ impl Review {
             fields: data.entries.iter().map(index::searchable).collect(),
             visible: (0..count).collect(),
             data,
+            include_passwords: false,
             selected: vec![true; count],
             count,
             cursor: 0,
@@ -113,6 +118,14 @@ impl Review {
                 .collect::<Vec<_>>();
             format!("{}, {}", path.join(" → "), server.folder)
         };
+        if self.data.has_password(index) {
+            let status = if self.data.password_only(index) {
+                tr::import_password_only()
+            } else {
+                tr::password()
+            };
+            detail = format!("{status} · {detail}");
+        }
         if let Some(hints) = self.data.skipped_identity(index) {
             detail.push_str(&format!(", {} {hints}", tr::server_identity_skipped()));
         }
@@ -180,6 +193,12 @@ impl Review {
     pub fn panel(&self, wide: bool, cx: &Context<Workspace>) -> impl IntoElement + use<> {
         let view = cx.entity();
         let all = self.visible.iter().all(|&i| self.selected[i]);
+        let (new, passwords) = self.data.selected_counts(&self.selected);
+        let count = if self.include_passwords {
+            self.count
+        } else {
+            new
+        };
         column()
             .w(px(if wide { 680. } else { 460. }))
             .h(px(if wide { 460. } else { 308. }))
@@ -215,7 +234,35 @@ impl Review {
                             })),
                     ),
             )
-            .child(muted(cx).child(tr::server_import_note()))
+            .map(|panel| {
+                if passwords > 0 {
+                    panel.child(
+                        Button::new("import-passwords")
+                            .small()
+                            .ghost()
+                            .aria_selected(self.include_passwords)
+                            .icon(if self.include_passwords {
+                                IconName::CircleCheck
+                            } else {
+                                IconName::Square
+                            })
+                            .label(tr::import_passwords(passwords))
+                            .tooltip(tr::import_passwords_help())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(review) = &mut this.form.library.review {
+                                    review.include_passwords = !review.include_passwords;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                } else {
+                    panel.child(muted(cx).child(if self.data.local_electerm {
+                        tr::electerm_import_note()
+                    } else {
+                        tr::server_import_note()
+                    }))
+                }
+            })
             .child(
                 Input::new(&self.search)
                     .id("import-search")
@@ -257,8 +304,12 @@ impl Review {
                     .child(
                         Button::new("confirm-import")
                             .primary()
-                            .label(tr::server_import_count(self.count))
-                            .disabled(self.count == 0)
+                            .label(if self.include_passwords && passwords > 0 {
+                                tr::import_with_passwords(count)
+                            } else {
+                                tr::server_import_count(count)
+                            })
+                            .disabled(count == 0)
                             .on_click(
                                 cx.listener(|this, _, w, cx| this.finish_import(true, w, cx)),
                             ),
@@ -279,7 +330,7 @@ impl Workspace {
         }
         self.form.library.busy = true;
         self.form.library.notice = Some(Notice::Working);
-        let saved = self.profiles.saved.clone();
+        let profiles = self.profiles.snapshot();
         let user = self.form.user.read(cx).value().to_string();
         let selection = (!electerm).then(|| pick_path(false, cx));
         cx.notify();
@@ -288,14 +339,16 @@ impl Workspace {
                 Some(pick) => match pick.await {
                     Some(path) => Some(
                         cx.background_executor()
-                            .spawn(async move { server_file::preview(&path, &saved, &user) })
+                            .spawn(
+                                async move { server_file::preview_file(&path, &profiles, &user) },
+                            )
                             .await,
                     ),
                     None => None,
                 },
                 None => Some(
                     cx.background_executor()
-                        .spawn(async move { server_file::preview_electerm(&saved, &user) })
+                        .spawn(async move { server_file::preview_electerm(&profiles.saved, &user) })
                         .await,
                 ),
             };
@@ -305,6 +358,11 @@ impl Workspace {
                 list.notice = match result {
                     None => None,
                     Some(Err(error)) => Some(Notice::Error(error.to_string())),
+                    Some(Ok(data))
+                        if data.entries.is_empty() && data.local_electerm && data.skipped > 0 =>
+                    {
+                        Some(Notice::LocalBookmarksPresent)
+                    }
                     Some(Ok(data)) if data.entries.is_empty() => {
                         Some(Notice::Skipped(data.skipped, data.unsupported))
                     }
@@ -358,22 +416,36 @@ impl Workspace {
         let Some(review) = list.review.take() else {
             return;
         };
-        if accept && review.count != 0 {
+        let (new, passwords) = review.data.selected_counts(&review.selected);
+        let passwords = if review.include_passwords {
+            passwords
+        } else {
+            0
+        };
+        if accept && (new > 0 || passwords > 0) {
             let mut folders = review
                 .data
                 .entries
                 .iter()
                 .zip(&review.selected)
-                .filter_map(|(s, &checked)| checked.then_some(&s.folder));
+                .enumerate()
+                .filter_map(|(i, (s, &checked))| {
+                    (checked && (review.include_passwords || !review.data.password_only(i)))
+                        .then_some(&s.folder)
+                });
             let folder = folders
                 .next()
                 .filter(|first| folders.all(|f| f == *first))
                 .cloned()
                 .unwrap_or_default();
-            let change = review.data.select(&review.selected);
+            let change = if passwords > 0 {
+                review.data.select_with_passwords(&review.selected)
+            } else {
+                review.data.select(&review.selected)
+            };
             if self.store.edit(change) {
                 list.busy = true;
-                list.notice = Some(Notice::Importing(review.count, folder));
+                list.notice = Some(Notice::Importing(new, passwords, folder));
             } else {
                 list.notice = Some(Notice::Error(tr::store_unavailable().into()));
             }

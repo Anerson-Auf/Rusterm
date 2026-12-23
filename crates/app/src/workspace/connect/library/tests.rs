@@ -77,6 +77,89 @@ fn electerm_bookmarks_require_review_and_do_not_start_sessions(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn export_passwords_require_opt_in_and_can_update_existing_rows(cx: &mut TestAppContext) {
+    use rusterm_session::credentials::{CredentialData, CredentialId, CredentialStore};
+    use std::sync::{Arc, Mutex};
+    #[derive(Default)]
+    struct Vault(Mutex<usize>);
+    impl CredentialStore for Vault {
+        fn get(&self, _: CredentialId) -> std::io::Result<Option<CredentialData>> {
+            panic!()
+        }
+        fn save(&self, _: CredentialId, _: &[u8]) -> std::io::Result<()> {
+            *self.0.lock().unwrap() += 1;
+            Ok(())
+        }
+        fn remove(&self, _: CredentialId) -> std::io::Result<()> {
+            panic!()
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("export.json");
+    std::fs::write(
+        &path,
+        r#"{"bookmarks":[{"host":"db","username":"ops","password":"sample-password"}]}"#,
+    )
+    .unwrap();
+    let vault = Arc::new(Vault::default());
+    let profiles = Profiles::open_with_store(dir.path(), Some(vault.clone())).unwrap();
+    let (_runtime, view, handle) = workspace(cx, profiles);
+    for existing in [false, true] {
+        if existing {
+            cx.simulate_window_resize(handle, size(px(580.), px(530.)));
+        }
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            if existing {
+                w.click("show-servers", cx);
+                w.render_frame(cx);
+            }
+            w.click("import-servers", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            assert!(w.find("import-passwords").visible());
+            if existing {
+                assert!(w.find("import-passwords").bounds().right() <= px(580.));
+                assert!(w.find("confirm-import").bounds().right() <= px(580.));
+            }
+            assert!(
+                !w.find(("import-server", 0usize))
+                    .label()
+                    .unwrap()
+                    .contains("sample-password")
+            );
+            assert_eq!(w.find("confirm-import").disabled() == Some(true), existing);
+            if existing {
+                w.click("import-passwords", cx);
+                w.render_frame(cx);
+                assert_ne!(w.find("confirm-import").disabled(), Some(true));
+            }
+            w.click("confirm-import", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(*vault.0.lock().unwrap(), usize::from(existing));
+        cx.update_window(handle, |_, w, cx| {
+            let app = view.read(cx);
+            assert_eq!(app.profiles.saved.len(), 1);
+            assert_eq!(app.profiles.password_reference(1).is_some(), existing);
+            assert!(app.tabs.is_empty());
+            if existing {
+                w.remove_window();
+            }
+        })
+        .unwrap();
+    }
+    drop(view);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
 fn import_review_and_export_stay_local_until_confirmed(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config");

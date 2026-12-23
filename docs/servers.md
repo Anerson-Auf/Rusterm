@@ -99,7 +99,14 @@ Review the addresses first. Use Ctrl+F to search, the arrow keys to move and Spa
 
 For Electerm, choose the exported bookmarks array, a single SSH bookmark or a full export with `bookmarks` and `bookmarkGroups`. Rusterm follows nested group membership and puts ungrouped entries in the Electerm folder. Check the name, folder, address, port and username before saving. The default port is 22. Fill in the SSH username first to supply a missing login.
 
-The review counts duplicates separately from invalid or unsupported bookmarks. Rusterm skips other protocols, disabled SSH, proxies and jump routes. It ignores passwords, keys, host fingerprints, tunnels and startup commands. Keep the original file private. It can contain credentials.
+### Bring over passwords from Electerm on Windows
+
+1. In Electerm, open Settings → Sync → Export. Keep the resulting `*-electerm-all-data.json` in a private local folder. It can include passwords and other sensitive settings in plain text.
+2. In Rusterm, use the down arrow beside Servers and choose that JSON file. The Electerm button reads local bookmark metadata only.
+3. Review the selected rows and enable **Save passwords in Windows**. The count shows the eligible passwords. An existing entry marked **password only** will keep its settings. Choose **Import with passwords**. Leaving the switch off imports only new profiles.
+4. Double-click a server and verify its SSH fingerprint on the first connection. Rusterm stores imported passwords in Windows Credential Manager and binds them to the approved host key before login. Remove the temporary export once you have checked the migration.
+
+Rusterm requires a unique match on folder, name, address, port, username and route. It skips existing credentials, ambiguous matches, encrypted password fields and passwords without an explicit username. It ignores private keys, host fingerprints, tunnels and startup commands. The review counts duplicates separately from invalid or unsupported bookmarks. Other protocols, disabled SSH, proxies and jump routes are skipped.
 
 The OpenSSH reader accepts literal `Host` aliases, `Host *` defaults, `HostName`, `User`, `Port` and a subset of [`ProxyJump`](https://man.openbsd.org/ssh_config.5#ProxyJump). The first value for each field wins. An alias without `HostName` becomes the address. The default port is 22. For a missing `User`, enter a username in the SSH form before opening the file.
 

@@ -181,6 +181,9 @@ labels! {
     server_preview: "Review servers", "Проверка серверов";
     server_identity_skipped: "Skipped", "Пропущено";
     server_import_note: "Select the servers to add. Set up authentication on first login.", "Выбери серверы для добавления. Способ входа можно настроить при первом подключении.";
+    electerm_import_note: "For Electerm passwords, open its exported JSON using the import arrow.", "Для переноса паролей Electerm выбери экспортированный JSON через стрелку импорта.";
+    import_password_only: "Existing · password only", "Уже добавлен · только пароль";
+    import_passwords_help: "Use the Windows vault. Check each new SSH fingerprint on first login.", "Сохранить в Windows. При первом входе сверь отпечаток SSH-сервера.";
     server_export_note: "The file contains addresses, usernames and labels. Keep it private.", "В файле есть адреса, логины и метки. Храни его в закрытом месте.";
     server_check_all: "Select all", "Выбрать все";
     server_uncheck_all: "Clear selection", "Снять выбор";
@@ -795,6 +798,9 @@ messages! {
     server_config_line(line: usize): "Invalid or unsupported OpenSSH directive on line {line}.", "В строке {line} ошибочная или неподдерживаемая директива OpenSSH.";
     steps_review(step: usize, total: usize): "Review step {step}/{total}", "Проверь шаг {step}/{total}";
     steps_expected(text: &str, seconds: u64): "Wait for “{text}” ({seconds} s)", "Ждать «{text}» ({seconds} с)";
+    import_passwords(count: usize): "Save passwords in Windows ({count})", "Сохранить пароли в Windows ({count})";
+    import_with_passwords(count: usize): "Import with passwords ({count})", "С паролями ({count})";
+    passwords_imported(servers: usize, passwords: usize): "Servers added ({servers}) · Passwords saved ({passwords})", "Добавлено серверов ({servers}) · Сохранено паролей ({passwords})";
     server_import_count(count: usize): "Import ({count})", "Импорт ({count})";
     server_unsupported(count: usize): "Skipped invalid or unsupported bookmarks ({count})", "Пропущено ошибочных или неподдерживаемых закладок ({count})";
     server_skipped(count: usize): "Skipped duplicates ({count})", "Пропущено повторов ({count})";

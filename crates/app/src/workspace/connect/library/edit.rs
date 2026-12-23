@@ -608,12 +608,12 @@ impl Workspace {
     ) {
         let list = &mut self.form.library;
         list.busy = false;
-        if let Some(super::transfer::Notice::Importing(count, folder)) = &list.notice {
+        if let Some(super::transfer::Notice::Importing(count, passwords, folder)) = &list.notice {
             match result {
                 Err(error) => list.notice = Some(super::transfer::Notice::Error(error.to_string())),
                 Ok((profiles, _)) => {
                     list.index.folder = folder.clone();
-                    list.notice = Some(super::transfer::Notice::Imported(*count));
+                    list.notice = Some(super::transfer::Notice::Imported(*count, *passwords));
                     list.index.filter = Filter::Saved;
                     list.search
                         .update(cx, |input, cx| input.set_value("", w, cx));
