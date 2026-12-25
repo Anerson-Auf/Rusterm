@@ -1,6 +1,8 @@
 use super::*;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::WindowExt;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::notification::Notification;
 use rusterm_terminal::{Key, Size as GridSize, Style};
 use rusterm_terminal::{Mouse, SelectionUnit};
 
@@ -247,6 +249,7 @@ impl Workspace {
             Edit::Copy => {
                 if let Some(text) = tab.screen.selected() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    w.push_notification(Notification::success("Copied to clibpoard!"), cx);
                 }
             }
             Edit::CopyPassword => self.copy_terminal_password(w, cx),
