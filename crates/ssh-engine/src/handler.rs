@@ -18,6 +18,7 @@ fn verify(expected: Option<&str>, actual: String) -> Result<(), SshError> {
 pub struct SshHandler {
     pub(crate) expected: Option<String>,
     pub(crate) rejected: Arc<OnceLock<SshError>>,
+    pub(crate) failure: crate::transport::FailureSlot,
     pub(crate) state_sender: watch::Sender<SessionState>,
     pub(crate) routes: crate::forwarding::Routes,
 }
@@ -56,10 +57,21 @@ impl client::Handler for SshHandler {
 
     async fn disconnected(
         &mut self,
-        _reason: client::DisconnectReason<Self::Error>,
+        reason: client::DisconnectReason<Self::Error>,
     ) -> Result<(), Self::Error> {
+        let _ = self.failure.set(crate::TransportFailure::from_ssh(reason));
         self.state_sender.send_replace(SessionState::Disconnected);
         Ok(())
+    }
+}
+
+impl Drop for SshHandler {
+    fn drop(&mut self) {
+        self.state_sender.send_if_modified(|state| {
+            let changed = *state != SessionState::Disconnected;
+            *state = SessionState::Disconnected;
+            changed
+        });
     }
 }
 

@@ -7457,6 +7457,7 @@ dependencies = [
  "aws-lc-rs",
  "eyre",
  "russh",
+ "socket2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

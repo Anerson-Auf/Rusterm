@@ -304,7 +304,7 @@ impl Screen {
         self.frame.dirty = true;
         let side = if right { Side::Right } else { Side::Left };
         if start {
-            self.term.selection = Some(Selection::new(SelectionType::Simple, p, side));
+            self.term.selection = Some(Selection::new(SelectionType::Block, p, side));
         } else if let Some(s) = &mut self.term.selection {
             s.update(p, side);
         }

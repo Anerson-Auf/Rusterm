@@ -128,9 +128,9 @@ impl Workspace {
         for tab in &mut self.tabs {
             tab.files.refresh_language(w, cx);
             if tab.error.is_some()
-                && let Some(message) = tab.state.message()
+                && let Some(message) = tab.state_message(&tab.state)
             {
-                tab.error = Some(message.into());
+                tab.error = Some(message);
             }
         }
     }

@@ -21,7 +21,7 @@ use rusterm_terminal::Size;
 pub use state::{DisconnectReason, Failure, HostKeyChange, SessionError, SessionState};
 use std::{
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Instant,
@@ -225,6 +225,8 @@ impl SessionManager {
         let (folders, queries) = bounded(1);
         let (tx, finish, events) = SessionEvents::channel();
         let (timing, latency) = watch::channel(None);
+        let loss = Arc::new(OnceLock::new());
+        let report = loss.clone();
         let forwarding = forwarding::Link::default();
         let link = forwarding.clone();
         let recovery = self.recovery.clone();
@@ -275,6 +277,7 @@ impl SessionManager {
                         cancel.clone(),
                         timing,
                         link,
+                        &report,
                     )
                     .await
                 }
@@ -308,6 +311,7 @@ impl SessionManager {
                 session = id.0,
                 elapsed_ms = started.elapsed().as_millis() as u64,
                 reason,
+                transport = ?report.get(),
                 input_peak_bytes = stats.peak_bytes,
                 input_discarded_bytes = stats.discarded_bytes,
                 input_batches = stats.batches,
@@ -327,6 +331,7 @@ impl SessionManager {
                 stop,
                 overflow,
                 latency,
+                loss,
                 forwarding,
             },
             events,
@@ -343,6 +348,7 @@ pub struct Session {
     stop: CancellationToken,
     overflow: Arc<AtomicBool>,
     latency: watch::Receiver<Option<std::time::Duration>>,
+    loss: Arc<OnceLock<remote::Loss>>,
     forwarding: forwarding::Link,
 }
 
@@ -360,6 +366,7 @@ impl Session {
             stop,
             overflow: Arc::new(AtomicBool::new(false)),
             latency: watch::channel(None).1,
+            loss: Default::default(),
             forwarding: forwarding::Link::default(),
         }
     }
@@ -397,6 +404,10 @@ impl Session {
 
     pub fn watch_latency(&self) -> watch::Receiver<Option<std::time::Duration>> {
         self.latency.clone()
+    }
+
+    pub fn loss_detail(&self) -> Option<&'static str> {
+        self.loss.get().map(remote::Loss::message)
     }
 
     pub fn input_stats(&self) -> InputStats {

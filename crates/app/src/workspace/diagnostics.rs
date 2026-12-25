@@ -381,7 +381,7 @@ fn details(tab: &Tab, panel: &Panel, cx: &Context<Workspace>) -> impl IntoElemen
             tr::diag_grid(),
             format!("{} × {}", grid.cols, grid.rows),
         ))
-        .when_some(tab.state.message(), |d, message| {
+        .when_some(tab.state_message(&tab.state), |d, message| {
             d.child(div().pt_2().text_color(rgb(theme.error)).child(message))
         })
 }

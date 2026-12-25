@@ -23,6 +23,7 @@ pub enum SessionState {
 pub struct SshSession {
     pub(crate) handle: Handle<SshHandler>,
     host_fingerprint: String,
+    failure: crate::transport::FailureSlot,
     state_sender: watch::Sender<SessionState>,
     state: watch::Receiver<SessionState>,
     pub(crate) routes: crate::forwarding::Routes,
@@ -62,9 +63,11 @@ impl SshSession {
 
         let routes = crate::forwarding::Routes::default();
         let rejected = Arc::new(std::sync::OnceLock::new());
+        let failure = crate::transport::FailureSlot::default();
         let handler = SshHandler {
             expected: cfg.fingerprint.clone(),
             rejected: rejected.clone(),
+            failure: failure.clone(),
             state_sender: sender.clone(),
             routes: routes.clone(),
         };
@@ -79,14 +82,23 @@ impl SshSession {
                     .await
                     .map_err(SshError::JumpFailed)?;
                 client::connect_stream(ssh_config, channel.into_stream(), handler).await
-            } else if let Some(proxy) = crate::Proxy::configured()? {
-                let stream = proxy
-                    .open(&cfg.host, cfg.port)
-                    .await
-                    .map_err(|_| SshError::ProxyFailed)?;
-                client::connect_stream(ssh_config, stream, handler).await
             } else {
-                client::connect(ssh_config, (cfg.host, cfg.port), handler).await
+                let socket = if let Some(proxy) = crate::Proxy::configured()? {
+                    proxy
+                        .open(&cfg.host, cfg.port)
+                        .await
+                        .map_err(|_| SshError::ProxyFailed)?
+                } else {
+                    tokio::net::TcpStream::connect((cfg.host, cfg.port))
+                        .await
+                        .map_err(|e| SshError::ConnectionFailed(e.into()))?
+                };
+                let stream = crate::transport::Transport::new(
+                    socket,
+                    ssh_config.keepalive_interval,
+                    failure.clone(),
+                );
+                client::connect_stream(ssh_config, stream, handler).await
             };
             result.map_err(|error| match rejected.get() {
                 Some(SshError::UnknownHost(actual)) => SshError::UnknownHost(actual.clone()),
@@ -135,6 +147,7 @@ impl SshSession {
         }
         Ok(Self {
             handle,
+            failure,
             host_fingerprint: cfg.fingerprint.ok_or(SshError::Disconnected)?,
             state_sender: sender,
             state: receiver,
@@ -144,6 +157,10 @@ impl SshSession {
 
     pub fn host_fingerprint(&self) -> &str {
         &self.host_fingerprint
+    }
+
+    pub fn transport_failure(&self) -> Option<crate::TransportFailure> {
+        self.failure.get().copied()
     }
 
     /// Measure one round trip on the authenticated SSH transport.

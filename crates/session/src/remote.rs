@@ -7,6 +7,9 @@ use rusterm_transfer::{Meter, Permit, TransferManager};
 use std::{sync::LazyLock, time::Duration};
 
 mod latency;
+mod loss;
+pub(super) use loss::Loss;
+use loss::Source;
 
 static TRANSFERS: LazyLock<TransferManager> = LazyLock::new(TransferManager::default);
 
@@ -198,6 +201,7 @@ pub(super) async fn run(
     stop: CancellationToken,
     timing: watch::Sender<Option<Duration>>,
     link: forwarding::Link,
+    report: &OnceLock<Loss>,
 ) -> Result<DisconnectReason> {
     let interval = login.keepalive;
     let recovery = login.recovery.take();
@@ -304,19 +308,22 @@ pub(super) async fn run(
         });
     }
     let mut disconnected = session.subscribe();
-    let reason = tokio::select! {
+    let (reason, source) = tokio::select! {
         biased;
-        _ = stop.cancelled() => DisconnectReason::User,
-        _ = parent.cancelled() => DisconnectReason::TransportLost,
-        reason = read => reason,
-        reason = write => reason,
-        _ = disconnected.wait_for(|s| *s == rusterm_ssh_engine::SessionState::Disconnected) => DisconnectReason::TransportLost,
+        _ = stop.cancelled() => (DisconnectReason::User, None),
+        _ = parent.cancelled() => (DisconnectReason::TransportLost, Some(Source::Gateway)),
+        reason = read => (reason, Some(Source::Read)),
+        reason = write => (reason, Some(Source::Write)),
+        _ = disconnected.wait_for(|s| *s == rusterm_ssh_engine::SessionState::Disconnected) => (DisconnectReason::TransportLost, Some(Source::Ssh)),
         result = files.join_next() => match result {
-            Some(Ok(())) => DisconnectReason::User,
-            _ => DisconnectReason::TransportLost,
+            Some(Ok(())) => (DisconnectReason::User, None),
+            _ => (DisconnectReason::TransportLost, Some(Source::FileWorker)),
         },
-        _ = latency::watch_connection(&session, interval, &timing), if interval > 0 => DisconnectReason::TransportLost,
+        _ = latency::watch_connection(&session, interval, &timing), if interval > 0 => (DisconnectReason::TransportLost, Some(Source::Resume)),
     };
+    if reason == DisconnectReason::TransportLost && let Some(source) = source {
+        let _ = report.set(Loss::new(source, session.transport_failure()));
+    }
     stop.cancel();
     let _ = tx.try_send(Event::State(SessionState::Disconnecting));
     let _ = tokio::time::timeout(Duration::from_secs(3), files.join_next()).await;

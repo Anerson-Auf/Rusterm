@@ -621,15 +621,23 @@ impl Workspace {
             let server_id = tab.server_id;
             let via = tab.options.via.clone();
             let file_only = tab.file_only;
+            let attempt = tab.session.id;
+            let reconnect = self.can_reconnect(tab);
             top = top.child(
                 Button::new("retry")
                     .small()
                     .label(if matches!(tab.state, SessionState::Restored) {
                         tr::open_tab()
+                    } else if reconnect {
+                        tr::reconnect_now()
                     } else {
                         tr::reopen()
                     })
                     .on_click(cx.listener(move |this, _, w, cx| {
+                        let Some(tab) = this.tabs.iter().find(|t| t.id == id && t.session.id == attempt && t.state.closed()) else {
+                            return;
+                        };
+                        let direct = reconnect && this.can_reconnect(tab);
                         if let Some(config) = &serial {
                             this.serial_dialog(Some(config.clone()), Some(id), w, cx);
                         } else if let Some(p) = &profile {
@@ -638,6 +646,9 @@ impl Workspace {
                             this.form.via = connect::JumpRoute::saved(via.clone());
                             this.restore_server(server_id, p);
                             this.retry = Some(id);
+                            if direct {
+                                this.reconnect_saved(w, cx);
+                            }
                         } else {
                             this.retry = Some(id);
                             this.start(Target::Local, w, cx);

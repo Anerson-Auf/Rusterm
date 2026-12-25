@@ -80,6 +80,7 @@ struct Tab {
     id: usize,
     profile: Option<Profile>,
     server_id: Option<i64>,
+    retry_login: Option<rusterm_session::ForgetPassword>,
     options: rusterm_session::ServerOptions,
     save_password: Option<rusterm_session::PasswordSave>,
     session: Session,
@@ -122,6 +123,7 @@ impl Tab {
             state,
             origin: point(px(0.), px(0.)),
             server_id: None,
+            retry_login: None,
             options: Default::default(),
             save_password: None,
             terminal: terminal::FrameCache::default(),
@@ -146,6 +148,24 @@ impl Tab {
     fn shell_ready(&self) -> bool {
         !self.file_only && self.state.ready()
     }
+
+    fn state_message(&self, state: &SessionState) -> Option<String> {
+        if matches!(state, SessionState::Disconnected(rusterm_session::DisconnectReason::TransportLost))
+            && let Some(detail) = self.session.loss_detail()
+        {
+            if self.file_only {
+                return Some(detail.into());
+            }
+            let hint = if self.options.tmux.is_some() {
+                tr::lost_tmux()
+            } else {
+                tr::lost_shell()
+            };
+            return Some(format!("{detail} {hint}"));
+        }
+        state.message().map(String::from)
+    }
+
     fn label(&self) -> String {
         if let Some(serial) = &self.session.serial {
             return serial.label();
@@ -442,6 +462,9 @@ impl Workspace {
             .map(|g| g.path().to_vec())
             .unwrap_or_default();
         let serial = matches!(target, Target::Serial(_));
+        let retry_login = server_id
+            .filter(|_| matches!(target, Target::Saved(_)) && options.via.is_empty())
+            .and_then(|id| self.profiles.password_reference(id));
         let reuse = self.retry.take().and_then(|id| {
             self.tabs.iter_mut().find(|t| {
                 t.id == id
@@ -469,6 +492,7 @@ impl Workspace {
         if let Some(tab) = reuse {
             id = tab.id;
             tab.server_id = server_id;
+            tab.retry_login = retry_login;
             tab.options = options;
             tab.save_password = save_password;
             tab.capture = None;
@@ -487,6 +511,7 @@ impl Workspace {
             let mut tab = Tab::new(id, profile, session, SessionState::Connecting, window, cx);
             tab.file_only = file_only;
             tab.server_id = server_id;
+            tab.retry_login = retry_login;
             tab.options = options;
             tab.save_password = save_password;
             self.tabs.push(tab);
@@ -585,7 +610,7 @@ impl Workspace {
                                 tab.save_password = None;
                                 tab.trust = None;
                                 tab.challenge = None;
-                                tab.error = state.message().map(String::from);
+                                tab.error = tab.state_message(&state);
                                 tab.files.layout = files::Layout::Terminal;
                                 tab.files.set_interrupted(vec![]);
                                 tab.files.disconnect();

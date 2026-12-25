@@ -13,6 +13,29 @@ pub(super) enum LoginAction {
 }
 
 impl Workspace {
+    pub(in crate::workspace) fn can_reconnect(&self, tab: &Tab) -> bool {
+        let (Some(id), Some(profile), Some(reference)) =
+            (tab.server_id, tab.profile.as_ref(), tab.retry_login)
+        else {
+            return false;
+        };
+        matches!(tab.state, SessionState::Disconnected(rusterm_session::DisconnectReason::TransportLost))
+            && self.storage_error.is_none()
+            && !self.form.library.busy()
+            && tab.options.via.is_empty()
+            && self.profiles.password_reference(id) == Some(reference)
+            && self.profiles.fingerprint(profile).is_some()
+            && self.profiles.saved.iter().any(|entry| {
+                entry.id == id && entry.server.profile == *profile && entry.server.options == tab.options
+            })
+    }
+
+    pub(in crate::workspace) fn reconnect_saved(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(action) = self.saved_action(cx) {
+            self.login(action, w, cx);
+        }
+    }
+
     pub(super) fn saved_action(&self, cx: &App) -> Option<LoginAction> {
         if !self.form.secret.read(cx).value().is_empty() || !self.form.via.path.is_empty() {
             return None;
