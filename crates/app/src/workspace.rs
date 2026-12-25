@@ -28,6 +28,7 @@ mod store;
 mod tabs;
 mod steps;
 mod terminal;
+pub(crate) use terminal::init as init_terminal;
 #[cfg(test)]
 mod tests;
 mod tunnels;

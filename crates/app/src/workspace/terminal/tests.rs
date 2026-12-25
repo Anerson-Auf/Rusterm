@@ -575,8 +575,8 @@ fn paste_preview_requires_the_original_active_session(cx: &mut TestAppContext) {
         view.update(cx, |v, _| {
             let tab = v.current_mut().unwrap();
             tab.screen.with(|screen| {
-                screen.select(0, 0, false, true);
-                screen.select(7, 0, true, false);
+                screen.select(0, 0, false, true, false);
+                screen.select(7, 0, true, false, false);
             });
         });
         cx.write_to_clipboard(ClipboardItem::new_string("one\r\ntwo\t2\n".into()));

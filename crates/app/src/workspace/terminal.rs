@@ -240,6 +240,15 @@ enum Edit {
     SelectAll,
 }
 
+gpui::actions!(terminal, [SendTab, SendBackTab]);
+
+pub(crate) fn init(cx: &mut gpui::App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("tab", SendTab, Some("Terminal")),
+        gpui::KeyBinding::new("shift-tab", SendBackTab, Some("Terminal")),
+    ]);
+}
+
 impl Workspace {
     fn edit_terminal(&mut self, action: Edit, w: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.current_mut() else {
@@ -452,6 +461,8 @@ impl Workspace {
                 d.track_focus(&self.focus)
                     .key_context("Terminal")
                     .on_key_down(cx.listener(Self::key))
+                    .on_action(cx.listener(Self::send_tab))
+                    .on_action(cx.listener(Self::send_back_tab))
             })
             .cursor_text()
             .on_mouse_down(
@@ -524,6 +535,35 @@ impl Workspace {
                 }
             })
             .occlude(true)
+    }
+    fn send_tab(
+        &mut self,
+        _: &SendTab,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab) = self.current_mut() {
+            tab.screen.with(|screen| screen.bottom());
+            tab.send(vec![9]);
+        }
+    
+        cx.stop_propagation();
+        cx.notify();
+    }
+    
+    fn send_back_tab(
+        &mut self,
+        _: &SendBackTab,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab) = self.current_mut() {
+            tab.screen.with(|screen| screen.bottom());
+            tab.send(b"\x1b[Z".to_vec());
+        }
+    
+        cx.stop_propagation();
+        cx.notify();
     }
 
     pub(super) fn terminal_page(

@@ -130,6 +130,7 @@ fn main() -> anyhow::Result<()> {
         .ok();
     application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
+        crate::workspace::init_terminal(cx);
         workspace::settings::init(settings, cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
