@@ -85,8 +85,8 @@ fn incremental_frames_follow_modes_history_selection_and_reconnect() {
     }
     screen.scroll(2);
     view.update(&mut screen, true);
-    screen.select(0, 0, false, true);
-    screen.select(1, 2, true, false);
+    screen.select(0, 0, false, true, false);
+    screen.select(1, 2, true, false, false);
     view.update(&mut screen, true);
     screen.feed(b"\x1b[1;1Hchanged while scrolled");
     view.update(&mut screen, true);

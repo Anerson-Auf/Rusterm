@@ -50,8 +50,8 @@ fn full_screen_modes_and_keys() {
     );
     screen.feed(b"\x1b[?1049l");
     screen.resize(Size { cols: 80, rows: 24 });
-    screen.select(0, 0, false, true);
-    screen.select(7, 0, true, false);
+    screen.select(0, 0, false, true, false);
+    screen.select(7, 0, true, false, false);
     assert_eq!(screen.selected().as_deref(), Some("original"));
 }
 
@@ -150,11 +150,11 @@ fn reconnect_preserves_history_but_resets_modes_and_partial_sequences() {
     assert_eq!(screen.feed(b"\x1b[6n"), b"\x1b[1;1R");
     screen.feed(b"new");
     screen.scroll(10);
-    screen.select(0, 0, false, true);
-    screen.select(7, 0, true, false);
+    screen.select(0, 0, false, true, false);
+    screen.select(7, 0, true, false, false);
     assert_eq!(screen.selected().as_deref(), Some("previous"));
-    screen.select(0, 1, false, true);
-    screen.select(30, 1, true, false);
+    screen.select(0, 1, false, true, false);
+    screen.select(30, 1, true, false, false);
     assert!(screen.selected().unwrap().contains("Новый сеанс"));
 }
 
