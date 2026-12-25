@@ -297,14 +297,18 @@ impl Screen {
         self.term.scroll_display(Scroll::Bottom);
     }
 
-    pub fn select(&mut self, col: usize, row: usize, right: bool, start: bool) {
+    pub fn select(&mut self, col: usize, row: usize, right: bool, start: bool, need_block: bool) {
         let row =
             row.min(self.term.screen_lines() - 1) as i32 - self.term.grid().display_offset() as i32;
         let p = Point::new(Line(row), Column(col.min(self.term.columns() - 1)));
         self.frame.dirty = true;
         let side = if right { Side::Right } else { Side::Left };
         if start {
-            self.term.selection = Some(Selection::new(SelectionType::Block, p, side));
+            let selection_type = match need_block {
+                true => SelectionType::Block,
+                _ => SelectionType::Simple,
+            };
+            self.term.selection = Some(Selection::new(selection_type, p, side));
         } else if let Some(s) = &mut self.term.selection {
             s.update(p, side);
         }

@@ -290,11 +290,13 @@ impl Workspace {
             match action {
                 Mouse::Wheel(lines) => screen.scroll(lines),
                 Mouse::Press | Mouse::Drag => {
+                    let need_block = modifiers.alt;
                     screen.select(
                         col as usize,
                         row,
                         col.fract() >= 0.5,
                         action == Mouse::Press,
+                        need_block,
                     );
                     match clicks {
                         2 => screen.expand_selection(SelectionUnit::Word),
