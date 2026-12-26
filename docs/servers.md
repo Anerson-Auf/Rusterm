@@ -89,6 +89,8 @@ Jump destinations stay out of Recent and do not authorize device checks. Use man
 
 Open Session options when saving a server. Rusterm sends an SSH keepalive after 20 seconds of inactivity by default. Enter a whole number of seconds from 1 to 65535, or 0 to turn it off.
 
+Rusterm also requests TCP keepalive on the underlying socket after half the SSH interval, with a minimum of one second. The default is ten seconds. Setting the interval to 0 disables both requests. A jump connection uses the gateway's TCP socket.
+
 Choose Custom terminal font to set the font family, size, line gap and cursor for that entry. Choose Use app settings to follow changes to the global font again.
 
 Changes apply on the next connection. Reopen uses the latest settings for the same saved login. Changing the host, port, user or key in the form without saving uses the app defaults. Recent connections and imported servers also start with the defaults. The export omits terminal and keepalive settings.

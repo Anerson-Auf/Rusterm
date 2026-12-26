@@ -140,6 +140,7 @@ fn manual_logins_keep_their_account_and_host_key_scope() -> Result<()> {
     let initial = open()?;
     assert!(initial.account_login(&profile).is_none());
     let mut pending = initial.remember_account(&profile, TEXT)?;
+    assert!(pending.server_reference().is_none());
     pending.trust("correct");
     writer.trust(&profile, "correct")?;
     let saved = writer.remember_login(&profile, "correct", Some(pending))?;
@@ -149,6 +150,7 @@ fn manual_logins_keep_their_account_and_host_key_scope() -> Result<()> {
         Some(TEXT)
     );
     let login = saved.account_login(&profile).unwrap();
+    assert!(login.server_reference().is_none());
     assert!(login.clone().read_saved_password().is_none());
     let mut changed = login.clone();
     changed.pin.push('x');
@@ -196,11 +198,15 @@ fn only_a_confirmed_login_can_persist_a_secret() -> Result<()> {
     );
     assert!(vault.entry.lock().unwrap().is_none());
     let mut pending = view.save_on_login(1, &profile, TEXT)?;
+    let reference = pending.server_reference().unwrap();
+    assert!(view.password_reference(1).is_none());
     pending.trust("correct");
     writer.trust(&profile, "correct")?;
     let saved = writer.remember_login(&profile, "correct", Some(pending))?;
     let request = saved.password_reference(1).unwrap();
     let login = saved.saved_login(1, &profile).unwrap();
+    assert!(request == reference);
+    assert!(login.server_reference() == Some(reference));
     assert_eq!(login.clone().read_saved_password().unwrap().as_str(), TEXT);
     let mut stale = login;
     stale.pin.push('x');

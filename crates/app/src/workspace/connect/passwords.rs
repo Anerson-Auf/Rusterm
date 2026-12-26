@@ -14,19 +14,27 @@ pub(super) enum LoginAction {
 
 impl Workspace {
     pub(in crate::workspace) fn can_reconnect(&self, tab: &Tab) -> bool {
-        let (Some(id), Some(profile), Some(reference)) =
-            (tab.server_id, tab.profile.as_ref(), tab.retry_login)
-        else {
+        let (Some(id), Some(profile), Some(reference), Some(pin)) = (
+            tab.server_id,
+            tab.profile.as_ref(),
+            tab.retry_login,
+            tab.session.verified_fingerprint(),
+        ) else {
             return false;
         };
-        matches!(tab.state, SessionState::Disconnected(rusterm_session::DisconnectReason::TransportLost))
-            && self.storage_error.is_none()
+        matches!(
+            tab.state,
+            SessionState::Disconnected(rusterm_session::DisconnectReason::TransportLost)
+        ) && self.storage_error.is_none()
             && !self.form.library.busy()
             && tab.options.via.is_empty()
             && self.profiles.password_reference(id) == Some(reference)
-            && self.profiles.fingerprint(profile).is_some()
+            && self.profiles.fingerprint(profile).as_deref() == Some(pin)
+            && !self.store.replacing_key(Some(profile))
             && self.profiles.saved.iter().any(|entry| {
-                entry.id == id && entry.server.profile == *profile && entry.server.options == tab.options
+                entry.id == id
+                    && entry.server.profile == *profile
+                    && entry.server.options == tab.options
             })
     }
 

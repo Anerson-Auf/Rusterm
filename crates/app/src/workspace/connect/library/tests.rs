@@ -680,6 +680,103 @@ fn saved_password_profile() -> (tempfile::TempDir, Profiles, Profile) {
 }
 
 #[gpui_kit::test]
+fn hidden_ssh_survives_and_reconnects_without_replaying_input(cx: &mut TestAppContext) {
+    use crate::workspace::tests::ssh::{first, hop, wait};
+    use gpui_kit::{ClipboardItem, WindowVisibility};
+    use std::time::Duration;
+
+    let _language = crate::workspace::tests::lock_language();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (port, pin) = rt.block_on(hop(None, 2));
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Arc::new(Vault::default());
+    let open = || Profiles::open_with_store(dir.path(), Some(vault.clone())).unwrap();
+    let mut writer = open().writer.unwrap();
+    let mut server = sample(0).server;
+    server.folder.clear();
+    server.profile.host = "127.0.0.1".into();
+    server.profile.port = port;
+    server.options.keepalive = 1;
+    writer.trust(&server.profile, &pin).unwrap();
+    writer.edit(ServerChange::Save(None, server)).unwrap();
+    drop(writer);
+
+    let (view, handle) = first(cx, open(), &rt);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(("saved-server", 1usize), cx);
+        w.render_frame(cx);
+        w.click("secret", cx);
+        w.input("local sample", cx);
+        w.render_frame(cx);
+        w.click("save-password", cx);
+    })
+    .unwrap();
+    let ready = |v: &Workspace| v.current().is_some_and(|t| t.shell_ready() && !t.saving);
+    wait(cx, &rt, &view, ready);
+    let initial = cx.update(|cx| view.read(cx).current().unwrap().session.id);
+    for text in ["first", "second"] {
+        cx.simulate_window_visibility_change(handle, WindowVisibility::Hidden);
+        cx.run_until_parked();
+        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.into())));
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(1150)).await });
+        cx.simulate_window_visibility_change(handle, WindowVisibility::Visible);
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            assert_eq!(view.read(cx).current().unwrap().session.id, initial);
+            w.press("ctrl-shift-v", cx);
+        })
+        .unwrap();
+        wait(cx, &rt, &view, |v| {
+            v.current()
+                .unwrap()
+                .screen
+                .runs(false)
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<String>()
+                .contains(text)
+        });
+    }
+
+    cx.update(|cx| {
+        let tab = view.read(cx).current().unwrap();
+        tab.session.write(b"disconnect".to_vec()).unwrap();
+    });
+    wait(cx, &rt, &view, |v| v.current().unwrap().state.closed());
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let app = view.read(cx);
+        let tab = app.current().unwrap();
+        assert!(app.can_reconnect(tab));
+        assert_eq!(tab.session.loss_detail(), Some(rusterm_i18n::lost_peer()));
+        assert!(
+            tab.error
+                .as_deref()
+                .unwrap()
+                .contains(rusterm_i18n::lost_shell())
+        );
+        w.click("retry", cx);
+    })
+    .unwrap();
+    wait(cx, &rt, &view, ready);
+    cx.update(|cx| {
+        let app = view.read(cx);
+        assert_eq!(app.tabs.len(), 1);
+        let tab = app.current().unwrap();
+        assert_ne!(tab.session.id, initial);
+        assert!(tab.retry_login.is_some() && tab.retry_login == app.profiles.password_reference(1));
+        assert_eq!(tab.session.input_stats().batches, 0);
+        assert!(tab.error.is_none());
+        tab.session.disconnect();
+    });
+}
+
+#[gpui_kit::test]
 fn recent_and_saved_share_only_the_matching_verified_password(cx: &mut TestAppContext) {
     let (_dir, profiles, profile) = saved_password_profile();
     let (_runtime, view, handle) = workspace(cx, profiles);
@@ -823,6 +920,7 @@ fn terminal_password_copy_requires_the_original_active_session(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppContext) {
+    let _language = crate::workspace::tests::lock_language();
     use crate::workspace::tests::ssh::{first, hop, wait};
     let dir = tempfile::tempdir().unwrap();
     let vault = Arc::new(Vault::default());
@@ -973,6 +1071,7 @@ fn password_save_is_explicit_and_forget_requires_confirmation(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn session_options_follow_only_the_selected_saved_login(cx: &mut TestAppContext) {
+    let _language = crate::workspace::tests::lock_language();
     use crate::workspace::appearance;
     use rusterm_session::{DisconnectReason, ServerOptions, SessionState, appearance::Cursor};
 

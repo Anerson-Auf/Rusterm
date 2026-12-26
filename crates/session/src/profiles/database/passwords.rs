@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 mod tests;
 
 pub struct PasswordSave {
-    server: Option<i64>,
+    server: Option<(i64, Uuid)>,
     profile: Profile,
     pin: Option<String>,
     secret: Zeroizing<String>,
@@ -71,7 +71,7 @@ impl Profiles {
         );
         Ok(PasswordSave {
             copy: profile.key.is_some().then(Default::default),
-            server: Some(id),
+            server: Some((id, Uuid::new_v4())),
             profile: profile.clone(),
             pin: self.fingerprint(profile),
             secret: Zeroizing::new(secret.to_owned()),
@@ -144,6 +144,10 @@ fn binding(server: i64, key: Uuid, profile: &Profile, pin: &str) -> Result<Vec<u
 }
 
 impl SavedLogin {
+    pub fn server_reference(&self) -> Option<ForgetPassword> {
+        matches!(self.id.0, Address::Server(..)).then_some(ForgetPassword(self.id))
+    }
+
     pub fn profile(&self) -> &Profile {
         &self.profile
     }
@@ -366,6 +370,11 @@ pub(super) fn bind_imports(
 }
 
 impl PasswordSave {
+    pub fn server_reference(&self) -> Option<ForgetPassword> {
+        let (server, key) = self.server?;
+        Some(ForgetPassword(CredentialId(Address::Server(server, key))))
+    }
+
     pub fn key_target(&self) -> Option<crate::Target> {
         Some(crate::Target::RememberKey {
             profile: self.profile.clone(),
@@ -399,7 +408,7 @@ impl PasswordSave {
             known.as_deref() == Some(pin) && !pin.is_empty() && profile == &self.profile,
             tr::password_save_failed()
         );
-        let Some(server) = self.server else {
+        let Some((server, key)) = self.server else {
             let id = CredentialId::account(profile, pin).ok_or_else(failed)?;
             return Ok(Write {
                 id,
@@ -411,7 +420,6 @@ impl PasswordSave {
             current_login(db, server)? == *profile,
             tr::password_save_failed()
         );
-        let key = Uuid::new_v4();
         let id = CredentialId(Address::Server(server, key));
         let mut data = Zeroizing::new(binding(server, key, profile, pin)?);
         if let Some(copy) = self.copy {

@@ -463,9 +463,10 @@ impl Workspace {
             .map(|g| g.path().to_vec())
             .unwrap_or_default();
         let serial = matches!(target, Target::Serial(_));
-        let retry_login = server_id
-            .filter(|_| matches!(target, Target::Saved(_)) && options.via.is_empty())
-            .and_then(|id| self.profiles.password_reference(id));
+        let retry_login = match &target {
+            Target::Saved(login) => login.server_reference(),
+            _ => save_password.as_ref().and_then(|save| save.server_reference()),
+        };
         let reuse = self.retry.take().and_then(|id| {
             self.tabs.iter_mut().find(|t| {
                 t.id == id
