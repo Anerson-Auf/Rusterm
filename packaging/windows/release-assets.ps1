@@ -34,9 +34,13 @@ function Publish-RustermAssets {
     foreach ($file in $Files) {
         $name = [IO.Path]::GetFileName($file)
         Write-Host "Scanning $name $($expected[$name].Digest)"
-        & $scanner -Scan -ScanType 3 -File $file | Out-Host
-        if ($LASTEXITCODE -ne 0) {
-            throw "Defender blocked publication of $name or the scan failed (exit $LASTEXITCODE). Check Protection history."
+        # A zero exit code alone can mean a skipped file or successful remediation.
+        # This custom scan includes archives and excluded files. Do not publish on an unknown result.
+        $result = @(& $scanner -Scan -ScanType 3 -File $file -DisableRemediation)
+        $result | Out-Host
+        $clean = "Scanning $file found no threats."
+        if ($LASTEXITCODE -ne 0 -or $result -notcontains $clean) {
+            throw "Defender blocked publication of $name or the scan failed (exit $LASTEXITCODE). Review the scanner output above."
         }
     }
 

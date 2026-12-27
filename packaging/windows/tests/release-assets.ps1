@@ -60,23 +60,27 @@ function Test-RustermReleaseAssets([string[]]$Files) {
     Assert-Rejected { Publish-RustermAssets @options } 'must be active'
 
     function Get-RustermDefender { 'Invoke-FixtureScan' }
-    function Invoke-FixtureScan([switch]$Scan, [int]$ScanType, [string]$File) {
-        if (!$Scan -or $ScanType -ne 3 -or $File -cnotin $files) { throw 'Expected a custom file scan.' }
+    function Invoke-FixtureScan([switch]$Scan, [int]$ScanType, [string]$File, [switch]$DisableRemediation) {
+        if (!$Scan -or !$DisableRemediation -or $ScanType -ne 3 -or $File -cnotin $files) { throw 'Expected a custom file scan.' }
         $state.Scanned += $File
         $global:LASTEXITCODE = 0
         if ($File -ceq $files[-1]) {
             switch ($state.Mode) {
                 'detection' { $global:LASTEXITCODE = 2 }
                 'scan error' { $global:LASTEXITCODE = 5 }
+                'skipped' { return "Scanning $File was skipped." }
+                'no verdict' { return }
+                'different path' { return "Scanning $($files[0]) found no threats." }
                 'changed' { [IO.File]::WriteAllText($files[0], 'edit') }
             }
         }
+        Write-Output "Scanning $File found no threats."
     }
 
     [IO.File]::WriteAllText($files[0], '')
     Assert-Rejected { Publish-RustermAssets @options } 'nonempty regular file'
     [IO.File]::WriteAllText($files[0], 'test')
-    foreach ($mode in 'detection', 'scan error') {
+    foreach ($mode in 'detection', 'scan error', 'skipped', 'no verdict', 'different path') {
         $state.Mode = $mode
         Assert-Rejected { Publish-RustermAssets @options } 'scan failed'
     }
