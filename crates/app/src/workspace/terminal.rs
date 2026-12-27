@@ -258,7 +258,7 @@ impl Workspace {
             Edit::Copy => {
                 if let Some(text) = tab.screen.selected() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    w.push_notification(Notification::success("Copied to clibpoard!"), cx);
+                    w.push_notification(Notification::success(tr::text_copied()), cx);
                 }
             }
             Edit::CopyPassword => self.copy_terminal_password(w, cx),
@@ -343,8 +343,13 @@ impl Workspace {
             self.open_find(w, cx);
         } else if key.key == "escape" && find_open {
             self.close_find(w, cx);
-        } else if chord && key.key == "c" {
-            self.edit_terminal(Edit::Copy, w, cx);
+        } else if m.control
+            && key.key == "c"
+            && (m.shift || (!m.alt && tab.screen.with(|screen| screen.has_selection())))
+        {
+            if !event.is_held {
+                self.edit_terminal(Edit::Copy, w, cx);
+            }
         } else if m.control && m.alt && !m.shift && key.key == "v" {
             self.edit_terminal(Edit::EditPaste, w, cx);
         } else if (m.shift && key.key == "insert")

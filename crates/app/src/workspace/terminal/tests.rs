@@ -527,8 +527,29 @@ fn terminal_clicks_and_menu_share_the_keyboard_clipboard_rules(cx: &mut TestAppC
     let clipboard = |cx: &mut TestAppContext| {
         cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
     };
+    let pending = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            view.read(cx)
+                .current()
+                .unwrap()
+                .session
+                .input_stats()
+                .pending_bytes
+        })
+    };
     click(cx, MouseButton::Left, 2, false);
     assert_eq!(selection(cx).as_deref(), Some("привет"));
+    press(cx, "ctrl-c");
+    assert_eq!(clipboard(cx).as_deref(), Some("привет"));
+    assert_eq!(pending(cx), 0);
+    click(cx, MouseButton::Left, 1, false);
+    press(cx, "ctrl-shift-c");
+    assert_eq!(pending(cx), 0);
+    press(cx, "ctrl-c");
+    assert_eq!(pending(cx), 1);
+    assert_eq!(clipboard(cx).as_deref(), Some("привет"));
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("before".into())));
+    click(cx, MouseButton::Left, 2, false);
     click(cx, MouseButton::Right, 1, false);
     press(cx, "down enter");
     assert_eq!(clipboard(cx).as_deref(), Some("привет"));

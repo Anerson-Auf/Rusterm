@@ -205,6 +205,7 @@ labels! {
     paste_trim: "Trailing line breaks are omitted.", "Переносы в конце не отправляются.";
     edit_paste: "Edit paste…   Ctrl+Alt+V", "Изменить вставку…   Ctrl+Alt+V";
     copy_action: "Copy", "Копировать";
+    text_copied: "Text copied", "Текст скопирован";
     paste_action: "Paste", "Вставить";
     select_all: "Select all", "Выделить всё";
     broadcast: "Broadcast command", "Отправить команду на несколько серверов";
